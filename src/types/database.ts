@@ -50,6 +50,7 @@ export interface Product {
   id: string
   category_id: string
   subcategory_id: string | null
+  base_product_id: string | null
   name: string
   model_number: string | null
   set_number: string | null

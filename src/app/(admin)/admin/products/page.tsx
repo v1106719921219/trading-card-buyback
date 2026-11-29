@@ -176,6 +176,10 @@ export default function ProductsPage() {
   const [formSnkrdunkUrl, setFormSnkrdunkUrl] = useState('')
   const [formImageUrl, setFormImageUrl] = useState<string | null>(null)
   const [uploadingImage, setUploadingImage] = useState(false)
+  // PSA10紐付け: 新規作成時の「PSA10版も同時作成」と、PSA10商品編集時の素体リンク
+  const [formCreatePsa10, setFormCreatePsa10] = useState(false)
+  const [formBaseProductId, setFormBaseProductId] = useState<string | null>(null)
+  const [baseSearch, setBaseSearch] = useState('')
 
   // Inline price editing
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null)
@@ -569,6 +573,9 @@ async function syncToChiba() {
     setFormPriceNoShrink(null)
     setFormSnkrdunkUrl('')
     setFormImageUrl(null)
+    setFormCreatePsa10(false)
+    setFormBaseProductId(null)
+    setBaseSearch('')
     setDialogOpen(true)
   }
 
@@ -583,6 +590,9 @@ async function syncToChiba() {
     setFormPriceNoShrink(product.price_no_shrink ?? null)
     setFormSnkrdunkUrl(product.snkrdunk_url ?? '')
     setFormImageUrl(product.image_url ?? null)
+    setFormCreatePsa10(false)
+    setFormBaseProductId(product.base_product_id ?? null)
+    setBaseSearch('')
     setDialogOpen(true)
   }
 
@@ -663,6 +673,11 @@ async function syncToChiba() {
     toast.success('画像をアップロードしました')
   }
 
+  // PSA10紐付けフォーム用の派生値
+  const psa10SubcategoryIds = useMemo(() => new Set(subcategories.filter(s => s.name === 'PSA10').map(s => s.id)), [subcategories])
+  const formPsa10Subcategory = subcategories.find(s => s.category_id === formCategoryId && s.name === 'PSA10')
+  const formIsPsa10 = formSubcategoryId !== 'none' && psa10SubcategoryIds.has(formSubcategoryId)
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
 
@@ -676,6 +691,8 @@ async function syncToChiba() {
       const updateData: Record<string, unknown> = { name: formName, model_number: formModelNumber || null, set_number: formSetNumber || null, category_id: formCategoryId, subcategory_id: formSubcategoryId === 'none' ? null : formSubcategoryId, price: formPrice, price_no_shrink: formPriceNoShrink, snkrdunk_url: formSnkrdunkUrl.trim() || null }
       if (formImageUrl !== null) updateData.image_url = formImageUrl
       if (formPrice === 0) updateData.show_in_price_list = false
+      // 素体リンクはPSA10商品のみ保持（PSA10以外に変更したら解除）
+      updateData.base_product_id = formIsPsa10 ? formBaseProductId : null
       const { error } = await supabase
         .from('products')
         .update(updateData)
@@ -686,6 +703,18 @@ async function syncToChiba() {
         return
       }
       toast.success('商品を更新しました')
+
+      // 素体商品の変更をリンク済みPSA10版へ反映（商品名・型番。画像はPSA10側が未設定の場合のみ）
+      if (!formIsPsa10) {
+        const linkedPsa10 = products.filter(p => p.base_product_id === editing.id)
+        for (const psa of linkedPsa10) {
+          const psaUpdate: Record<string, unknown> = { name: `${formName} PSA10`, model_number: formModelNumber || null, set_number: formSetNumber || null }
+          if (formImageUrl && !psa.image_url) psaUpdate.image_url = formImageUrl
+          const { error: psaError } = await supabase.from('products').update(psaUpdate).eq('id', psa.id)
+          if (psaError) toast.error(`PSA10版「${psa.name}」への反映に失敗: ${psaError.message}`)
+        }
+        if (linkedPsa10.length > 0) toast.success(`PSA10版にも商品名・型番を反映しました（${linkedPsa10.length}件）`)
+      }
       fetch('/api/sync-prices-to-chiba', { method: 'POST' })
         .then((r) => r.json())
         .then((data) => {
@@ -693,15 +722,35 @@ async function syncToChiba() {
         })
         .catch(() => toast.error('千葉への同期に失敗しました'))
     } else {
-      const { error } = await supabase
+      const { data: created, error } = await supabase
         .from('products')
         .insert({ name: formName, model_number: formModelNumber || null, set_number: formSetNumber || null, category_id: formCategoryId, subcategory_id: formSubcategoryId === 'none' ? null : formSubcategoryId, price: formPrice, price_no_shrink: formPriceNoShrink, snkrdunk_url: formSnkrdunkUrl.trim() || null, show_in_price_list: formPrice > 0, tenant_id: tenantId, ...(formImageUrl !== null ? { image_url: formImageUrl } : {}) })
+        .select('id')
+        .single()
 
       if (error) {
         toast.error(error.code === '23505' ? 'この商品名は既に存在します' : error.message)
         return
       }
       toast.success('商品を作成しました')
+
+      // PSA10版の同時作成（素体に紐付け・価格は未設定で開始）
+      if (formCreatePsa10 && !formIsPsa10 && formPsa10Subcategory && created) {
+        const { error: psaError } = await supabase.from('products').insert({
+          name: `${formName} PSA10`,
+          model_number: formModelNumber || null,
+          set_number: formSetNumber || null,
+          category_id: formCategoryId,
+          subcategory_id: formPsa10Subcategory.id,
+          base_product_id: created.id,
+          price: 0,
+          show_in_price_list: false,
+          tenant_id: tenantId,
+          ...(formImageUrl !== null ? { image_url: formImageUrl } : {}),
+        })
+        if (psaError) toast.error(psaError.code === '23505' ? 'PSA10版は既に存在するため作成をスキップしました' : `PSA10版の作成に失敗: ${psaError.message}`)
+        else toast.success('PSA10版も作成しました（価格未設定・スニダンURL設定で相場更新対象になります）')
+      }
       fetch('/api/sync-prices-to-chiba', { method: 'POST' }).catch(() => {})
     }
 
@@ -1374,6 +1423,60 @@ async function syncToChiba() {
                       </p>
                     )}
                   </div>
+                  {!editing && !formIsPsa10 && formPsa10Subcategory && (
+                    <div className="flex items-start gap-2 rounded-md border p-3">
+                      <Checkbox
+                        id="create_psa10"
+                        checked={formCreatePsa10}
+                        onCheckedChange={(v) => setFormCreatePsa10(v === true)}
+                      />
+                      <div className="space-y-1">
+                        <Label htmlFor="create_psa10" className="cursor-pointer">PSA10版も同時作成</Label>
+                        <p className="text-xs text-muted-foreground">
+                          「{formName || '商品名'} PSA10」をPSA10サブカテゴリに作成して素体と紐付けます（価格は未設定で開始）
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {editing && formIsPsa10 && (
+                    <div className="space-y-2">
+                      <Label>素体シングルとの紐付け</Label>
+                      {formBaseProductId ? (
+                        <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+                          <span className="truncate">{products.find(p => p.id === formBaseProductId)?.name ?? '（別カテゴリの商品）'}</span>
+                          <Button type="button" variant="ghost" size="sm" onClick={() => setFormBaseProductId(null)}>解除</Button>
+                        </div>
+                      ) : (
+                        <>
+                          <Input
+                            value={baseSearch}
+                            onChange={(e) => setBaseSearch(e.target.value)}
+                            placeholder="素体の商品名で検索..."
+                          />
+                          {baseSearch.trim() && (
+                            <div className="max-h-40 divide-y overflow-y-auto rounded-md border">
+                              {products
+                                .filter(p => p.category_id === formCategoryId && !psa10SubcategoryIds.has(p.subcategory_id ?? '') && p.name.toLowerCase().includes(baseSearch.trim().toLowerCase()))
+                                .slice(0, 10)
+                                .map(p => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                                    onClick={() => { setFormBaseProductId(p.id); setBaseSearch('') }}
+                                  >
+                                    {p.name}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        紐付けると素体側の商品名・型番の変更が自動反映され、申込フォームで素体のカードからPSA10を選べます
+                      </p>
+                    </div>
+                  )}
                   <div className="space-y-2">
                     <Label>買取価格・シュリンク付き（円）</Label>
                     <Input
