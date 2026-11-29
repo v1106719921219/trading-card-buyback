@@ -429,6 +429,25 @@ export default function ProductsPage() {
 
   const visibleProducts = useMemo(() => filteredProducts.slice(0, visibleCount), [filteredProducts, visibleCount])
 
+  // シングル行の直下に紐付くPSA10行を差し込み、シングルの一覧からPSA10の価格・相場も管理できるようにする
+  const linkedPsa10ByBaseId = useMemo(() => {
+    const m = new Map<string, (typeof products)[number]>()
+    for (const p of products) if (p.base_product_id) m.set(p.base_product_id, p)
+    return m
+  }, [products])
+  const tableRows = useMemo(() => {
+    const baseIdsInList = new Set(visibleProducts.map((p) => p.id))
+    const rows: { product: (typeof products)[number]; injected: boolean }[] = []
+    for (const p of visibleProducts) {
+      // 素体も同じ一覧に出ているPSA10は素体の直下に差し込むため、単独行はスキップ
+      if (p.base_product_id && baseIdsInList.has(p.base_product_id)) continue
+      rows.push({ product: p, injected: false })
+      const psa = linkedPsa10ByBaseId.get(p.id)
+      if (psa) rows.push({ product: psa, injected: true })
+    }
+    return rows
+  }, [visibleProducts, linkedPsa10ByBaseId])
+
   const rushMarketIds = catalogReady ? (usualBuybackOnly ? filteredProducts : visibleProducts).filter(isIndividualSingle).map(p => p.id) : []
   const rushMarket = useCardrushMarket(rushMarketIds)
 
@@ -1226,7 +1245,7 @@ async function syncToChiba() {
     useSensor(KeyboardSensor),
   )
 
-  const sortableIds = useMemo(() => visibleProducts.map((p) => p.id), [visibleProducts])
+  const sortableIds = useMemo(() => tableRows.map((r) => r.product.id), [tableRows])
 
   return (
     <div className="space-y-6">
@@ -1781,10 +1800,10 @@ async function syncToChiba() {
                 </TableCell>
               </TableRow>
             ) : (
-              visibleProducts.map((product) => (
-                <SortableRow key={product.id} id={product.id} disabled={!catalogReady || usualBuybackOnly || priceOrder !== 'default'}>
+              tableRows.map(({ product, injected }) => (
+                <SortableRow key={product.id} id={product.id} disabled={injected || !catalogReady || usualBuybackOnly || priceOrder !== 'default'}>
                   <TableCell className="hidden md:table-cell">
-                    <DragHandle />
+                    {injected ? <span className="pl-1 text-muted-foreground">└</span> : <DragHandle />}
                   </TableCell>
                   <TableCell className="hidden sm:table-cell">
                     <button
@@ -1814,7 +1833,7 @@ async function syncToChiba() {
                       )}
                     </button>
                   </TableCell>
-                  <TableCell className="font-medium">{product.name}</TableCell>
+                  <TableCell className={injected ? 'pl-6 font-medium text-muted-foreground' : 'font-medium'}>{product.name}</TableCell>
                   <TableCell className="text-sm text-muted-foreground hidden md:table-cell">
                     {product.model_number || '-'}
                   </TableCell>
