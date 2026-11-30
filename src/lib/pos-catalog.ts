@@ -204,3 +204,22 @@ export async function transferInCost(tenant: CatalogTenant, product: Pick<Catalo
   if (product.online_price > 0) return { cost: product.online_price, basis: 'online_price', date: null }
   return { cost: 0, basis: 'none', date: null }
 }
+
+/**
+ * 「名前確認待ち」の在庫（追加申請中の商品から入り、管理者の確認がまだのもの）の ID を返す。
+ * 在庫 → 買取の明細（source_order_item_id）→ 申請（store_product_id）とたどる。移行前でテーブルが無ければ空。
+ */
+export async function heldInventoryIds(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<string[]> {
+  const sourceIds = [...new Set(items.map((i) => i.source_order_item_id).filter((v): v is string => !!v))]
+  if (sourceIds.length === 0) return []
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('order_items')
+    .select('id, store_products!inner(status)')
+    .eq('tenant_id', tenantId)
+    .in('id', sourceIds)
+    .eq('store_products.status', 'pending')
+  if (error) return []
+  const pending = new Set(((data ?? []) as { id: string }[]).map((r) => r.id))
+  return items.filter((i) => i.source_order_item_id && pending.has(i.source_order_item_id)).map((i) => i.id)
+}

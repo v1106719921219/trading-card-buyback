@@ -2,6 +2,7 @@ import { syncBuybackIntake } from '@/actions/pos-sales'
 import { createClient } from '@/lib/supabase/server'
 import { getTenant, requireTenantId } from '@/lib/tenant'
 import { pricingFromTenant } from '@/lib/pos-prices'
+import { heldInventoryIds } from '@/lib/pos-catalog'
 import { StockScreen, type StockTab } from '@/components/pos/stock-screen'
 import type { ConditionRank, InventoryItem, PriceBand } from '@/types/database'
 
@@ -40,11 +41,14 @@ export default async function PosStockPage({ searchParams }: { searchParams: Pro
     live().eq('allocation', 'store'),
     live().eq('allocation', 'store').is('sale_price', null),
   ])
+  const list = (items.data ?? []) as InventoryItem[]
+  const heldIds = tab === 'pending' ? await heldInventoryIds(tenantId, list) : []
   return (
     <StockScreen
       tab={tab}
       q={q}
-      items={(items.data ?? []) as InventoryItem[]}
+      items={list}
+      heldIds={heldIds}
       bands={(bands.data ?? []) as PriceBand[]}
       ranks={(ranks.data ?? []) as ConditionRank[]}
       counts={{ pending: pendingCount.count ?? 0, store: storeCount.count ?? 0, storeUnpriced: unpricedCount.count ?? 0 }}

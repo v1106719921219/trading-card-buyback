@@ -78,6 +78,10 @@ export function AppraiseScreen({
     unitPrice: string
     quantity: string
     reason: string
+    /** 自由入力のときの型番 */
+    model: string
+    /** 自由入力の商品を価格表への追加申請にする */
+    request: boolean
   } | null>(null)
 
   function pickProduct(p: StoreProductHit) {
@@ -88,6 +92,8 @@ export function AppraiseScreen({
       unitPrice: String(applyConditionRate(p.price, rank?.rate ?? null)),
       quantity: '1',
       reason: '',
+      model: '',
+      request: false,
     })
   }
 
@@ -120,7 +126,10 @@ export function AppraiseScreen({
     if (draftNeedsReason && !draft.reason.trim()) return toast.error('ランク外の減額には理由を入力してください')
     startTransition(async () => {
       const res = await addAppraisalItem(order.id, {
-        product_id: draft.product?.id ?? null,
+        product_id: draft.product?.kind === 'catalog' ? draft.product.id : null,
+        store_product_id: draft.product?.kind === 'store' ? draft.product.id : null,
+        request_catalog: !draft.product && draft.request,
+        model_number: !draft.product ? draft.model.trim() || null : null,
         product_name: draft.name,
         list_price: draft.listPrice,
         unit_price: unitPrice,
@@ -133,6 +142,7 @@ export function AppraiseScreen({
         toast.error(res.error)
         return
       }
+      if (!draft.product && draft.request) toast.success('価格表への追加を申請しました。買取はこのまま進められます')
       setDraft(null)
       setQuery('')
       router.refresh()
@@ -255,7 +265,7 @@ export function AppraiseScreen({
                 active={mode === 'free'}
                 onClick={() => {
                   setMode('free')
-                  setDraft({ product: null, name: '', listPrice: null, unitPrice: '', quantity: '1', reason: '' })
+                  setDraft({ product: null, name: '', listPrice: null, unitPrice: '', quantity: '1', reason: '', model: '', request: true })
                 }}
                 icon={<PencilLine className="h-4 w-4" />}
                 label="自由入力"
@@ -298,7 +308,7 @@ export function AppraiseScreen({
                                 <div className="font-medium leading-tight">{name}</div>
                                 <div className="text-xs text-muted-foreground">
                                   {code}
-                                  {` ・ 通販 ${formatYen(p.online_price)}`}
+                                  {p.kind === 'store' ? ' ・ 店舗で追加した商品' : ` ・ 通販 ${formatYen(p.online_price)}`}
                                   {p.adjusted ? ' ・ 調整済み' : ''}
                                   {p.market_price ? ` ・ 相場 ${formatYen(p.market_price)}` : ''}
                                 </div>
@@ -361,6 +371,23 @@ export function AppraiseScreen({
                       placeholder="商品名（価格表にない商品）"
                     />
                   </label>
+                  {!draft.product ? (
+                    <>
+                      <label className="text-sm sm:col-span-3">
+                        <span className="text-muted-foreground">型番（分かれば）</span>
+                        <Input value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} className="mt-1 h-11" placeholder="例: 201/165" />
+                      </label>
+                      <label className="flex items-start gap-2 text-sm sm:col-span-3">
+                        <input type="checkbox" checked={draft.request} onChange={(e) => setDraft({ ...draft, request: e.target.checked })} className="mt-1 h-5 w-5" />
+                        <span>
+                          価格表への追加を申請する
+                          <span className="block text-xs text-muted-foreground">
+                            買取はこのまま進められます。管理者が名前と型番を確かめるまで、この在庫は振分待ちで「名前確認待ち」になります。その場かぎりの物は外してください。
+                          </span>
+                        </span>
+                      </label>
+                    </>
+                  ) : null}
                   <div className="text-sm">
                     <span className="text-muted-foreground">価格表の単価</span>
                     <div className="mt-1 flex h-11 items-center tabular-nums">{draft.listPrice !== null ? formatYen(draft.listPrice) : '—（自由入力）'}</div>
