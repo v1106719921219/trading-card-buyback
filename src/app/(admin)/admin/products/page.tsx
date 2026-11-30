@@ -393,6 +393,44 @@ export default function ProductsPage() {
     return singleSeriesOptions(products.filter(isIndividualSingle).map(singleSeriesCode))
   }, [products])
 
+  // PSA10は単独シリーズを持たないため、素体シングルのシリーズを引き継ぐ。
+  // 旧データでbase_product_idが未設定の場合も、同カテゴリの商品名が一意なら表示上で対応付ける。
+  const psa10BaseIdByProductId = useMemo(() => {
+    const singlesByName = new Map<string, Product[]>()
+    const singlesById = new Map<string, Product>()
+    for (const product of products) {
+      if (!isIndividualSingle(product)) continue
+      singlesById.set(product.id, product)
+      const key = `${product.category_id}|${product.name.normalize('NFKC').toLowerCase().replace(/[\s:：]/g, '')}`
+      singlesByName.set(key, [...(singlesByName.get(key) ?? []), product])
+    }
+
+    const result = new Map<string, string>()
+    for (const product of products) {
+      if (product.subcategory?.name !== 'PSA10') continue
+      if (product.base_product_id && singlesById.has(product.base_product_id)) {
+        result.set(product.id, product.base_product_id)
+        continue
+      }
+      const baseName = product.name.replace(/\s*PSA\s*10\s*$/i, '')
+      if (baseName === product.name) continue
+      const key = `${product.category_id}|${baseName.normalize('NFKC').toLowerCase().replace(/[\s:：]/g, '')}`
+      const candidates = singlesByName.get(key) ?? []
+      if (candidates.length === 1) result.set(product.id, candidates[0].id)
+    }
+    return result
+  }, [products])
+  const singleSeriesByProductId = useMemo(() => {
+    const result = new Map<string, string>()
+    const singlesById = new Map(products.filter(isIndividualSingle).map(product => [product.id, product]))
+    for (const product of singlesById.values()) result.set(product.id, singleSeriesCode(product))
+    for (const [psa10Id, baseId] of psa10BaseIdByProductId) {
+      const base = singlesById.get(baseId)
+      if (base) result.set(psa10Id, singleSeriesCode(base))
+    }
+    return result
+  }, [products, psa10BaseIdByProductId])
+
   const rarityById = useMemo(() => new Map(products.filter(isIndividualSingle).map(p => [p.id, singleCardRarity(p.name)])), [products])
   const rarityOptions = useMemo(() => {
     const found = new Set(rarityById.values())
@@ -425,8 +463,12 @@ export default function ProductsPage() {
     const matchesPrice = !hasPriceFilter || (amount != null && amount > 0 &&
       (minPrice === '' || amount >= Number(minPrice)) &&
       (maxPrice === '' || amount <= Number(maxPrice)))
-    return (!usualBuybackOnly || usualBuybackIds.has(p.id)) && matchesVisibility && (filterRarity === 'all' || rarityById.get(p.id) === filterRarity) && (filterSeries === 'all' || (isIndividualSingle(p) && singleSeriesCode(p) === filterSeries)) && (singleScope === 'all' || (singleScope === 'bulk' ? isBulkSingle(p) : isIndividualSingle(p))) && matchesCategory && matchesSubcategory && matchesSearch && matchesPrice
-  }), priceOrder), [products, priceOrder, usualBuybackOnly, usualBuybackIds, filterVisibility, filterRarity, rarityById, filterSeries, singleScope, filterCategory, filterSubcategory, search, priceBasis, minPrice, maxPrice])
+    const seriesBase = psa10BaseIdByProductId.get(p.id)
+    const matchesSeries = filterSeries === 'all' || singleSeriesByProductId.get(p.id) === filterSeries
+    const matchesSingleScope = singleScope === 'all' ||
+      (singleScope === 'bulk' ? isBulkSingle(p) : isIndividualSingle(p) || seriesBase != null)
+    return (!usualBuybackOnly || usualBuybackIds.has(p.id)) && matchesVisibility && (filterRarity === 'all' || rarityById.get(p.id) === filterRarity) && matchesSeries && matchesSingleScope && matchesCategory && matchesSubcategory && matchesSearch && matchesPrice
+  }), priceOrder), [products, priceOrder, usualBuybackOnly, usualBuybackIds, filterVisibility, filterRarity, rarityById, psa10BaseIdByProductId, singleSeriesByProductId, filterSeries, singleScope, filterCategory, filterSubcategory, search, priceBasis, minPrice, maxPrice])
 
   useEffect(() => {
     setVisibleCount(100)
@@ -437,15 +479,19 @@ export default function ProductsPage() {
   // 素体と紐付くPSA10は、管理画面では一つのカード行にまとめて表示する。
   const linkedPsa10ByBaseId = useMemo(() => {
     const m = new Map<string, (typeof products)[number]>()
-    for (const p of products) if (p.base_product_id) m.set(p.base_product_id, p)
+    for (const p of products) {
+      const baseId = psa10BaseIdByProductId.get(p.id)
+      if (baseId) m.set(baseId, p)
+    }
     return m
-  }, [products])
+  }, [products, psa10BaseIdByProductId])
   const tableRows = useMemo(() => {
     const filteredIds = new Set(filteredProducts.map((p) => p.id))
     const rows: { product: (typeof products)[number]; psa10: (typeof products)[number] | null }[] = []
     for (const p of visibleProducts) {
       // 素体が一覧にある場合、PSA10商品は素体の行にまとめる。
-      if (p.base_product_id && filteredIds.has(p.base_product_id)) continue
+      const baseId = psa10BaseIdByProductId.get(p.id)
+      if (baseId && filteredIds.has(baseId)) continue
       // PSA10カテゴリで絞り込んだ場合は、素体を表示せずPSA10を単独行にする。
       if (p.subcategory?.name === 'PSA10') {
         rows.push({ product: p, psa10: null })
@@ -456,7 +502,7 @@ export default function ProductsPage() {
       rows.push({ product: p, psa10: psa ?? null })
     }
     return rows
-  }, [filteredProducts, visibleProducts, linkedPsa10ByBaseId])
+  }, [filteredProducts, visibleProducts, linkedPsa10ByBaseId, psa10BaseIdByProductId])
 
   const rushMarketIds = catalogReady ? (usualBuybackOnly ? filteredProducts : visibleProducts).filter(isIndividualSingle).map(p => p.id) : []
   const rushMarket = useCardrushMarket(rushMarketIds)
