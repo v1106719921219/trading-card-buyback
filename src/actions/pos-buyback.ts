@@ -17,6 +17,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
 import { catalogTenantId, loadCatalogProduct, searchCatalog } from '@/lib/pos-catalog'
 import { searchTerms } from '@/lib/pos-prices'
+import { validateStoreProduct } from '@/lib/pos-product-requests'
 import { resolveOperatorName } from '@/lib/pos-operator'
 import {
   DEFAULT_CONDITION_RANKS,
@@ -197,6 +198,8 @@ export async function createStoreIntake(input: CreateIntakeInput): Promise<Actio
 
 export interface StoreProductHit {
   id: string
+  /** catalog = 通販の価格表の商品、store = 店舗で追加して承認済みの商品 */
+  kind: 'catalog' | 'store'
   name: string
   model_number: string | null
   set_number: string | null
@@ -214,11 +217,14 @@ export async function searchStoreProducts(query: string): Promise<ActionResult<{
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   if (searchTerms(query).length === 0) return { products: [] }
-  const res = await searchCatalog(tenant, { q: query, limit: 50 })
+  const [res, own] = await Promise.all([searchCatalog(tenant, { q: query, limit: 50 }), searchApprovedStoreProducts(user.tenant_id, query)])
   if (res.error) return { error: res.error }
   return {
-    products: res.products.map((p) => ({
+    products: [
+      ...own,
+      ...res.products.map((p): StoreProductHit => ({
       id: p.id,
+      kind: 'catalog',
       name: p.name,
       model_number: p.model_number,
       set_number: p.set_number,
@@ -228,7 +234,29 @@ export async function searchStoreProducts(query: string): Promise<ActionResult<{
       market_price: p.market_price,
       image_url: p.image_url,
     })),
+    ],
   }
+}
+
+/** 店舗で追加して承認済みの商品を探す（価格表の候補の先頭に出す）。移行前でテーブルが無ければ空 */
+async function searchApprovedStoreProducts(tenantId: string, query: string): Promise<StoreProductHit[]> {
+  const db = await createClient()
+  let req = db.from('store_products').select('id, name, model_number, buy_price').eq('tenant_id', tenantId).eq('status', 'approved')
+  for (const t of searchTerms(query)) req = req.or(`name.ilike.%${t}%,model_number.ilike.%${t}%`)
+  const { data, error } = await req.order('buy_price', { ascending: false }).limit(20)
+  if (error) return []
+  return ((data ?? []) as { id: string; name: string; model_number: string | null; buy_price: number }[]).map((p) => ({
+    id: p.id,
+    kind: 'store',
+    name: p.name,
+    model_number: p.model_number,
+    set_number: null,
+    price: p.buy_price,
+    online_price: 0,
+    adjusted: false,
+    market_price: null,
+    image_url: null,
+  }))
 }
 
 /** 受付中の注文を取り、テナント・店頭・状態を確かめる */
@@ -255,6 +283,11 @@ const appraisalItemSchema = z.object({
   condition_rank: z.string().max(20).nullable(),
   price_band_id: uuid.nullable(),
   deduction_reason: z.string().max(200).nullable(),
+  /** 店舗で追加して承認済みの商品を選んだとき */
+  store_product_id: uuid.nullable().optional(),
+  /** 自由入力の商品を価格表への追加申請にする（買取はそのまま進む。管理者があとで名前を確かめる） */
+  request_catalog: z.boolean().optional(),
+  model_number: z.string().max(200).nullable().optional(),
 })
 export type AppraisalItemInputDto = z.input<typeof appraisalItemSchema>
 
@@ -289,6 +322,11 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
     if (!product) return { error: '商品が見つかりません' }
     item.product_name = product.name
     item.list_price = product.price
+  } else if (item.store_product_id) {
+    const { data: own } = await db.from('store_products').select('id, name, buy_price').eq('tenant_id', user.tenant_id).eq('id', item.store_product_id).eq('status', 'approved').maybeSingle()
+    if (!own) return { error: '商品が見つかりません' }
+    item.product_name = own.name
+    item.list_price = own.buy_price
   }
   // order_items.product_id は RLS で自テナントの商品に限られる。通販の商品は catalog_product_id にだけ入れる
   const catalogProductId = item.price_band_id ? null : item.product_id
@@ -298,6 +336,35 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
   const check = validateAppraisalItem(item, rank)
   if (!check.ok) return { error: check.error }
 
+  // 追加申請: 価格表にない商品を仮に作る。承認を待たずに買取は進む
+  let storeProductId = item.price_band_id || item.product_id ? null : (item.store_product_id ?? null)
+  let requestedId: string | null = null
+  const admin = createAdminClient()
+  if (!item.price_band_id && !item.product_id && !storeProductId && item.request_catalog) {
+    const request = validateStoreProduct({ name: item.product_name, model_number: item.model_number ?? '', buy_price: item.unit_price })
+    if (!request.ok) return { error: request.error }
+    const { data: created, error: requestError } = await admin
+      .from('store_products')
+      .insert({
+        tenant_id: user.tenant_id,
+        name: request.value.name,
+        model_number: request.value.model_number,
+        buy_price: request.value.buy_price,
+        status: 'pending',
+        requested_by: user.id,
+        requested_by_name: await resolveOperatorName(user.tenant_id, user.display_name ?? ''),
+        source_order_id: order.id,
+        requested_name: request.value.name,
+        requested_model_number: request.value.model_number,
+      })
+      .select('id')
+      .single()
+    if (requestError || !created) return { error: sanitizeError(requestError ?? new Error('insert failed')) }
+    storeProductId = created.id
+    requestedId = created.id
+    item.product_name = request.value.name
+  }
+
   const { data, error: insertError } = await db
     .from('order_items')
     .insert({
@@ -305,6 +372,7 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
       order_id: order.id,
       product_id: ownProductId,
       catalog_product_id: catalogProductId,
+      ...(storeProductId ? { store_product_id: storeProductId } : {}),
       product_name: item.product_name.trim(),
       unit_price: item.unit_price,
       quantity: item.quantity,
@@ -316,7 +384,11 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
     })
     .select('id')
     .single()
-  if (insertError || !data) return { error: sanitizeError(insertError ?? new Error('insert failed')) }
+  if (insertError || !data) {
+    // 明細を作れなかったら、仮に作った申請も残さない
+    if (requestedId) await admin.from('store_products').delete().eq('tenant_id', user.tenant_id).eq('id', requestedId).eq('status', 'pending')
+    return { error: sanitizeError(insertError ?? new Error('insert failed')) }
+  }
   for (const p of posPaths(order.id)) revalidatePath(p)
   return { itemId: data.id }
 }
@@ -367,8 +439,14 @@ export async function removeAppraisalItem(orderId: string, itemId: string): Prom
   const db = await createClient()
   const { order, error: orderError } = await loadOpenOrder(db, user.tenant_id, orderId, ['申込'])
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
+  // 追加申請つきの明細なら、申請もいっしょに取り下げる（確認前で、この受付から出したものだけ）
+  const { data: target } = await db.from('order_items').select('*').eq('tenant_id', user.tenant_id).eq('order_id', order.id).eq('id', itemId).maybeSingle()
+  const requestId = (target as { store_product_id?: string | null } | null)?.store_product_id ?? null
   const { error: deleteError } = await db.from('order_items').delete().eq('tenant_id', user.tenant_id).eq('order_id', order.id).eq('id', itemId)
   if (deleteError) return { error: sanitizeError(deleteError) }
+  if (requestId) {
+    await createAdminClient().from('store_products').delete().eq('tenant_id', user.tenant_id).eq('id', requestId).eq('status', 'pending').eq('source_order_id', order.id)
+  }
   for (const p of posPaths(order.id)) revalidatePath(p)
   return {}
 }
@@ -458,6 +536,13 @@ export async function walkAwayAppraisal(orderId: string, note?: string): Promise
     .eq('id', order.id)
     .in('status', ['申込', '検品完了'])
   if (updateError) return { error: sanitizeError(updateError) }
+  // 買い取らなかったので、この受付から出した追加申請は取り下げる（移行前でテーブルが無ければ何もしない）
+  await createAdminClient()
+    .from('store_products')
+    .update({ status: 'rejected', reviewed_at: new Date().toISOString(), reviewed_by_name: '（自動）', review_note: '持ち帰りのため取り下げ' })
+    .eq('tenant_id', user.tenant_id)
+    .eq('source_order_id', order.id)
+    .eq('status', 'pending')
   for (const p of posPaths(order.id)) revalidatePath(p)
   return {}
 }

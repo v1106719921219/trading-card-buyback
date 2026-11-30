@@ -41,6 +41,7 @@ export function StockScreen({
   ranks,
   counts,
   pricing,
+  heldIds,
 }: {
   tab: StockTab
   q: string
@@ -50,6 +51,8 @@ export function StockScreen({
   counts: { pending: number; store: number; storeUnpriced: number }
   /** 売価の初期値の決め方（仕入単価 × 上乗せ率を切り上げ） */
   pricing: StorePricing
+  /** 名前確認待ち（追加申請の確認がまだ）の在庫。振り分けできない */
+  heldIds: string[]
 }) {
   const router = useRouter()
   const [query, setQuery] = useState(q)
@@ -122,7 +125,7 @@ export function StockScreen({
           {/* 数量・売価が変わったら入力欄を作り直す */}
           {items.map((item) => {
             const key = `${item.id}:${item.quantity}:${item.sale_price ?? ''}`
-            return tab === 'pending' ? <PendingRow key={key} item={item} bands={bands} pricing={pricing} /> : <StoreRow key={key} item={item} />
+            return tab === 'pending' ? <PendingRow key={`${key}:${heldIds.includes(item.id)}`} item={item} bands={bands} pricing={pricing} held={heldIds.includes(item.id)} /> : <StoreRow key={key} item={item} />
           })}
         </ul>
       )}
@@ -153,7 +156,7 @@ function ItemHead({ item }: { item: InventoryItem }) {
   )
 }
 
-function PendingRow({ item, bands, pricing }: { item: InventoryItem; bands: PriceBand[]; pricing: StorePricing }) {
+function PendingRow({ item, bands, pricing, held }: { item: InventoryItem; bands: PriceBand[]; pricing: StorePricing; held: boolean }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [qty, setQty] = useState(String(item.quantity))
@@ -193,6 +196,11 @@ function PendingRow({ item, bands, pricing }: { item: InventoryItem; bands: Pric
           <div className="font-bold tabular-nums">{item.quantity}</div>
         </div>
       </div>
+      {held ? (
+        <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          名前確認待ち: 価格表にない商品として追加申請中です。管理者が申請を確認すると、店頭販売・価格帯・本部への振り分けができます。
+        </p>
+      ) : (
       <div className="mt-3 flex flex-wrap items-end gap-2">
         {item.quantity > 1 ? (
           <label className="text-xs text-muted-foreground">
@@ -225,6 +233,7 @@ function PendingRow({ item, bands, pricing }: { item: InventoryItem; bands: Pric
           本部へ移動
         </Button>
       </div>
+      )}
     </li>
   )
 }

@@ -1,5 +1,6 @@
 import { getCurrentUser } from '@/actions/auth'
 import { getTenant } from '@/lib/tenant'
+import { createClient } from '@/lib/supabase/server'
 import { catalogSourceName, listCatalogCategories, searchCatalog } from '@/lib/pos-catalog'
 import { pricingFromTenant } from '@/lib/pos-prices'
 import { PricesScreen } from '@/components/pos/prices-screen'
@@ -22,10 +23,12 @@ export default async function PosPricesPage({ searchParams }: { searchParams: Pr
   const adjustedOnly = sp.adj === '1'
   const pageNumber = Math.min(Math.max(Number.parseInt(sp.page ?? '1', 10) || 1, 1), 200)
 
-  const [result, categories, sourceName] = await Promise.all([
+  const supabase = await createClient()
+  const [result, categories, sourceName, pending] = await Promise.all([
     searchCatalog(tenant, { q, categoryId: categoryId || null, adjustedOnly, limit: PAGE_SIZE, offset: (pageNumber - 1) * PAGE_SIZE }),
     listCatalogCategories(tenant),
     catalogSourceName(tenant),
+    supabase.from('store_products').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('status', 'pending'),
   ])
 
   return (
@@ -40,6 +43,7 @@ export default async function PosPricesPage({ searchParams }: { searchParams: Pr
       sourceName={sourceName}
       pricing={pricingFromTenant(tenant)}
       filter={{ q, categoryId, adjustedOnly, page: pageNumber }}
+      pendingRequests={pending.count ?? 0}
     />
   )
 }
