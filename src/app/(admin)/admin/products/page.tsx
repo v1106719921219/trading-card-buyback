@@ -514,10 +514,9 @@ export default function ProductsPage() {
   async function handleBulkCreatePsa10() {
     if (!catalogReady || !tenantId || psa10BulkRunning) return
     const singleCategory = categories.find(category => category.name === 'ポケモンカード')
-    const singleSubcategory = subcategories.find(subcategory => subcategory.category_id === singleCategory?.id && subcategory.name === 'シングルカード')
     const psa10Subcategory = subcategories.find(subcategory => subcategory.category_id === singleCategory?.id && subcategory.name === 'PSA10')
-    if (!singleCategory || !singleSubcategory || !psa10Subcategory) {
-      toast.error('ポケモンカードのシングル／PSA10カテゴリを確認できませんでした')
+    if (!singleCategory || !psa10Subcategory) {
+      toast.error('ポケモンカード／PSA10カテゴリを確認できませんでした')
       return
     }
 
@@ -527,7 +526,8 @@ export default function ProductsPage() {
     let linkedCount = 0
     let ambiguousCount = 0
     try {
-      const bases = products.filter(product => product.category_id === singleCategory.id && product.subcategory_id === singleSubcategory.id)
+      // 通常シングルに加え、30th等の専用サブカテゴリも含める。まとめ商品は対象外。
+      const bases = products.filter(product => product.category_id === singleCategory.id && isIndividualSingle(product))
       const psaItems = products.filter(product => product.category_id === singleCategory.id && product.subcategory_id === psa10Subcategory.id)
       const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s:：]/g, '')
       const baseName = (value: string) => value.replace(/\s*PSA\s*10\s*$/i, '')
@@ -553,15 +553,20 @@ export default function ProductsPage() {
       }
 
       // 既存PSA10は商品名、次に型番とシリーズで照合。複数候補は変更しない。
-      const links: { psaId: string; baseId: string }[] = []
+      const links: { psaId: string; baseId: string; imageUrl?: string }[] = []
+      const basesById = new Map(bases.map(base => [base.id, base]))
       const linkedBaseIds = new Set(psaItems.flatMap(psa => psa.base_product_id ? [psa.base_product_id] : []))
       for (const psa of psaItems) {
-        if (psa.base_product_id) continue
+        if (psa.base_product_id) {
+          const base = basesById.get(psa.base_product_id)
+          if (base && !psa.image_url && base.image_url) links.push({ psaId: psa.id, baseId: base.id, imageUrl: base.image_url })
+          continue
+        }
         let candidates = basesByName.get(normalize(baseName(psa.name))) ?? []
         if (candidates.length !== 1 && signature(psa)) candidates = basesBySignature.get(signature(psa)) ?? []
         if (candidates.length === 1 && !linkedBaseIds.has(candidates[0].id)) {
           const base = candidates[0]
-          links.push({ psaId: psa.id, baseId: base.id })
+          links.push({ psaId: psa.id, baseId: base.id, ...(!psa.image_url && base.image_url ? { imageUrl: base.image_url } : {}) })
           linkedBaseIds.add(base.id)
         } else if (candidates.length > 1) {
           ambiguousCount++
@@ -594,7 +599,7 @@ export default function ProductsPage() {
           is_active: true,
           show_in_price_list: false,
           sort_order: 0,
-          image_url: null,
+          image_url: base.image_url ?? null,
           snkrdunk_url: null,
           market_price: null,
           market_listing_count: null,
@@ -607,7 +612,7 @@ export default function ProductsPage() {
       setPsa10BulkProgress(`既存PSA10を${links.length.toLocaleString()}件紐付けています…`)
       for (let offset = 0; offset < links.length; offset += 25) {
         const batch = links.slice(offset, offset + 25)
-        const results = await Promise.all(batch.map(link => supabase.from('products').update({ base_product_id: link.baseId }).eq('id', link.psaId).eq('tenant_id', tenantId)))
+        const results = await Promise.all(batch.map(link => supabase.from('products').update({ base_product_id: link.baseId, ...(link.imageUrl ? { image_url: link.imageUrl } : {}) }).eq('id', link.psaId).eq('tenant_id', tenantId)))
         const failed = results.find(result => result.error)
         if (failed?.error) throw failed.error
         linkedCount += batch.length
@@ -1466,7 +1471,7 @@ export default function ProductsPage() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>全シングルにPSA10商品を登録</AlertDialogTitle>
                   <AlertDialogDescription>
-                    ポケモンカードのシングル全件（C・Rを含む）を対象にします。既存PSA10は一致が一意のものだけ通常版と紐付け、未登録分は買取価格0円・価格表非表示で追加します。既存商品の価格は変更しません。
+                    ポケモンカードの個別シングル全件（C・R・30th等を含み、まとめ商品は除外）を対象にします。既存PSA10は一致が一意のものだけ通常版と紐付け、未登録分は買取価格0円・価格表非表示で追加します。既存商品の価格は変更しません。
                     {psa10BulkProgress && <span className="mt-2 block font-medium text-foreground">{psa10BulkProgress}</span>}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
