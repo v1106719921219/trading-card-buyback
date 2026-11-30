@@ -220,6 +220,11 @@ export default function ProductsPage() {
   // 千葉同期
   const [syncing, setSyncing] = useState(false)
 
+  // 全シングルPSA10一括登録
+  const [psa10BulkDialogOpen, setPsa10BulkDialogOpen] = useState(false)
+  const [psa10BulkProgress, setPsa10BulkProgress] = useState('')
+  const [psa10BulkRunning, setPsa10BulkRunning] = useState(false)
+
   // スニダン相場更新
   const [refreshingMarket, setRefreshingMarket] = useState(false)
 
@@ -460,7 +465,131 @@ export default function ProductsPage() {
   const defaultBuybackBusy = loading || !catalogReady || !tenantId || bulkUpdating || visibilitySaving.size > 0 || savingDefaultBuyback || defaultBuybackIds === null
   const bulkTargetCount = bulkAction === 'show' ? bulkShowTargets.length : filteredProducts.length
 
-async function syncToChiba() {
+  async function handleBulkCreatePsa10() {
+    if (!catalogReady || !tenantId || psa10BulkRunning) return
+    const singleCategory = categories.find(category => category.name === 'ポケモンカード')
+    const singleSubcategory = subcategories.find(subcategory => subcategory.category_id === singleCategory?.id && subcategory.name === 'シングルカード')
+    const psa10Subcategory = subcategories.find(subcategory => subcategory.category_id === singleCategory?.id && subcategory.name === 'PSA10')
+    if (!singleCategory || !singleSubcategory || !psa10Subcategory) {
+      toast.error('ポケモンカードのシングル／PSA10カテゴリを確認できませんでした')
+      return
+    }
+
+    setPsa10BulkRunning(true)
+    setPsa10BulkProgress('対象商品と既存PSA10を照合中…')
+    let insertedCount = 0
+    let linkedCount = 0
+    let ambiguousCount = 0
+    try {
+      const bases = products.filter(product => product.category_id === singleCategory.id && product.subcategory_id === singleSubcategory.id)
+      const psaItems = products.filter(product => product.category_id === singleCategory.id && product.subcategory_id === psa10Subcategory.id)
+      const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s:：]/g, '')
+      const baseName = (value: string) => value.replace(/\s*PSA\s*10\s*$/i, '')
+      const seriesKey = (value: string | null) => value?.trim().split(/\s+/)[0]?.normalize('NFKC').toLowerCase() ?? ''
+      const signature = (product: Product) => product.model_number && seriesKey(product.set_number)
+        ? `${normalize(product.model_number)}|${seriesKey(product.set_number)}`
+        : ''
+      const basesByName = new Map<string, Product[]>()
+      const basesBySignature = new Map<string, Product[]>()
+      const psaByName = new Map<string, Product[]>()
+      const psaBySignature = new Map<string, Product[]>()
+      const append = (map: Map<string, Product[]>, key: string, product: Product) => {
+        if (!key) return
+        map.set(key, [...(map.get(key) ?? []), product])
+      }
+      for (const base of bases) {
+        append(basesByName, normalize(base.name), base)
+        append(basesBySignature, signature(base), base)
+      }
+      for (const psa of psaItems) {
+        append(psaByName, normalize(baseName(psa.name)), psa)
+        append(psaBySignature, signature(psa), psa)
+      }
+
+      // 既存PSA10は商品名、次に型番とシリーズで照合。複数候補は変更しない。
+      const links: { psaId: string; baseId: string }[] = []
+      const linkedBaseIds = new Set(psaItems.flatMap(psa => psa.base_product_id ? [psa.base_product_id] : []))
+      for (const psa of psaItems) {
+        if (psa.base_product_id) continue
+        let candidates = basesByName.get(normalize(baseName(psa.name))) ?? []
+        if (candidates.length !== 1 && signature(psa)) candidates = basesBySignature.get(signature(psa)) ?? []
+        if (candidates.length === 1 && !linkedBaseIds.has(candidates[0].id)) {
+          const base = candidates[0]
+          links.push({ psaId: psa.id, baseId: base.id })
+          linkedBaseIds.add(base.id)
+        } else if (candidates.length > 1) {
+          ambiguousCount++
+        }
+      }
+
+      const toInsert: Record<string, unknown>[] = []
+      for (const base of bases) {
+        if (linkedBaseIds.has(base.id)) continue
+        const exactExisting = psaByName.get(normalize(base.name)) ?? []
+        const signatureExisting = signature(base) ? (psaBySignature.get(signature(base)) ?? []) : []
+        if (exactExisting.length || signatureExisting.length) {
+          ambiguousCount++
+          continue
+        }
+        const sameNameBases = basesByName.get(normalize(base.name)) ?? []
+        if (sameNameBases.length > 1) {
+          ambiguousCount++
+          continue
+        }
+        toInsert.push({
+          category_id: base.category_id,
+          subcategory_id: psa10Subcategory.id,
+          base_product_id: base.id,
+          name: `${base.name} PSA10`,
+          model_number: base.model_number,
+          set_number: base.set_number,
+          price: 0,
+          price_no_shrink: null,
+          is_active: true,
+          show_in_price_list: false,
+          sort_order: 0,
+          image_url: null,
+          snkrdunk_url: null,
+          market_price: null,
+          market_listing_count: null,
+          market_price_updated_at: null,
+          auto_closed_at: null,
+          tenant_id: tenantId,
+        })
+      }
+
+      setPsa10BulkProgress(`既存PSA10を${links.length.toLocaleString()}件紐付けています…`)
+      for (let offset = 0; offset < links.length; offset += 25) {
+        const batch = links.slice(offset, offset + 25)
+        const results = await Promise.all(batch.map(link => supabase.from('products').update({ base_product_id: link.baseId }).eq('id', link.psaId).eq('tenant_id', tenantId)))
+        const failed = results.find(result => result.error)
+        if (failed?.error) throw failed.error
+        linkedCount += batch.length
+      }
+
+      const maxSortOrder = Math.max(0, ...psaItems.map(item => item.sort_order ?? 0))
+      for (let offset = 0; offset < toInsert.length; offset += 300) {
+        const batch = toInsert.slice(offset, offset + 300).map((item, index) => ({ ...item, sort_order: maxSortOrder + offset + index + 1 }))
+        const { error } = await supabase.from('products').insert(batch)
+        if (error) throw error
+        insertedCount += batch.length
+        setPsa10BulkProgress(`PSA10商品を登録中… ${insertedCount.toLocaleString()} / ${toInsert.length.toLocaleString()}件`)
+      }
+
+      setPsa10BulkProgress(`完了：新規${insertedCount.toLocaleString()}件、既存紐付け${linkedCount.toLocaleString()}件${ambiguousCount ? `、要確認${ambiguousCount.toLocaleString()}件` : ''}`)
+      toast.success(`PSA10一括登録が完了しました（新規${insertedCount.toLocaleString()}件・既存紐付け${linkedCount.toLocaleString()}件）`)
+      await fetchData()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setPsa10BulkProgress(`途中停止：新規${insertedCount.toLocaleString()}件、既存紐付け${linkedCount.toLocaleString()}件。再読み込み後に未登録分を確認してください。`)
+      toast.error(`PSA10一括登録を停止しました: ${message}`)
+      await fetchData()
+    } finally {
+      setPsa10BulkRunning(false)
+    }
+  }
+
+  async function syncToChiba() {
     setSyncing(true)
     try {
       const res = await fetch('/api/sync-prices-to-chiba', { method: 'POST' })
@@ -1281,6 +1410,28 @@ async function syncToChiba() {
               <Download className="mr-2 h-4 w-4" />
               CSVエクスポート
             </Button>
+            <AlertDialog open={psa10BulkDialogOpen} onOpenChange={open => { if (!psa10BulkRunning) setPsa10BulkDialogOpen(open) }}>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" disabled={!catalogReady || psa10BulkRunning} onClick={() => setPsa10BulkProgress('')}>
+                  {psa10BulkRunning ? 'PSA10登録中…' : 'PSA10を一括登録'}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>全シングルにPSA10商品を登録</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    ポケモンカードのシングル全件（C・Rを含む）を対象にします。既存PSA10は一致が一意のものだけ通常版と紐付け、未登録分は買取価格0円・価格表非表示で追加します。既存商品の価格は変更しません。
+                    {psa10BulkProgress && <span className="mt-2 block font-medium text-foreground">{psa10BulkProgress}</span>}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={psa10BulkRunning}>閉じる</AlertDialogCancel>
+                  <Button onClick={() => void handleBulkCreatePsa10()} disabled={psa10BulkRunning || !catalogReady || !tenantId}>
+                    {psa10BulkRunning ? '処理中…' : '全件を登録する'}
+                  </Button>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <Dialog open={csvDialogOpen} onOpenChange={(open) => { setCsvDialogOpen(open); if (!open) { setCsvText(''); setCsvPreview([]) } }}>
               <DialogTrigger asChild>
                 <Button variant="outline" disabled={!catalogReady}>
