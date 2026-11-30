@@ -463,7 +463,7 @@ export default function ProductsPage() {
     const matchesCategory = filterCategory === 'all' || p.category_id === filterCategory
     const matchesSubcategory = filterSubcategory === 'all' || p.subcategory_id === filterSubcategory
     const matchesSearch = !search || p.name.toLowerCase().includes(search.toLowerCase()) || (p.model_number && p.model_number.toLowerCase().includes(search.toLowerCase())) || (p.set_number && p.set_number.toLowerCase().includes(search.toLowerCase()))
-    const amount = priceBasis === 'market' ? (isIndividualSingle(p) ? null : p.market_price) : p.price
+    const amount = priceBasis === 'market' ? p.market_price : p.price
     const hasPriceFilter = minPrice !== '' || maxPrice !== ''
     const matchesPrice = !hasPriceFilter || (amount != null && amount > 0 &&
       (minPrice === '' || amount >= Number(minPrice)) &&
@@ -992,7 +992,7 @@ export default function ProductsPage() {
       toast.error('スニダンURLの更新に失敗しました')
       return
     }
-    toast.success(url ? 'スニダンURLを設定しました（相場は次回更新時に取得）' : 'スニダンURLを削除しました')
+    toast.success(url ? 'スニダンURLを設定しました。「相場を更新」で相場を取得できます' : 'スニダンURLを削除しました')
     setEditingUrlId(null)
     fetchData()
   }
@@ -1745,7 +1745,7 @@ export default function ProductsPage() {
                       placeholder="例: https://snkrdunk.com/trading-cards/424297"
                     />
                     <p className="text-xs text-muted-foreground">
-                      設定すると毎日午前11時にスニダン相場を自動取得し、買取価格と比較できます
+                      URL設定後に上部の「相場を更新」を押すと取得できます。毎日午前11時にも自動更新され、買取価格は自動では変更されません。
                     </p>
                   </div>
                   <div className="space-y-2">
@@ -1936,7 +1936,7 @@ export default function ProductsPage() {
           <SelectTrigger aria-label="価格の基準" className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="buyback">買取価格で絞る</SelectItem>
-            <SelectItem value="market">スニダン相場で絞る（BOX・PSA等）</SelectItem>
+            <SelectItem value="market">スニダン相場で絞る（URL設定済み商品）</SelectItem>
           </SelectContent>
         </Select>
         <div className="flex flex-wrap items-center gap-2">
@@ -2148,7 +2148,7 @@ export default function ProductsPage() {
                     <div className="flex flex-col items-end gap-1.5">
                       {variantProducts.map(variant => <div key={variant.id} className="flex flex-col items-end">
                         {variant === psa10 && <span className="text-[10px] text-muted-foreground">PSA10</span>}
-                        {isIndividualSingle(variant) ? (
+                        {isIndividualSingle(variant) && !variant.snkrdunk_url ? (
                           <CardrushMarketCell row={rushMarket.quotes[variant.id]} busy={rushMarket.busy} error={rushMarket.error} refresh={rushMarket.refresh} />
                         ) : singleABQuotes[variant.id] ? (
                           <div className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap text-sm">
