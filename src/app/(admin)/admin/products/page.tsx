@@ -159,7 +159,7 @@ export default function ProductsPage() {
   const [filterSeries, setFilterSeries] = useState('all')
   const [filterRarity, setFilterRarity] = useState('all')
   const [filterVisibility, setFilterVisibility] = useState('all')
-  const [usualBuybackOnly, setUsualBuybackOnly] = useState(false)
+  const [usualBuybackFilter, setUsualBuybackFilter] = useState<'all' | 'usual' | 'default_single_buyback' | 'default_promo_buyback' | 'default_psa10_buyback'>('all')
   const [priceBasis, setPriceBasis] = useState('buyback')
   const [priceOrder, setPriceOrder] = useState<ProductPriceOrder>('default')
   const [minPrice, setMinPrice] = useState('')
@@ -452,6 +452,11 @@ export default function ProductsPage() {
     () => new Set(defaultBuybackGroups.flatMap(group => group.saved.map(product => product.id))),
     [defaultBuybackGroups],
   )
+  const usualBuybackIdsByGroup = useMemo(
+    () => new Map(defaultBuybackGroups.map(group => [group.key, new Set(group.saved.map(product => product.id))])),
+    [defaultBuybackGroups],
+  )
+  const usualBuybackOnly = usualBuybackFilter !== 'all'
 
   const filteredProducts = useMemo(() => sortProductsByPrice(products.filter((p) => {
     const matchesVisibility = filterVisibility === 'all' || (filterVisibility === 'shown' ? p.show_in_price_list : !p.show_in_price_list)
@@ -467,14 +472,16 @@ export default function ProductsPage() {
     const matchesSeries = filterSeries === 'all' || singleSeriesByProductId.get(p.id) === filterSeries
     const matchesSingleScope = singleScope === 'all' ||
       (singleScope === 'bulk' ? isBulkSingle(p) : isIndividualSingle(p) || seriesBase != null)
-    // いつもの買取商品だけ表示: 素体がいつものシングルなら、紐付くPSA10も一緒に表示する
-    const matchesUsual = !usualBuybackOnly || usualBuybackIds.has(p.id) || (seriesBase != null && usualBuybackIds.has(seriesBase))
+    // いつもの買取商品はグループごとに独立して絞り込む。
+    const matchesUsual = usualBuybackFilter === 'all' || (usualBuybackFilter === 'usual'
+      ? usualBuybackIds.has(p.id)
+      : usualBuybackIdsByGroup.get(usualBuybackFilter)?.has(p.id) === true)
     return matchesUsual && matchesVisibility && (filterRarity === 'all' || rarityById.get(p.id) === filterRarity) && matchesSeries && matchesSingleScope && matchesCategory && matchesSubcategory && matchesSearch && matchesPrice
-  }), priceOrder), [products, priceOrder, usualBuybackOnly, usualBuybackIds, filterVisibility, filterRarity, rarityById, psa10BaseIdByProductId, singleSeriesByProductId, filterSeries, singleScope, filterCategory, filterSubcategory, search, priceBasis, minPrice, maxPrice])
+  }), priceOrder), [products, priceOrder, usualBuybackFilter, usualBuybackIds, usualBuybackIdsByGroup, filterVisibility, filterRarity, rarityById, psa10BaseIdByProductId, singleSeriesByProductId, filterSeries, singleScope, filterCategory, filterSubcategory, search, priceBasis, minPrice, maxPrice])
 
   useEffect(() => {
     setVisibleCount(100)
-  }, [usualBuybackOnly, filterVisibility, filterRarity, filterSeries, singleScope, filterCategory, filterSubcategory, search, priceBasis, minPrice, maxPrice, priceOrder])
+  }, [usualBuybackFilter, filterVisibility, filterRarity, filterSeries, singleScope, filterCategory, filterSubcategory, search, priceBasis, minPrice, maxPrice, priceOrder])
 
   const visibleProducts = useMemo(() => filteredProducts.slice(0, visibleCount), [filteredProducts, visibleCount])
 
@@ -1809,15 +1816,26 @@ export default function ProductsPage() {
       <div className="space-y-2 rounded-lg border p-4">
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm font-medium">いつもの買取商品</p>
-          <Button
-            variant={usualBuybackOnly ? 'default' : 'outline'}
-            size="sm"
-            aria-pressed={usualBuybackOnly}
-            disabled={!usualBuybackOnly && defaultBuybackIds === null}
-            onClick={() => setUsualBuybackOnly(value => !value)}
-          >
-            いつもの買取商品だけ表示
-          </Button>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="いつもの商品の表示範囲">
+            {([
+              ['all', 'すべて表示'],
+              ['usual', 'いつもの全種類'],
+              ['default_single_buyback', 'シングルのいつも'],
+              ['default_promo_buyback', 'プロモのいつも'],
+              ['default_psa10_buyback', 'PSA10のいつも'],
+            ] as const).map(([filter, label]) => (
+              <Button
+                key={filter}
+                variant={usualBuybackFilter === filter ? 'default' : 'outline'}
+                size="sm"
+                aria-pressed={usualBuybackFilter === filter}
+                disabled={filter !== 'all' && defaultBuybackIds === null}
+                onClick={() => setUsualBuybackFilter(filter)}
+              >
+                {label}{filter !== 'all' && '（' + (filter === 'usual' ? usualBuybackIds.size : usualBuybackIdsByGroup.get(filter)?.size ?? 0) + '件）'}
+              </Button>
+            ))}
+          </div>
         </div>
         <p className="text-xs text-muted-foreground">商品一覧の「いつもの」欄で1件ずつ選び、種類ごとに保存します。選択の保存では価格表の公開状態は変わりません。</p>
         {defaultBuybackGroups.map(group => (
