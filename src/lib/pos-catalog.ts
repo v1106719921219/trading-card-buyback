@@ -165,3 +165,42 @@ export async function catalogSourceName(tenant: Pick<Tenant, 'id' | 'price_sourc
   const row = data as { display_name: string | null; name: string | null } | null
   return row ? row.display_name || row.name : null
 }
+
+/** 通販で支払いまで済んだ注文の状態（買い取りが成立したもの） */
+const PAID_ORDER_STATUSES = ['振込済', '振込確認済', '精算済']
+
+export interface TransferInCost {
+  /** 仕入単価の初期値 */
+  cost: number
+  /** recent = 通販での直近の買取単価、online_price = 買取の記録が無いので今の通販買取価格、none = どちらも無い */
+  basis: 'recent' | 'online_price' | 'none'
+  /** basis が recent のとき、その買取の日（JST の日付） */
+  date: string | null
+}
+
+/**
+ * 本部から入庫する商品の仕入単価の初期値（docs/pos/design.md 6.5 節）。
+ * 通販側には在庫の仕組みが無く、1 点ごとの仕入れ値は分からない。その商品を通販で直近に買い取った単価を使う（2026-12-01 決定）。
+ */
+export async function transferInCost(tenant: CatalogTenant, product: Pick<CatalogProduct, 'id' | 'online_price'>): Promise<TransferInCost> {
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('order_items')
+    .select('unit_price, created_at, orders!inner(status, created_at)')
+    .eq('tenant_id', catalogTenantId(tenant))
+    .eq('product_id', product.id)
+    .gt('unit_price', 0)
+    .in('orders.status', PAID_ORDER_STATUSES)
+    .order('created_at', { ascending: false })
+    .limit(1)
+  if (error) console.error('直近の買取単価を読めませんでした', error.message)
+  const row = ((data ?? []) as unknown as { unit_price: number; created_at: string; orders: { created_at: string } | { created_at: string }[] }[])[0]
+  if (row) {
+    const order = Array.isArray(row.orders) ? row.orders[0] : row.orders
+    const at = new Date(order?.created_at ?? row.created_at)
+    const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(at)
+    return { cost: row.unit_price, basis: 'recent', date }
+  }
+  if (product.online_price > 0) return { cost: product.online_price, basis: 'online_price', date: null }
+  return { cost: 0, basis: 'none', date: null }
+}

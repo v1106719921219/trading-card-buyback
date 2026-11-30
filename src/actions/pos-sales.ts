@@ -16,6 +16,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
 import { resolveOperatorName } from '@/lib/pos-operator'
 import { looksLikeBarcode, validateSalePrice } from '@/lib/pos-sales'
+import { loadCatalogProduct, transferInCost, type TransferInCost } from '@/lib/pos-catalog'
+import { pricingFromTenant, storeSalePrice } from '@/lib/pos-prices'
 import type { InventoryItem } from '@/types/database'
 
 type ActionResult<T = { ok?: true }> = ({ error: string } & Partial<T>) | ({ error?: undefined } & T)
@@ -149,6 +151,101 @@ export async function adjustInventory(input: z.input<typeof adjustSchema>): Prom
   })
   revalidateStock()
   return { diff }
+}
+
+export interface TransferInQuote {
+  productId: string
+  name: string
+  modelNumber: string | null
+  cost: number
+  basis: TransferInCost['basis']
+  date: string | null
+  /** この仕入単価での売価の初期値 */
+  salePrice: number | null
+}
+
+/** 本部から入庫する商品の仕入単価（通販での直近の買取単価）と売価の初期値を出す */
+export async function quoteTransferIn(productId: string): Promise<ActionResult<{ quote: TransferInQuote }>> {
+  const { user, tenant, error } = await requirePosUser()
+  if (error || !user) return { error }
+  if (!uuid.safeParse(productId).success) return { error: '不正なリクエストです' }
+  const product = await loadCatalogProduct(tenant, productId)
+  if (!product) return { error: '商品が見つかりません' }
+  const c = await transferInCost(tenant, product)
+  return {
+    quote: {
+      productId: product.id,
+      name: product.name,
+      modelNumber: product.model_number,
+      cost: c.cost,
+      basis: c.basis,
+      date: c.date,
+      salePrice: storeSalePrice(c.cost, pricingFromTenant(tenant)),
+    },
+  }
+}
+
+const transferInSchema = z.object({
+  productId: uuid,
+  conditionRank: z.string().trim().max(20).optional(),
+  cost: z.number().int().min(0).max(100_000_000),
+  salePrice: z.number().int().min(0).max(100_000_000).nullable(),
+  quantity: z.number().int().min(1).max(100_000),
+})
+
+/**
+ * 本部（通販）から店舗へ入庫する。社内の振替なので古物台帳には書かない（本部側で記録済み）。
+ * 仕入単価は通販での直近の買取単価が初期値で、画面で直せる。直したかどうかを入出庫履歴に残す。
+ * 売価を入れれば店頭販売、空なら振分待ち。
+ */
+export async function addTransferInInventory(input: z.input<typeof transferInSchema>): Promise<ActionResult<{ itemId: string; barcode: string }>> {
+  const { user, tenant, error } = await requirePosUser()
+  if (error || !user) return { error }
+  const parsed = transferInSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? '入力内容を確認してください' }
+  const v = parsed.data
+  const product = await loadCatalogProduct(tenant, v.productId)
+  if (!product) return { error: '商品が見つかりません' }
+  const suggested = await transferInCost(tenant, product)
+  const basisNote =
+    v.cost !== suggested.cost
+      ? `仕入単価を手入力（初期値 ${suggested.cost} 円）`
+      : suggested.basis === 'recent'
+        ? `直近の通販買取単価 ${suggested.date}`
+        : suggested.basis === 'online_price'
+          ? '通販での買取の記録なし・現在の通販買取価格'
+          : '仕入単価の記録なし'
+
+  const admin = createAdminClient()
+  const { data: item, error: insErr } = await admin
+    .from('inventory_items')
+    .insert({
+      tenant_id: user.tenant_id,
+      product_id: product.id,
+      name: product.name,
+      model_number: product.model_number,
+      condition_rank: v.conditionRank || null,
+      source: 'transfer_in',
+      cost: v.cost,
+      sale_price: v.salePrice,
+      quantity: v.quantity,
+      allocation: v.salePrice === null ? 'pending' : 'store',
+      created_by: user.id,
+    })
+    .select('id, barcode')
+    .single()
+  if (insErr || !item) return { error: insErr ? sanitizeError(insErr) : '入庫に失敗しました' }
+  await admin.from('inventory_movements').insert({
+    tenant_id: user.tenant_id,
+    inventory_item_id: item.id,
+    kind: 'in',
+    quantity: v.quantity,
+    reason: `本部から入庫（${basisNote}）`,
+    created_by: user.id,
+    created_by_name: await resolveOperatorName(user.tenant_id, user.display_name),
+  })
+  revalidateStock()
+  return { itemId: item.id, barcode: item.barcode }
 }
 
 const manualSchema = z.object({
