@@ -1002,9 +1002,9 @@ export default function ProductsPage() {
     fetchData()
   }
 
-  async function saveInlinePrice(id: string) {
+  async function saveInlinePrice(id: string, priceOverride?: string) {
     if (priceSaveLock.current) return
-    const priceNum = parseInlineProductPrice(editingPriceRef.current)
+    const priceNum = parseInlineProductPrice(priceOverride ?? editingPriceRef.current)
     if (priceNum === null) { toast.error('0以上の金額を数字で入力してください'); return }
     const original = products.find(p => p.id === id)
     if (!original || !tenantId) { toast.error('商品情報を読み込み直してください'); return }
@@ -2171,6 +2171,19 @@ export default function ProductsPage() {
                           >
                             {variant.price.toLocaleString()}円
                           </span>
+                        )}
+                        {editingPriceId !== variant.id && variant.price > 0 && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={savingPrice}
+                            title="買取価格を0円に変更し、価格表から非表示にします"
+                            aria-label="買取価格を0円にする"
+                            onClick={() => void saveInlinePrice(variant.id, '0')}
+                          >
+                            0円にする
+                          </Button>
                         )}
                       </div>)}
                     </div>
