@@ -1035,6 +1035,12 @@ export default function ProductsPage() {
       .catch((e) => toast.error(`千葉への同期に失敗しました: ${e}`))
   }
 
+  function setInlinePriceDraft(amount: number) {
+    const value = String(amount)
+    editingPriceRef.current = value
+    setEditingPriceValue(value)
+  }
+
   function parseCsv() {
     if (!catalogReady) { toast.info('全件の読み込み完了後に利用できます'); return }
     let lines = csvText.trim().split('\n').filter((l) => l.trim())
@@ -2109,7 +2115,7 @@ export default function ProductsPage() {
                       {variantProducts.map(variant => <div key={variant.id} className="flex items-center justify-end gap-1">
                         {variant === psa10 && <span className="mr-1 text-[10px] text-muted-foreground">PSA10</span>}
                         {editingPriceId === variant.id ? (
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="flex max-w-[720px] flex-wrap items-center justify-end gap-1">
                             <Input
                               type="text"
                               inputMode="numeric"
@@ -2127,7 +2133,27 @@ export default function ProductsPage() {
                               autoFocus
                             />
                             <span className="text-sm">円</span>
-                            <Button type="button" size="sm" disabled={savingPrice} onClick={() => void saveInlinePrice(variant.id)}>{savingPrice ? '保存中…' : '保存'}</Button>
+                            <Button type="button" size="xs" variant="outline" disabled={savingPrice} onClick={() => setInlinePriceDraft(0)}>0円</Button>
+{isIndividualSingle(variant) && (
+  <Button
+    type="button" size="xs" variant="outline"
+    disabled={savingPrice || currentCardrushAmount(rushMarket.quotes[variant.id]) === null}
+    onClick={() => { const amount = currentCardrushAmount(rushMarket.quotes[variant.id]); if (amount !== null) setInlinePriceDraft(amount) }}
+  >
+    {currentCardrushAmount(rushMarket.quotes[variant.id]) === null ? 'カードラッシュ未取得' : `カードラッシュ ${currentCardrushAmount(rushMarket.quotes[variant.id])!.toLocaleString()}円`}
+  </Button>
+)}
+{variant.snkrdunk_url && ([90, 93, 95, 97, 100] as const).map(percent => {
+  const amount = variant.market_price != null && variant.market_price > 0
+    ? Math.floor(variant.market_price * percent / 10000) * 100
+    : null
+  return (
+    <Button key={percent} type="button" size="xs" variant="outline" disabled={savingPrice || amount === null} onClick={() => { if (amount !== null) setInlinePriceDraft(amount) }}>
+      スニダン{percent}%{amount === null ? '' : ` ${amount.toLocaleString()}円`}
+    </Button>
+  )
+})}
+<Button type="button" size="sm" disabled={savingPrice} onClick={() => void saveInlinePrice(variant.id)}>{savingPrice ? '保存中…' : '保存'}</Button>
                           </div>
                         ) : (
                           <span
