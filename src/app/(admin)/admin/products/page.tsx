@@ -429,24 +429,29 @@ export default function ProductsPage() {
 
   const visibleProducts = useMemo(() => filteredProducts.slice(0, visibleCount), [filteredProducts, visibleCount])
 
-  // シングル行の直下に紐付くPSA10行を差し込み、シングルの一覧からPSA10の価格・相場も管理できるようにする
+  // 素体と紐付くPSA10は、管理画面では一つのカード行にまとめて表示する。
   const linkedPsa10ByBaseId = useMemo(() => {
     const m = new Map<string, (typeof products)[number]>()
     for (const p of products) if (p.base_product_id) m.set(p.base_product_id, p)
     return m
   }, [products])
   const tableRows = useMemo(() => {
-    const baseIdsInList = new Set(visibleProducts.map((p) => p.id))
-    const rows: { product: (typeof products)[number]; injected: boolean }[] = []
+    const filteredIds = new Set(filteredProducts.map((p) => p.id))
+    const rows: { product: (typeof products)[number]; psa10: (typeof products)[number] | null }[] = []
     for (const p of visibleProducts) {
-      // 素体も同じ一覧に出ているPSA10は素体の直下に差し込むため、単独行はスキップ
-      if (p.base_product_id && baseIdsInList.has(p.base_product_id)) continue
-      rows.push({ product: p, injected: false })
-      const psa = linkedPsa10ByBaseId.get(p.id)
-      if (psa) rows.push({ product: psa, injected: true })
+      // 素体が一覧にある場合、PSA10商品は素体の行にまとめる。
+      if (p.base_product_id && filteredIds.has(p.base_product_id)) continue
+      // PSA10カテゴリで絞り込んだ場合は、素体を表示せずPSA10を単独行にする。
+      if (p.subcategory?.name === 'PSA10') {
+        rows.push({ product: p, psa10: null })
+        continue
+      }
+      const linkedPsa = linkedPsa10ByBaseId.get(p.id)
+      const psa = linkedPsa && filteredIds.has(linkedPsa.id) ? linkedPsa : null
+      rows.push({ product: p, psa10: psa ?? null })
     }
     return rows
-  }, [visibleProducts, linkedPsa10ByBaseId])
+  }, [filteredProducts, visibleProducts, linkedPsa10ByBaseId])
 
   const rushMarketIds = catalogReady ? (usualBuybackOnly ? filteredProducts : visibleProducts).filter(isIndividualSingle).map(p => p.id) : []
   const rushMarket = useCardrushMarket(rushMarketIds)
@@ -1800,10 +1805,11 @@ async function syncToChiba() {
                 </TableCell>
               </TableRow>
             ) : (
-              tableRows.map(({ product, injected }) => (
-                <SortableRow key={product.id} id={product.id} disabled={injected || !catalogReady || usualBuybackOnly || priceOrder !== 'default'}>
+              tableRows.map(({ product, psa10 }) => {
+                const variantProducts = psa10 ? [product, psa10] : [product]
+                return <SortableRow key={product.id} id={product.id} disabled={!catalogReady || usualBuybackOnly || priceOrder !== 'default'}>
                   <TableCell className="hidden md:table-cell">
-                    {injected ? <span className="pl-1 text-muted-foreground">└</span> : <DragHandle />}
+                    <DragHandle />
                   </TableCell>
                   <TableCell className="hidden sm:table-cell">
                     <button
@@ -1833,189 +1839,209 @@ async function syncToChiba() {
                       )}
                     </button>
                   </TableCell>
-                  <TableCell className={injected ? 'pl-6 font-medium text-muted-foreground' : 'font-medium'}>{product.name}</TableCell>
+                  <TableCell className="font-medium">
+                    <div className="flex flex-col gap-1.5">
+                      {variantProducts.map((variant) => (
+                        <div key={variant.id} className="min-w-0">
+                          {variant === psa10 ? (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">PSA10</span>
+                          ) : (
+                            <span>{variant.name}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </TableCell>
                   <TableCell className="text-sm text-muted-foreground hidden md:table-cell">
-                    {product.model_number || '-'}
+                    <div className="flex flex-col gap-1.5">{variantProducts.map(variant => <span key={variant.id}>{variant.model_number || '-'}</span>)}</div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground hidden lg:table-cell">
-                    {product.set_number || '-'}
+                    <div className="flex flex-col gap-1.5">{variantProducts.map(variant => <span key={variant.id}>{variant.set_number || '-'}</span>)}</div>
                   </TableCell>
                   <TableCell className="hidden sm:table-cell">
                     <Badge variant="outline">{product.category?.name}</Badge>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground hidden lg:table-cell">
-                    {product.subcategory?.name || '-'}
+                    <div className="flex flex-col gap-1.5">{variantProducts.map(variant => <span key={variant.id}>{variant.subcategory?.name || '-'}</span>)}</div>
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-col gap-1">
-                      {defaultBuybackGroups.filter(group => group.matches(product)).map(group => {
-                        const selected = defaultBuybackDraftIds?.get(group.key)?.has(product.id)
-                          ?? defaultBuybackIds?.get(group.key)?.has(product.id)
+                      {variantProducts.map(variant => defaultBuybackGroups.filter(group => group.matches(variant)).map(group => {
+                        const selected = defaultBuybackDraftIds?.get(group.key)?.has(variant.id)
+                          ?? defaultBuybackIds?.get(group.key)?.has(variant.id)
                           ?? false
-                        return (
-                          <label key={group.key} className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
-                            <Checkbox
-                              checked={selected}
-                              disabled={!catalogReady || savingDefaultBuyback || defaultBuybackIds === null}
-                              onCheckedChange={checked => toggleDefaultBuybackSelection(group.key, product.id, checked === true)}
-                              aria-label={`${product.name}をいつもの${group.label}に${selected ? '含める' : '追加'}`}
+                        return <label key={`${variant.id}-${group.key}`} className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
+                          <Checkbox
+                            checked={selected}
+                            disabled={!catalogReady || savingDefaultBuyback || defaultBuybackIds === null}
+                            onCheckedChange={checked => toggleDefaultBuybackSelection(group.key, variant.id, checked === true)}
+                            aria-label={`${variant.name}をいつもの${group.label}に${selected ? '含める' : '追加'}`}
+                          />
+                          {group.label}
+                        </label>
+                      }))}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex flex-col items-end gap-1.5">
+                      {variantProducts.map(variant => <div key={variant.id} className="flex items-center justify-end gap-1">
+                        {variant === psa10 && <span className="mr-1 text-[10px] text-muted-foreground">PSA10</span>}
+                        {editingPriceId === variant.id ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <Input
+                              type="text"
+                              inputMode="numeric"
+                              value={editingPriceValue}
+                              onChange={(e) => { const v = e.target.value; editingPriceRef.current = v; setEditingPriceValue(v) }}
+                              aria-label={`${variant.name}の買取価格`}
+                              disabled={savingPrice}
+                              className="w-24 h-8 text-right"
+                              onFocus={(e) => e.target.select()}
+                              onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                                if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void saveInlinePrice(variant.id) }
+                                if (e.key === 'Escape' && !savingPrice) setEditingPriceId(null)
+                              }}
+                              autoFocus
                             />
-                            {group.label}
-                          </label>
-                        )
+                            <span className="text-sm">円</span>
+                            <Button type="button" size="sm" disabled={savingPrice} onClick={() => void saveInlinePrice(variant.id)}>{savingPrice ? '保存中…' : '保存'}</Button>
+                          </div>
+                        ) : (
+                          <span
+                            className="cursor-pointer hover:text-primary"
+                            onClick={() => {
+                              setEditingPriceId(variant.id)
+                              editingPriceRef.current = String(variant.price)
+                              setEditingPriceValue(String(variant.price))
+                            }}
+                          >
+                            {variant.price.toLocaleString()}円
+                          </span>
+                        )}
+                      </div>)}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right hidden md:table-cell">
+                    <div className="flex flex-col items-end gap-1.5">
+                      {variantProducts.map(variant => <div key={variant.id} className="flex flex-col items-end">
+                        {variant === psa10 && <span className="text-[10px] text-muted-foreground">PSA10</span>}
+                        {isIndividualSingle(variant) ? (
+                          <CardrushMarketCell row={rushMarket.quotes[variant.id]} busy={rushMarket.busy} error={rushMarket.error} refresh={rushMarket.refresh} />
+                        ) : singleABQuotes[variant.id] ? (
+                          <div className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap text-sm">
+                            <span>状態A：{singleABQuotes[variant.id].quote.A.price.toLocaleString()}円</span>
+                            <span>状態B：{singleABQuotes[variant.id].quote.B.price.toLocaleString()}円</span>
+                            <MarketUpdateStamp date={singleABQuotes[variant.id].quote.checked_at} kind="checked" />
+                          </div>
+                        ) : editingUrlId === variant.id ? (
+                          <Input
+                            type="text"
+                            placeholder="スニダンURLを貼り付け"
+                            value={editingUrlValue}
+                            onChange={(e) => { editingUrlRef.current = e.target.value; setEditingUrlValue(e.target.value) }}
+                            className="w-40 h-8 text-xs"
+                            autoFocus
+                            onFocus={(e) => e.target.select()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') saveInlineUrl(variant.id)
+                              if (e.key === 'Escape') setEditingUrlId(null)
+                            }}
+                            onBlur={() => saveInlineUrl(variant.id)}
+                          />
+                        ) : (
+                          <span className="inline-flex flex-col items-end gap-0.5">
+                            <span className="inline-flex items-center justify-end gap-1.5">
+                              <span
+                                className="cursor-pointer hover:text-primary text-sm"
+                                title={variant.market_price != null
+                                  ? `出品数: ${variant.market_listing_count ?? '-'}件\n更新: ${variant.market_price_updated_at ? new Date(variant.market_price_updated_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-'}\nクリックでURL編集`
+                                  : 'クリックでスニダンURLを設定'}
+                                onClick={() => {
+                                  setEditingUrlId(variant.id)
+                                  editingUrlRef.current = variant.snkrdunk_url || ''
+                                  setEditingUrlValue(variant.snkrdunk_url || '')
+                                }}
+                              >
+                                {variant.market_price != null
+                                  ? `${variant.market_price.toLocaleString()}円`
+                                  : variant.snkrdunk_url
+                                    ? <span className="text-muted-foreground/50">未取得</span>
+                                    : <span className="text-muted-foreground/50">URL設定</span>}
+                              </span>
+                              {variant.snkrdunk_url && (
+                                <a href={variant.snkrdunk_url} target="_blank" rel="noopener noreferrer" title="スニダンで開く" className="text-muted-foreground hover:text-primary" onClick={(e) => e.stopPropagation()}>
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </a>
+                              )}
+                            </span>
+                            {variant.market_price != null && <><span className="text-[10px] text-muted-foreground">スニダン</span><MarketUpdateStamp date={variant.market_price_updated_at} kind="checked" /></>}
+                          </span>
+                        )}
+                      </div>)}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-col gap-1.5">
+                      {variantProducts.map(variant => {
+                        const status = psa10VisibilityStatus(variant)
+                        const saving = visibilitySaving.has(variant.id)
+                        return <div key={variant.id} className="min-w-28">
+                          {variant === psa10 && <div className="mb-0.5 text-[10px] text-muted-foreground">PSA10</div>}
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              aria-label={`${variant.name}を価格表に表示`}
+                              checked={variant.show_in_price_list}
+                              disabled={saving || bulkUpdating}
+                              title={status?.reason ?? (!variant.show_in_price_list && variant.auto_closed_at ? 'オンにすると受付を再開します' : '価格表の表示を切り替え')}
+                              onCheckedChange={show => togglePriceList(variant, show)}
+                            />
+                            <span aria-live="polite" className={`whitespace-nowrap text-xs ${variant.show_in_price_list ? 'font-medium text-orange-600' : 'text-muted-foreground'}`}>{saving ? '保存中…' : variant.show_in_price_list ? '表示中' : '非表示'}</span>
+                          </div>
+                          {status && <div className="mt-1 max-w-44 text-xs text-muted-foreground">{status.reason}</div>}
+                          {!variant.show_in_price_list && variant.auto_closed_at && !status && <div className="mt-1 text-xs text-muted-foreground">受付締切・オンで再開</div>}
+                        </div>
                       })}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">
-                    {editingPriceId === product.id ? (
-                      <div className="flex items-center justify-end gap-1">
-                        <Input
-                          type="text"
-                          inputMode="numeric"
-                          value={editingPriceValue}
-                          onChange={(e) => { const v = e.target.value; editingPriceRef.current = v; setEditingPriceValue(v) }}
-                          aria-label={`${product.name}の買取価格`}
-                          disabled={savingPrice}
-                          className="w-24 h-8 text-right"
-                          onFocus={(e) => e.target.select()}
-                          onKeyDown={(e) => {
-                            if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                            if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void saveInlinePrice(product.id) }
-                            if (e.key === 'Escape' && !savingPrice) setEditingPriceId(null)
-                          }}
-                          autoFocus
-                        />
-                        <span className="text-sm">円</span>
-                        <Button type="button" size="sm" disabled={savingPrice} onClick={() => void saveInlinePrice(product.id)}>{savingPrice ? '保存中…' : '保存'}</Button>
-                      </div>
-                    ) : (
-                      <span
-                        className="cursor-pointer hover:text-primary"
-                        onClick={() => {
-                          setEditingPriceId(product.id)
-                          editingPriceRef.current = String(product.price)
-                          setEditingPriceValue(String(product.price))
-                        }}
-                      >
-                        {product.price.toLocaleString()}円
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right hidden md:table-cell">
-                    {isIndividualSingle(product) ? (
-                      <CardrushMarketCell row={rushMarket.quotes[product.id]} busy={rushMarket.busy} error={rushMarket.error} refresh={rushMarket.refresh} />
-                    ) : singleABQuotes[product.id] ? (
-                      <div className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap text-sm">
-                        <span>状態A：{singleABQuotes[product.id].quote.A.price.toLocaleString()}円</span>
-                        <span>状態B：{singleABQuotes[product.id].quote.B.price.toLocaleString()}円</span>
-                        <MarketUpdateStamp date={singleABQuotes[product.id].quote.checked_at} kind="checked" />
-                      </div>
-                    ) : editingUrlId === product.id ? (
-                      <Input
-                        type="text"
-                        placeholder="スニダンURLを貼り付け"
-                        value={editingUrlValue}
-                        onChange={(e) => { editingUrlRef.current = e.target.value; setEditingUrlValue(e.target.value) }}
-                        className="w-48 h-8 text-xs"
-                        autoFocus
-                        onFocus={(e) => e.target.select()}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') saveInlineUrl(product.id)
-                          if (e.key === 'Escape') setEditingUrlId(null)
-                        }}
-                        onBlur={() => saveInlineUrl(product.id)}
-                      />
-                    ) : (
-                      <span className="inline-flex flex-col items-end gap-0.5">
-                        <span className="inline-flex items-center justify-end gap-1.5">
-                        <span
-                          className="cursor-pointer hover:text-primary text-sm"
-                          title={product.market_price != null
-                            ? `出品数: ${product.market_listing_count ?? '-'}件\n更新: ${product.market_price_updated_at ? new Date(product.market_price_updated_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-'}\nクリックでURL編集`
-                            : 'クリックでスニダンURLを設定'}
-                          onClick={() => {
-                            setEditingUrlId(product.id)
-                            editingUrlRef.current = product.snkrdunk_url || ''
-                            setEditingUrlValue(product.snkrdunk_url || '')
-                          }}
+                    <div className="flex flex-col items-end gap-1.5">
+                      {variantProducts.map(variant => <div key={variant.id} className="flex items-center justify-end gap-1">
+                        {variant === psa10 && <span className="mr-1 text-[10px] text-muted-foreground">PSA10</span>}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`${variant.name}を編集`}
+                          onClick={() => openEdit(variant)}
                         >
-                          {product.market_price != null
-                            ? `${product.market_price.toLocaleString()}円`
-                            : product.snkrdunk_url
-                              ? <span className="text-muted-foreground/50">未取得</span>
-                              : <span className="text-muted-foreground/50">URL設定</span>}
-                        </span>
-                        {product.snkrdunk_url && (
-                          <a
-                            href={product.snkrdunk_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="スニダンで開く"
-                            className="text-muted-foreground hover:text-primary"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        )}
-                        </span>
-                        {product.market_price != null && <><span className="text-[10px] text-muted-foreground">スニダン</span><MarketUpdateStamp date={product.market_price_updated_at} kind="checked" /></>}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {(() => {
-                      const status = psa10VisibilityStatus(product)
-                      const saving = visibilitySaving.has(product.id)
-                      return <div className="min-w-28">
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            aria-label={`${product.name}を価格表に表示`}
-                            checked={product.show_in_price_list}
-                            disabled={saving || bulkUpdating}
-                            title={status?.reason ?? (!product.show_in_price_list && product.auto_closed_at ? 'オンにすると受付を再開します' : '価格表の表示を切り替え')}
-                            onCheckedChange={show => togglePriceList(product, show)}
-                          />
-                          <span aria-live="polite" className={`whitespace-nowrap text-xs ${product.show_in_price_list ? 'font-medium text-orange-600' : 'text-muted-foreground'}`}>{saving ? '保存中…' : product.show_in_price_list ? '表示中' : '非表示'}</span>
-                        </div>
-                        {status && <div className="mt-1 max-w-44 text-xs text-muted-foreground">{status.reason}</div>}
-                        {!product.show_in_price_list && product.auto_closed_at && !status && <div className="mt-1 text-xs text-muted-foreground">受付締切・オンで再開</div>}
-                      </div>
-                    })()}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => openEdit(product)}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                          <Button variant="ghost" size="icon">
-                            <Trash2 className="h-4 w-4 text-destructive" />
-                          </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>商品を削除</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              「{product.name}」を削除しますか？
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>キャンセル</AlertDialogCancel>
-                            <AlertDialogAction onClick={() => handleDelete(product.id)}>
-                              削除
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <AlertDialog>
+                          <AlertDialogTrigger asChild>
+                            <Button variant="ghost" size="icon" aria-label={`${variant.name}を削除`}>
+                              <Trash2 className="h-4 w-4 text-destructive" />
+                            </Button>
+                          </AlertDialogTrigger>
+                          <AlertDialogContent>
+                            <AlertDialogHeader>
+                              <AlertDialogTitle>商品を削除</AlertDialogTitle>
+                              <AlertDialogDescription>
+                                「{variant.name}」を削除しますか？
+                              </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                              <AlertDialogCancel>キャンセル</AlertDialogCancel>
+                              <AlertDialogAction onClick={() => handleDelete(variant.id)}>
+                                削除
+                              </AlertDialogAction>
+                            </AlertDialogFooter>
+                          </AlertDialogContent>
+                        </AlertDialog>
+                      </div>)}
                     </div>
                   </TableCell>
                 </SortableRow>
-              ))
+              })
             )}
           </TableBody>
           </SortableContext>
