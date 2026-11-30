@@ -467,7 +467,9 @@ export default function ProductsPage() {
     const matchesSeries = filterSeries === 'all' || singleSeriesByProductId.get(p.id) === filterSeries
     const matchesSingleScope = singleScope === 'all' ||
       (singleScope === 'bulk' ? isBulkSingle(p) : isIndividualSingle(p) || seriesBase != null)
-    return (!usualBuybackOnly || usualBuybackIds.has(p.id)) && matchesVisibility && (filterRarity === 'all' || rarityById.get(p.id) === filterRarity) && matchesSeries && matchesSingleScope && matchesCategory && matchesSubcategory && matchesSearch && matchesPrice
+    // いつもの買取商品だけ表示: 素体がいつものシングルなら、紐付くPSA10も一緒に表示する
+    const matchesUsual = !usualBuybackOnly || usualBuybackIds.has(p.id) || (seriesBase != null && usualBuybackIds.has(seriesBase))
+    return matchesUsual && matchesVisibility && (filterRarity === 'all' || rarityById.get(p.id) === filterRarity) && matchesSeries && matchesSingleScope && matchesCategory && matchesSubcategory && matchesSearch && matchesPrice
   }), priceOrder), [products, priceOrder, usualBuybackOnly, usualBuybackIds, filterVisibility, filterRarity, rarityById, psa10BaseIdByProductId, singleSeriesByProductId, filterSeries, singleScope, filterCategory, filterSubcategory, search, priceBasis, minPrice, maxPrice])
 
   useEffect(() => {
