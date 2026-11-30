@@ -204,3 +204,60 @@ export async function transferInCost(tenant: CatalogTenant, product: Pick<Catalo
   if (product.online_price > 0) return { cost: product.online_price, basis: 'online_price', date: null }
   return { cost: 0, basis: 'none', date: null }
 }
+
+export interface HeldRequest {
+  /** 追加申請（store_products）の ID */
+  requestId: string
+  name: string
+  model_number: string | null
+  buy_price: number
+}
+
+/**
+ * 「名前確認待ち」の在庫（追加申請中の商品から入り、管理者の確認がまだのもの）と、その申請の内容を返す。
+ * 在庫 → 買取の明細（source_order_item_id）→ 申請（store_product_id）とたどる。移行前でテーブルが無ければ空。
+ */
+export async function heldInventoryRequests(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<Record<string, HeldRequest>> {
+  const sourceIds = [...new Set(items.map((i) => i.source_order_item_id).filter((v): v is string => !!v))]
+  if (sourceIds.length === 0) return {}
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('order_items')
+    .select('id, store_products!inner(id, name, model_number, buy_price, status)')
+    .eq('tenant_id', tenantId)
+    .in('id', sourceIds)
+    .eq('store_products.status', 'pending')
+  if (error) return {}
+  type Product = { id: string; name: string; model_number: string | null; buy_price: number }
+  const bySource = new Map<string, HeldRequest>()
+  for (const row of (data ?? []) as unknown as { id: string; store_products: Product | Product[] }[]) {
+    const p = Array.isArray(row.store_products) ? row.store_products[0] : row.store_products
+    if (p) bySource.set(row.id, { requestId: p.id, name: p.name, model_number: p.model_number, buy_price: p.buy_price })
+  }
+  const out: Record<string, HeldRequest> = {}
+  for (const item of items) {
+    const held = item.source_order_item_id ? bySource.get(item.source_order_item_id) : undefined
+    if (held) out[item.id] = held
+  }
+  return out
+}
+
+/** 「名前確認待ち」の在庫の ID だけ */
+export async function heldInventoryIds(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<string[]> {
+  return Object.keys(await heldInventoryRequests(tenantId, items))
+}
+
+/**
+ * 在庫の画面で確認を待っている追加申請の件数（左メニューの「在庫」のバッジ用）。
+ * 支払いまで済んだ買取から出た、確認前の申請を数える。会計前の申請は在庫にまだ無いので数えない。
+ */
+export async function countHeldRequests(tenantId: string): Promise<number> {
+  const admin = createAdminClient()
+  const { data: pending, error } = await admin.from('store_products').select('source_order_id').eq('tenant_id', tenantId).eq('status', 'pending').not('source_order_id', 'is', null).limit(500)
+  if (error) return 0
+  const rows = (pending ?? []) as { source_order_id: string }[]
+  if (rows.length === 0) return 0
+  const { data: paid } = await admin.from('orders').select('id').eq('tenant_id', tenantId).in('id', [...new Set(rows.map((r) => r.source_order_id))]).in('status', PAID_ORDER_STATUSES)
+  const paidIds = new Set(((paid ?? []) as { id: string }[]).map((o) => o.id))
+  return rows.filter((r) => paidIds.has(r.source_order_id)).length
+}

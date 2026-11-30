@@ -16,7 +16,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
 import { resolveOperatorName } from '@/lib/pos-operator'
 import { looksLikeBarcode, validateSalePrice } from '@/lib/pos-sales'
-import { loadCatalogProduct, transferInCost, type TransferInCost } from '@/lib/pos-catalog'
+import { heldInventoryIds, loadCatalogProduct, transferInCost, type TransferInCost } from '@/lib/pos-catalog'
+import { NAME_CHECK_HOLD_MESSAGE } from '@/lib/pos-product-requests'
 import { pricingFromTenant, storeSalePrice } from '@/lib/pos-prices'
 import type { InventoryItem } from '@/types/database'
 
@@ -66,6 +67,9 @@ export async function allocateInventory(input: z.input<typeof allocateSchema>): 
   if (v.target === 'store' && (v.salePrice === null || v.salePrice === undefined)) return { error: '売価を入力してください' }
   if (v.target === 'band' && !v.bandId) return { error: '価格帯を選んでください' }
   const admin = createAdminClient()
+  // 追加申請中の商品から入った在庫は、管理者が名前を確かめるまで棚にも価格帯にも本部にも回さない
+  const { data: target } = await admin.from('inventory_items').select('id, source_order_item_id').eq('tenant_id', user.tenant_id).eq('id', v.itemId).maybeSingle()
+  if (target && (await heldInventoryIds(user.tenant_id, [target])).length > 0) return { error: NAME_CHECK_HOLD_MESSAGE }
   const { data, error: rpcErr } = await admin.rpc('store_allocate_inventory', {
     p_tenant: user.tenant_id,
     p_item: v.itemId,

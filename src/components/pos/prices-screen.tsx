@@ -42,6 +42,7 @@ export function PricesScreen({
   sourceName,
   pricing,
   filter,
+  pendingRequests,
 }: {
   canEdit: boolean
   products: CatalogProduct[]
@@ -51,6 +52,8 @@ export function PricesScreen({
   sourceName: string | null
   pricing: StorePricing
   filter: Filter
+  /** 確認待ちの追加申請の件数 */
+  pendingRequests: number
 }) {
   const router = useRouter()
   const [query, setQuery] = useState(filter.q)
@@ -64,6 +67,12 @@ export function PricesScreen({
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-bold">価格表</h1>
         {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">閲覧のみ（価格の調整は管理者が行います）</span> : null}
+        <Link
+          href="/pos/prices/requests"
+          className="ml-auto rounded-full border px-4 py-1.5 text-sm hover:bg-muted"
+        >
+          店舗で追加した商品{pendingRequests > 0 ? `（申請中 ${pendingRequests} 件）` : ''}
+        </Link>
       </div>
       <p className="text-xs text-muted-foreground">
         {sourceName ? `${sourceName} の価格表をそのまま読んでいます（通販で価格が変わるとすぐ反映されます）。` : 'この店舗の商品を表示しています（通販の価格表が未設定です）。'}

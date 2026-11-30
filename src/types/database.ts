@@ -184,6 +184,8 @@ export interface OrderItem {
   price_band_id?: string | null
   /** 店頭査定: ランク適用前の価格表の単価 */
   list_price?: number | null
+  catalog_product_id?: string | null
+  store_product_id?: string | null
   /** 店頭査定: ランク外の減額理由 */
   deduction_reason?: string | null
   created_at: string

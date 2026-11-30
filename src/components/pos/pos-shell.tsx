@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -19,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { countHeldStoreProducts } from '@/actions/pos-product-requests'
 import { canManagePosStaff, canSeePosFigures } from '@/lib/store-mode'
 import type { Profile } from '@/types/database'
 
@@ -73,15 +75,46 @@ export function PosShell({
   profile,
   tenantName,
   operatorName,
+  badges,
   children,
 }: {
   profile: Profile
   tenantName: string
   operatorName?: string | null
+  /** メニューに出す件数（href ごと）。0 は出さない。例: 在庫 = 名前確認待ち */
+  badges?: Record<string, number>
   children: React.ReactNode
 }) {
   const router = useRouter()
   const pathname = usePathname()
+
+  // 名前確認待ちの在庫の件数を、開いたままでも 30 秒おきに取り直す（別の端末で申請されても気づけるように）。
+  // 画面が裏にある間は止め、戻ったときにすぐ取り直す。サーバーから届いた件数（承認直後など）が変わったら、そちらを優先する
+  const serverPending = badges?.['/pos/stock'] ?? 0
+  const canReview = profile.role === 'admin' || profile.role === 'manager'
+  const [polled, setPolled] = useState<{ base: number; count: number } | null>(null)
+  useEffect(() => {
+    if (!canReview) return
+    let stopped = false
+    const fetchCount = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const res = await countHeldStoreProducts()
+        if (!stopped && res.count !== null) setPolled({ base: serverPending, count: res.count })
+      } catch {
+        // 通信できないときは、次の回でまた取りにいく
+      }
+    }
+    const timer = window.setInterval(fetchCount, 30_000)
+    document.addEventListener('visibilitychange', fetchCount)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', fetchCount)
+    }
+  }, [canReview, serverPending])
+  const pendingRequests = polled && polled.base === serverPending ? polled.count : serverPending
+  const liveBadges: Record<string, number> = { ...badges, '/pos/stock': pendingRequests }
 
   async function handleLogout() {
     const supabase = createClient()
@@ -109,10 +142,22 @@ export function PosShell({
         {visibleRailItems(RAIL_ITEMS, profile.role).map((item) => {
           const on = isActive(pathname, item)
           const Icon = item.icon
+          const badge = liveBadges[item.href] ?? 0
           return (
-            <Link key={item.href} href={item.href} aria-current={on ? 'page' : undefined} className={itemClass(on)}>
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={on ? 'page' : undefined}
+              aria-label={badge > 0 ? `${item.label}（確認待ち ${badge} 件）` : undefined}
+              className={`relative ${itemClass(on)}`}
+            >
               <Icon className="h-[22px] w-[22px]" strokeWidth={1.8} />
               {item.label}
+              {badge > 0 ? (
+                <span className="absolute right-1 top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold leading-none text-white md:right-2 md:top-1">
+                  {badge > 99 ? '99+' : badge}
+                </span>
+              ) : null}
             </Link>
           )
         })}
