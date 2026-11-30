@@ -453,7 +453,7 @@ export default function ProductsPage() {
     [defaultBuybackGroups],
   )
   const usualBuybackIdsByGroup = useMemo(
-    () => new Map(defaultBuybackGroups.map(group => [group.key, new Set(group.saved.map(product => product.id))])),
+    () => new Map(defaultBuybackGroups.map(group => [group.key.slice(0, group.key.lastIndexOf('_')), new Set(group.saved.map(product => product.id))])),
     [defaultBuybackGroups],
   )
   const usualBuybackOnly = usualBuybackFilter !== 'all'
