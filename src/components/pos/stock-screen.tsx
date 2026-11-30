@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { ClipboardList, Plus, Search, Truck } from 'lucide-react'
+import { ClipboardList, Plus, Printer, Search, Truck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { addManualInventory, addTransferInInventory, adjustInventory, allocateInventory, quoteTransferIn, setInventorySalePrice, type TransferInQuote } from '@/actions/pos-sales'
@@ -84,6 +84,14 @@ export function StockScreen({
               検索
             </Button>
           </>
+        ) : null}
+        {tab === 'store' ? (
+          <Button asChild variant="outline" className="h-10">
+            <Link href={q ? `/pos/stock/labels?q=${encodeURIComponent(q)}` : '/pos/stock/labels'}>
+              <Printer className="h-4 w-4" />
+              ラベル印刷
+            </Link>
+          </Button>
         ) : null}
         <Button asChild variant="outline" className="h-10">
           <Link href="/pos/stock/stocktake">
@@ -300,6 +308,10 @@ function StoreRow({ item }: { item: InventoryItem }) {
           <div className="text-xs text-muted-foreground">数量</div>
           <div className="font-bold tabular-nums">{item.quantity}</div>
         </div>
+        <Link href={`/pos/stock/labels?ids=${item.id}`} className="flex h-10 items-center gap-1 self-end rounded-md border px-3 text-sm hover:bg-muted" title="この在庫のラベルを印刷">
+          <Printer className="h-4 w-4" />
+          ラベル
+        </Link>
         <label className="text-xs text-muted-foreground">
           売価（税込）
           <div className="mt-1 flex gap-1">
