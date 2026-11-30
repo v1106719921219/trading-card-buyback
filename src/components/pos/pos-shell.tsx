@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { countPendingStoreProducts } from '@/actions/pos-product-requests'
+import { countHeldStoreProducts } from '@/actions/pos-product-requests'
 import { canManagePosStaff, canSeePosFigures } from '@/lib/store-mode'
 import type { Profile } from '@/types/database'
 
@@ -81,16 +81,16 @@ export function PosShell({
   profile: Profile
   tenantName: string
   operatorName?: string | null
-  /** メニューに出す件数（href ごと）。0 は出さない。例: 価格表 = 確認待ちの追加申請 */
+  /** メニューに出す件数（href ごと）。0 は出さない。例: 在庫 = 名前確認待ち */
   badges?: Record<string, number>
   children: React.ReactNode
 }) {
   const router = useRouter()
   const pathname = usePathname()
 
-  // 確認待ちの追加申請の件数を、開いたままでも 30 秒おきに取り直す（別の端末で申請されても気づけるように）。
+  // 名前確認待ちの在庫の件数を、開いたままでも 30 秒おきに取り直す（別の端末で申請されても気づけるように）。
   // 画面が裏にある間は止め、戻ったときにすぐ取り直す。サーバーから届いた件数（承認直後など）が変わったら、そちらを優先する
-  const serverPending = badges?.['/pos/prices'] ?? 0
+  const serverPending = badges?.['/pos/stock'] ?? 0
   const canReview = profile.role === 'admin' || profile.role === 'manager'
   const [polled, setPolled] = useState<{ base: number; count: number } | null>(null)
   useEffect(() => {
@@ -99,7 +99,7 @@ export function PosShell({
     const fetchCount = async () => {
       if (document.visibilityState !== 'visible') return
       try {
-        const res = await countPendingStoreProducts()
+        const res = await countHeldStoreProducts()
         if (!stopped && res.count !== null) setPolled({ base: serverPending, count: res.count })
       } catch {
         // 通信できないときは、次の回でまた取りにいく
@@ -114,7 +114,7 @@ export function PosShell({
     }
   }, [canReview, serverPending])
   const pendingRequests = polled && polled.base === serverPending ? polled.count : serverPending
-  const liveBadges: Record<string, number> = { ...badges, '/pos/prices': pendingRequests }
+  const liveBadges: Record<string, number> = { ...badges, '/pos/stock': pendingRequests }
 
   async function handleLogout() {
     const supabase = createClient()

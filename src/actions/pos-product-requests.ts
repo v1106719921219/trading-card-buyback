@@ -13,6 +13,7 @@ import { revalidatePath } from 'next/cache'
 import { sanitizeError } from '@/lib/security'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
+import { countHeldRequests } from '@/lib/pos-catalog'
 import { describeReviewChanges, validateStoreProduct, type StoreProductInput } from '@/lib/pos-product-requests'
 
 type ActionResult<T = { ok?: true }> = ({ error: string } & Partial<T>) | ({ error?: undefined } & T)
@@ -92,10 +93,9 @@ export async function reviewStoreProduct(productId: string, input: StoreProductI
   return { renamed }
 }
 
-/** 確認待ちの追加申請の件数（左メニューのバッジの自動更新用）。承認できる人にだけ返す */
-export async function countPendingStoreProducts(): Promise<{ count: number | null }> {
+/** 名前確認待ちの在庫の件数（左メニューの「在庫」のバッジの自動更新用）。承認できる人にだけ返す */
+export async function countHeldStoreProducts(): Promise<{ count: number | null }> {
   const { user, tenant, error } = await requirePosUser(['admin', 'manager'])
   if (error || !user) return { count: null }
-  const { count, error: countError } = await createAdminClient().from('store_products').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('status', 'pending')
-  return { count: countError ? null : (count ?? 0) }
+  return { count: await countHeldRequests(tenant.id) }
 }

@@ -246,3 +246,18 @@ export async function heldInventoryRequests(tenantId: string, items: { id: strin
 export async function heldInventoryIds(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<string[]> {
   return Object.keys(await heldInventoryRequests(tenantId, items))
 }
+
+/**
+ * 在庫の画面で確認を待っている追加申請の件数（左メニューの「在庫」のバッジ用）。
+ * 支払いまで済んだ買取から出た、確認前の申請を数える。会計前の申請は在庫にまだ無いので数えない。
+ */
+export async function countHeldRequests(tenantId: string): Promise<number> {
+  const admin = createAdminClient()
+  const { data: pending, error } = await admin.from('store_products').select('source_order_id').eq('tenant_id', tenantId).eq('status', 'pending').not('source_order_id', 'is', null).limit(500)
+  if (error) return 0
+  const rows = (pending ?? []) as { source_order_id: string }[]
+  if (rows.length === 0) return 0
+  const { data: paid } = await admin.from('orders').select('id').eq('tenant_id', tenantId).in('id', [...new Set(rows.map((r) => r.source_order_id))]).in('status', PAID_ORDER_STATUSES)
+  const paidIds = new Set(((paid ?? []) as { id: string }[]).map((o) => o.id))
+  return rows.filter((r) => paidIds.has(r.source_order_id)).length
+}

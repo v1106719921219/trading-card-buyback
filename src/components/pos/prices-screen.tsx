@@ -69,9 +69,9 @@ export function PricesScreen({
         {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">閲覧のみ（価格の調整は管理者が行います）</span> : null}
         <Link
           href="/pos/prices/requests"
-          className={`ml-auto rounded-full border px-4 py-1.5 text-sm ${pendingRequests > 0 ? 'border-amber-400 bg-amber-50 font-bold text-amber-900' : 'hover:bg-muted'}`}
+          className="ml-auto rounded-full border px-4 py-1.5 text-sm hover:bg-muted"
         >
-          追加申請・店舗で追加した商品{pendingRequests > 0 ? `（確認待ち ${pendingRequests} 件）` : ''}
+          店舗で追加した商品{pendingRequests > 0 ? `（申請中 ${pendingRequests} 件）` : ''}
         </Link>
       </div>
       <p className="text-xs text-muted-foreground">
