@@ -13,6 +13,7 @@ import {
   Package,
   Settings,
   ShoppingCart,
+  Tags,
   Users,
   Wallet,
   type LucideIcon,
@@ -34,7 +35,7 @@ interface RailItem {
 /**
  * 左端のメニュー。並びはモックアップ（docs/pos/mockup.html）に合わせる。
  * 権限で出し分ける（2026-11-22）: スタッフには 状況・分析・スタッフ を出さない。
- * 「価格表」は通販からの価格同期（段階 3）とセットで足す
+ * 「価格表」は通販の商品を読んで店舗の率を掛けたもの（2026-11-30）
  */
 const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/status', label: '状況', icon: Home, figures: true },
@@ -42,6 +43,7 @@ const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/buy', label: '買取', icon: ClipboardList },
   { href: '/pos/sell', label: '販売', icon: ShoppingCart },
   { href: '/pos/stock', label: '在庫', icon: Package },
+  { href: '/pos/prices', label: '価格表', icon: Tags },
   { href: '/pos/register', label: 'レジ', icon: Wallet },
   { href: '/pos/history', label: '履歴', icon: History },
   { href: '/pos/analytics', label: '分析', icon: BarChart3, figures: true },

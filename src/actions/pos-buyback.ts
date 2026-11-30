@@ -15,6 +15,8 @@ import { sanitizeError } from '@/lib/security'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
+import { catalogTenantId, loadCatalogProduct, searchCatalog } from '@/lib/pos-catalog'
+import { searchTerms } from '@/lib/pos-prices'
 import { resolveOperatorName } from '@/lib/pos-operator'
 import {
   DEFAULT_CONDITION_RANKS,
@@ -198,35 +200,35 @@ export interface StoreProductHit {
   name: string
   model_number: string | null
   set_number: string | null
+  /** 店舗の買取価格（通販の価格 × 率。商品ごとの調整があれば調整後） */
   price: number
+  /** 通販の買取価格 */
+  online_price: number
+  adjusted: boolean
   market_price: number | null
   image_url: string | null
 }
 
-/** 価格表から型番・名前で探す（空白区切りの語をすべて含むもの、最大 50 件） */
+/** 価格表から型番・名前で探す（空白区切りの語をすべて含むもの、最大 50 件）。価格表は通販の商品を読む */
 export async function searchStoreProducts(query: string): Promise<ActionResult<{ products: StoreProductHit[] }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
-  const terms = (query ?? '')
-    .normalize('NFKC')
-    .trim()
-    .split(/[\s　]+/)
-    .map((t) => t.replace(/[,%()."'\\]/g, ''))
-    .filter(Boolean)
-    .slice(0, 5)
-  if (terms.length === 0) return { products: [] }
-  const db = await createClient()
-  let req = db
-    .from('products')
-    .select('id, name, model_number, set_number, price, market_price, image_url')
-    .eq('tenant_id', user.tenant_id)
-    .eq('is_active', true)
-  for (const t of terms) {
-    req = req.or(`name.ilike.%${t}%,model_number.ilike.%${t}%,set_number.ilike.%${t}%`)
+  if (searchTerms(query).length === 0) return { products: [] }
+  const res = await searchCatalog(tenant, { q: query, limit: 50 })
+  if (res.error) return { error: res.error }
+  return {
+    products: res.products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      model_number: p.model_number,
+      set_number: p.set_number,
+      price: p.price,
+      online_price: p.online_price,
+      adjusted: p.adjusted,
+      market_price: p.market_price,
+      image_url: p.image_url,
+    })),
   }
-  const { data, error: dbError } = await req.order('price', { ascending: false }).limit(50)
-  if (dbError) return { error: sanitizeError(dbError) }
-  return { products: (data ?? []) as StoreProductHit[] }
 }
 
 /** 受付中の注文を取り、テナント・店頭・状態を確かめる */
@@ -264,7 +266,7 @@ async function loadRank(db: Awaited<ReturnType<typeof createClient>>, tenantId: 
 
 /** 明細を 1 行足す。価格表の商品、まとめ買取（価格帯）、自由入力のいずれも同じ入口 */
 export async function addAppraisalItem(orderId: string, input: AppraisalItemInputDto): Promise<ActionResult<{ itemId: string }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const parsed = appraisalItemSchema.safeParse(input)
   if (!parsed.success) return { error: '明細の内容を確認してください' }
@@ -282,11 +284,15 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
     item.unit_price = band.buy_price
     item.condition_rank = null
   } else if (item.product_id) {
-    const { data: product } = await db.from('products').select('id, name, price').eq('tenant_id', user.tenant_id).eq('id', item.product_id).single()
+    // 価格表は通販（取り込み元）の商品。価格は画面の値を信用せず、ここで店舗の買取価格を出し直す
+    const product = await loadCatalogProduct(tenant, item.product_id)
     if (!product) return { error: '商品が見つかりません' }
     item.product_name = product.name
     item.list_price = product.price
   }
+  // order_items.product_id は RLS で自テナントの商品に限られる。通販の商品は catalog_product_id にだけ入れる
+  const catalogProductId = item.price_band_id ? null : item.product_id
+  const ownProductId = catalogProductId && catalogTenantId(tenant) === user.tenant_id ? catalogProductId : null
   const rank = await loadRank(db, user.tenant_id, item.condition_rank)
   if (item.condition_rank && !rank) return { error: '状態ランクが見つかりません' }
   const check = validateAppraisalItem(item, rank)
@@ -297,7 +303,8 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
     .insert({
       tenant_id: user.tenant_id,
       order_id: order.id,
-      product_id: item.product_id,
+      product_id: ownProductId,
+      catalog_product_id: catalogProductId,
       product_name: item.product_name.trim(),
       unit_price: item.unit_price,
       quantity: item.quantity,

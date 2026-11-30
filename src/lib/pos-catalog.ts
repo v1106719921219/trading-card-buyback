@@ -1,0 +1,167 @@
+import 'server-only'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { pricingFromTenant, resolveBuyPrice, searchTerms, storeSalePrice, type StorePricing } from '@/lib/pos-prices'
+import type { Tenant } from '@/lib/tenant'
+
+/**
+ * 店舗の価格表（docs/pos/design.md 6.1 節）。
+ * 通販（取り込み元テナント）の商品をコピーせずにそのまま読み、店舗の率と商品ごとの調整を掛けて返す。
+ * products には書かない（通販側の商品マスタは別の開発者の領域）。
+ * 取り込み元は別テナントなので RLS では読めない。呼び出し側で POS の利用者を確かめたうえで、
+ * ここで管理クライアントに取り込み元の tenant_id を必ず付けて読む。
+ */
+
+export interface CatalogProduct {
+  id: string
+  name: string
+  model_number: string | null
+  set_number: string | null
+  image_url: string | null
+  category_id: string | null
+  /** 通販の買取価格 */
+  online_price: number
+  /** 通販のシュリンクなし価格（ボックス）。無ければ null */
+  online_price_no_shrink: number | null
+  market_price: number | null
+  /** 店舗の買取価格（調整があれば調整後） */
+  price: number
+  /** 率で計算した店舗の買取価格 */
+  auto_price: number
+  adjusted: boolean
+  /** この買取価格で仕入れたときの売価の目安 */
+  sale_guide: number | null
+  /** 通販の価格表で非表示（受付を止めている）商品 */
+  hidden_online: boolean
+}
+
+type CatalogTenant = Pick<Tenant, 'id' | 'price_source_tenant_id'> & Parameters<typeof pricingFromTenant>[0]
+
+/** 価格表の取り込み元。未設定なら自テナントの商品を使う */
+export function catalogTenantId(tenant: Pick<Tenant, 'id' | 'price_source_tenant_id'>): string {
+  return tenant.price_source_tenant_id ?? tenant.id
+}
+
+const COLUMNS = 'id, name, model_number, set_number, image_url, category_id, price, price_no_shrink, market_price, show_in_price_list, auto_closed_at'
+
+interface ProductRow {
+  id: string
+  name: string
+  model_number: string | null
+  set_number: string | null
+  image_url: string | null
+  category_id: string | null
+  price: number | null
+  price_no_shrink: number | null
+  market_price: number | null
+  show_in_price_list: boolean | null
+  auto_closed_at: string | null
+}
+
+type Admin = ReturnType<typeof createAdminClient>
+
+/** 商品ごとの調整を読む。移行前でテーブルが無いときは「調整なし」として動く */
+async function loadOverrides(admin: Admin, tenantId: string, productIds: string[]): Promise<Map<string, number>> {
+  const map = new Map<string, number>()
+  if (productIds.length === 0) return map
+  const { data, error } = await admin.from('store_product_prices').select('product_id, buy_price').eq('tenant_id', tenantId).in('product_id', productIds)
+  if (error) {
+    console.error('店舗の調整価格を読めませんでした', error.message)
+    return map
+  }
+  for (const r of (data ?? []) as { product_id: string; buy_price: number }[]) map.set(r.product_id, r.buy_price)
+  return map
+}
+
+function toCatalogProduct(row: ProductRow, override: number | undefined, pricing: StorePricing): CatalogProduct {
+  const online = row.price ?? 0
+  const buy = resolveBuyPrice(online, override, pricing)
+  return {
+    id: row.id,
+    name: row.name,
+    model_number: row.model_number,
+    set_number: row.set_number,
+    image_url: row.image_url,
+    category_id: row.category_id,
+    online_price: online,
+    online_price_no_shrink: row.price_no_shrink,
+    market_price: row.market_price,
+    price: buy.price,
+    auto_price: buy.auto,
+    adjusted: buy.adjusted,
+    sale_guide: storeSalePrice(buy.price, pricing),
+    hidden_online: row.show_in_price_list === false || row.auto_closed_at !== null,
+  }
+}
+
+/** 調整済みだけを見るときに読む件数の上限（新しい順） */
+export const ADJUSTED_LIST_LIMIT = 200
+
+export interface CatalogQuery {
+  q?: string
+  categoryId?: string | null
+  adjustedOnly?: boolean
+  limit?: number
+  offset?: number
+}
+
+/** 価格表を探す。語はすべて含むもの（名前・型番・セット番号）。通販の買取価格の高い順 */
+export async function searchCatalog(tenant: CatalogTenant, query: CatalogQuery): Promise<{ products: CatalogProduct[]; hasMore: boolean; error?: string }> {
+  const admin = createAdminClient()
+  const pricing = pricingFromTenant(tenant)
+  const limit = Math.min(Math.max(query.limit ?? 50, 1), 100)
+  const offset = Math.max(query.offset ?? 0, 0)
+
+  let req = admin.from('products').select(COLUMNS).eq('tenant_id', catalogTenantId(tenant)).eq('is_active', true)
+  if (query.adjustedOnly) {
+    const { data: adjusted, error } = await admin
+      .from('store_product_prices')
+      .select('product_id')
+      .eq('tenant_id', tenant.id)
+      .order('updated_at', { ascending: false })
+      .limit(ADJUSTED_LIST_LIMIT)
+    if (error) return { products: [], hasMore: false, error: '調整済みの一覧を読めませんでした' }
+    const ids = ((adjusted ?? []) as { product_id: string }[]).map((r) => r.product_id)
+    if (ids.length === 0) return { products: [], hasMore: false }
+    req = req.in('id', ids)
+  }
+  if (query.categoryId) req = req.eq('category_id', query.categoryId)
+  for (const t of searchTerms(query.q)) {
+    req = req.or(`name.ilike.%${t}%,model_number.ilike.%${t}%,set_number.ilike.%${t}%`)
+  }
+  // 1 件多く読んで「続きがあるか」を知る（件数の集計はしない）
+  const { data, error } = await req.order('price', { ascending: false }).order('id').range(offset, offset + limit)
+  if (error) {
+    console.error('価格表を読めませんでした', error.message)
+    return { products: [], hasMore: false, error: '価格表を読めませんでした。時間をおいてもう一度お試しください' }
+  }
+  const rows = (data ?? []) as unknown as ProductRow[]
+  const page = rows.slice(0, limit)
+  const overrides = await loadOverrides(admin, tenant.id, page.map((r) => r.id))
+  return { products: page.map((r) => toCatalogProduct(r, overrides.get(r.id), pricing)), hasMore: rows.length > limit }
+}
+
+/** 価格表の商品を 1 件（査定の明細に入れるとき、価格を調整するとき） */
+export async function loadCatalogProduct(tenant: CatalogTenant, productId: string): Promise<CatalogProduct | null> {
+  const admin = createAdminClient()
+  const { data, error } = await admin.from('products').select(COLUMNS).eq('tenant_id', catalogTenantId(tenant)).eq('is_active', true).eq('id', productId).maybeSingle()
+  if (error || !data) return null
+  const row = data as unknown as ProductRow
+  const overrides = await loadOverrides(admin, tenant.id, [row.id])
+  return toCatalogProduct(row, overrides.get(row.id), pricingFromTenant(tenant))
+}
+
+/** 価格表の絞り込み用のカテゴリ */
+export async function listCatalogCategories(tenant: Pick<Tenant, 'id' | 'price_source_tenant_id'>): Promise<{ id: string; name: string }[]> {
+  const admin = createAdminClient()
+  const { data } = await admin.from('categories').select('id, name').eq('tenant_id', catalogTenantId(tenant)).eq('is_active', true).order('sort_order').order('name')
+  return (data ?? []) as { id: string; name: string }[]
+}
+
+/** 取り込み元テナントの表示名（設定・価格表の見出し用） */
+export async function catalogSourceName(tenant: Pick<Tenant, 'id' | 'price_source_tenant_id'>): Promise<string | null> {
+  if (!tenant.price_source_tenant_id || tenant.price_source_tenant_id === tenant.id) return null
+  const admin = createAdminClient()
+  const { data } = await admin.from('tenants').select('display_name, name').eq('id', tenant.price_source_tenant_id).maybeSingle()
+  const row = data as { display_name: string | null; name: string | null } | null
+  return row ? row.display_name || row.name : null
+}

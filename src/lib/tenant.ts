@@ -22,6 +22,9 @@ export interface Tenant {
   price_source_tenant_id?: string | null
   store_price_rate?: number
   price_sync_time?: string | null
+  store_buy_round_unit?: number
+  store_sale_markup_rate?: number
+  store_sale_round_unit?: number
   invoice_registration_number?: string | null
   receipt_header?: Record<string, unknown>
   printer_address?: string | null
