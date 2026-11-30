@@ -1,13 +1,14 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { ClipboardList, Plus, Search } from 'lucide-react'
+import { ClipboardList, Plus, Search, Truck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { addManualInventory, adjustInventory, allocateInventory, setInventorySalePrice } from '@/actions/pos-sales'
+import { addManualInventory, addTransferInInventory, adjustInventory, allocateInventory, quoteTransferIn, setInventorySalePrice, type TransferInQuote } from '@/actions/pos-sales'
+import { searchStoreProducts, type StoreProductHit } from '@/actions/pos-buyback'
 import { formatYen } from '@/lib/pos-buyback'
 import { INVENTORY_SOURCE_LABELS, daysSince } from '@/lib/pos-sales'
 import { storeSalePrice, type StorePricing } from '@/lib/pos-prices'
@@ -52,7 +53,7 @@ export function StockScreen({
 }) {
   const router = useRouter()
   const [query, setQuery] = useState(q)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<null | 'manual' | 'transfer'>(null)
 
   function go(next: { tab?: StockTab; q?: string }) {
     const p = new URLSearchParams()
@@ -81,13 +82,18 @@ export function StockScreen({
             棚卸し
           </Link>
         </Button>
-        <Button type="button" onClick={() => setAdding((v) => !v)} className="h-10">
+        <Button type="button" variant={adding === 'transfer' ? 'default' : 'outline'} onClick={() => setAdding((v) => (v === 'transfer' ? null : 'transfer'))} className="h-10">
+          <Truck className="h-4 w-4" />
+          本部から入庫
+        </Button>
+        <Button type="button" onClick={() => setAdding((v) => (v === 'manual' ? null : 'manual'))} className="h-10">
           <Plus className="h-4 w-4" />
           手入力で入庫
         </Button>
       </div>
 
-      {adding ? <ManualForm ranks={ranks} onDone={() => { setAdding(false); router.refresh() }} /> : null}
+      {adding === 'manual' ? <ManualForm ranks={ranks} onDone={() => { setAdding(null); router.refresh() }} /> : null}
+      {adding === 'transfer' ? <TransferInForm ranks={ranks} pricing={pricing} onDone={() => router.refresh()} /> : null}
 
       <div className="flex flex-wrap items-center gap-2">
         {TABS.map((t) => (
@@ -472,6 +478,172 @@ function ManualForm({ ranks, onDone }: { ranks: ConditionRank[]; onDone: () => v
           入庫する
         </Button>
       </div>
+    </section>
+  )
+}
+
+const COST_BASIS_NOTES: Record<TransferInQuote['basis'], (date: string | null) => string> = {
+  recent: (date) => `通販での直近の買取単価（${date ?? '日付不明'}）`,
+  online_price: () => '通販での買取の記録が無いため、今の通販買取価格を入れています',
+  none: () => '通販での買取の記録も価格もありません。仕入単価を入れてください',
+}
+
+/**
+ * 本部（通販）から店舗へ入庫する（docs/pos/design.md 6.5 節）。
+ * 価格表から商品を選ぶと、仕入単価に「通販での直近の買取単価」、売価にその上乗せが入る。どちらも直せる。
+ * 続けて何点も入れられるよう、入庫しても閉じない。
+ */
+function TransferInForm({ ranks, pricing, onDone }: { ranks: ConditionRank[]; pricing: StorePricing; onDone: () => void }) {
+  const [pending, startTransition] = useTransition()
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<StoreProductHit[]>([])
+  const [searching, setSearching] = useState(false)
+  const [quote, setQuote] = useState<TransferInQuote | null>(null)
+  const [rank, setRank] = useState('')
+  const [cost, setCost] = useState('')
+  const [price, setPrice] = useState('')
+  const [qty, setQty] = useState('1')
+  const activeRanks = useMemo(() => ranks.filter((r) => r.is_active), [ranks])
+  const seq = useRef(0)
+
+  useEffect(() => {
+    const q = query.trim()
+    if (quote || q.length < 1) return
+    const mine = ++seq.current
+    const t = setTimeout(async () => {
+      setSearching(true)
+      const res = await searchStoreProducts(q)
+      if (mine !== seq.current) return
+      setSearching(false)
+      if (res.error) toast.error(res.error)
+      else setResults(res.products ?? [])
+    }, 250)
+    return () => clearTimeout(t)
+  }, [query, quote])
+
+  function pick(p: StoreProductHit) {
+    startTransition(async () => {
+      const res = await quoteTransferIn(p.id)
+      if (res.error || !res.quote) {
+        toast.error(res.error ?? '商品を読めませんでした')
+        return
+      }
+      setQuote(res.quote)
+      setCost(res.quote.cost > 0 ? String(res.quote.cost) : '')
+      setPrice(res.quote.salePrice === null ? '' : String(res.quote.salePrice))
+      setQty('1')
+      setRank('')
+    })
+  }
+
+  // 仕入単価を直したら、売価が初期値のままのときだけ計算し直す（手で直した売価は残す）
+  function changeCost(next: string) {
+    const before = storeSalePrice(toInt(cost), pricing)
+    const after = storeSalePrice(toInt(next), pricing)
+    if (price === '' || price === String(before ?? '')) setPrice(after === null ? '' : String(after))
+    setCost(next)
+  }
+
+  function reset() {
+    setQuote(null)
+    setQuery('')
+    setResults([])
+  }
+
+  function submit() {
+    if (!quote) return
+    const c = cost.trim() === '' ? 0 : toInt(cost)
+    const q = toInt(qty)
+    const p = price.trim() === '' ? null : toInt(price)
+    if (!Number.isFinite(c) || c < 0) return toast.error('仕入単価を確認してください')
+    if (!Number.isFinite(q) || q < 1) return toast.error('数量を 1 以上で入力してください')
+    if (p !== null && (!Number.isFinite(p) || p < 0)) return toast.error('売価を確認してください')
+    if (p !== null && p < c && !window.confirm(`売価 ${formatYen(p)} は仕入単価 ${formatYen(c)} を下回ります。このまま入庫しますか？`)) return
+    startTransition(async () => {
+      const res = await addTransferInInventory({ productId: quote.productId, conditionRank: rank, cost: c, salePrice: p, quantity: q })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(`${quote.name} を入庫しました（${res.barcode}）${p === null ? '。売価が空なので振分待ちに入れました' : ''}`)
+      reset()
+      onDone()
+    })
+  }
+
+  return (
+    <section className="rounded-2xl border bg-card p-4">
+      <h2 className="mb-1 font-bold">本部から入庫</h2>
+      <p className="mb-3 text-xs text-muted-foreground">
+        通販で買い取った物を店舗で売るときに使います。仕入単価には、その商品を通販で直近に買い取った単価が入ります（直せます）。社内の振替なので古物台帳には載りません。
+      </p>
+      {!quote ? (
+        <>
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="型番・商品名で価格表から探す" className="h-10" autoFocus />
+          {searching ? <p className="mt-2 text-xs text-muted-foreground">探しています…</p> : null}
+          {query.trim() && !searching && results.length === 0 ? <p className="mt-2 text-xs text-muted-foreground">該当する商品がありません。価格表にない物は「手入力で入庫」を使ってください。</p> : null}
+          {query.trim() && results.length > 0 ? (
+            <ul className="mt-2 max-h-72 divide-y overflow-y-auto rounded-xl border">
+              {results.map((p) => (
+                <li key={p.id}>
+                  <button type="button" disabled={pending} onClick={() => pick(p)} className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-muted/50">
+                    <div className="flex-1">
+                      <div className="font-medium leading-tight">{p.name}</div>
+                      <div className="text-xs text-muted-foreground">{[p.model_number, p.set_number].filter(Boolean).join(' ')}</div>
+                    </div>
+                    <span className="text-xs text-muted-foreground">通販の買取</span>
+                    <span className="tabular-nums">{formatYen(p.online_price)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="flex-1">
+              <div className="font-medium">{quote.name}</div>
+              <div className="text-xs text-muted-foreground">{quote.modelNumber}</div>
+            </div>
+            <Button type="button" variant="outline" onClick={reset} disabled={pending} className="h-9">
+              商品を選び直す
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-muted-foreground">
+              ランク
+              <select value={rank} onChange={(e) => setRank(e.target.value)} className="mt-1 block h-10 rounded-md border bg-background px-2 text-sm">
+                <option value="">なし</option>
+                {activeRanks.map((r) => (
+                  <option key={r.id} value={r.code}>
+                    {r.code} {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-muted-foreground">
+              仕入単価
+              <Input value={cost} onChange={(e) => changeCost(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" placeholder="0" className="mt-1 h-10 w-28 text-right" />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              売価（税込）
+              <Input value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" placeholder="後で" className="mt-1 h-10 w-28 text-right" />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              数量
+              <Input value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" className="mt-1 h-10 w-20 text-right" />
+            </label>
+            <Button type="button" onClick={submit} disabled={pending} className="h-10">
+              入庫する
+            </Button>
+          </div>
+          <p className={`mt-2 text-xs ${quote.basis === 'recent' ? 'text-muted-foreground' : 'text-amber-700'}`}>
+            仕入単価の初期値: {COST_BASIS_NOTES[quote.basis](quote.date)}
+            {cost !== (quote.cost > 0 ? String(quote.cost) : '') ? '（手で直しています）' : ''}
+          </p>
+        </>
+      )}
     </section>
   )
 }
