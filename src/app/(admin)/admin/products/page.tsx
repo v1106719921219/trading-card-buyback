@@ -138,6 +138,11 @@ function canShowProduct(product: { is_active: boolean; price: number; auto_close
   return product.is_active && product.price > 0 && !product.auto_closed_at
 }
 
+// 商品一覧のシングルカードは、個別登録IDに依存せずカードラッシュを使う。
+function usesCardrushMarket(product: { id: string; subcategory_id: string | null; subcategory?: { name: string } | null }) {
+  return isIndividualSingle(product) || product.subcategory?.name === 'シングルカード'
+}
+
 export default function ProductsPage() {
   const [singleABQuotes, setSingleABQuotes] = useState<Record<string, SingleABQuote>>({})
   const [products, setProducts] = useState<(Product & { category: Category; subcategory: Subcategory | null })[]>([])
@@ -463,7 +468,7 @@ export default function ProductsPage() {
     const matchesCategory = filterCategory === 'all' || p.category_id === filterCategory
     const matchesSubcategory = filterSubcategory === 'all' || p.subcategory_id === filterSubcategory
     const matchesSearch = !search || p.name.toLowerCase().includes(search.toLowerCase()) || (p.model_number && p.model_number.toLowerCase().includes(search.toLowerCase())) || (p.set_number && p.set_number.toLowerCase().includes(search.toLowerCase()))
-    const amount = priceBasis === 'market' ? p.market_price : p.price
+    const amount = priceBasis === 'market' ? (usesCardrushMarket(p) ? null : p.market_price) : p.price
     const hasPriceFilter = minPrice !== '' || maxPrice !== ''
     const matchesPrice = !hasPriceFilter || (amount != null && amount > 0 &&
       (minPrice === '' || amount >= Number(minPrice)) &&
@@ -513,7 +518,7 @@ export default function ProductsPage() {
     return rows
   }, [filteredProducts, visibleProducts, linkedPsa10ByBaseId, psa10BaseIdByProductId])
 
-  const rushMarketIds = catalogReady ? (usualBuybackOnly ? filteredProducts : visibleProducts).filter(isIndividualSingle).map(p => p.id) : []
+  const rushMarketIds = catalogReady ? (usualBuybackOnly ? filteredProducts : visibleProducts).filter(usesCardrushMarket).map(p => p.id) : []
   const rushMarket = useCardrushMarket(rushMarketIds)
 
   const bulkShowTargets = filteredProducts.filter(canShowProduct)
@@ -745,11 +750,11 @@ export default function ProductsPage() {
       String(p.price),
       p.image_url ?? '',
       p.show_in_price_list ? '表示' : '非表示',
-      isIndividualSingle(p) ? String(currentCardrushAmount(rushMarket.quotes[p.id]) ?? '') : p.market_price != null ? String(p.market_price) : '',
-      !isIndividualSingle(p) && p.market_listing_count != null ? String(p.market_listing_count) : '',
-      (isIndividualSingle(p) ? rushMarket.quotes[p.id]?.sourceUpdated : p.market_price_updated_at) ?? '',
-      isIndividualSingle(p) ? 'カードラッシュ買取' : 'スニダン',
-      isIndividualSingle(p) ? currentCardrushAmount(rushMarket.quotes[p.id]) !== null ? '本日更新' : rushMarket.quotes[p.id]?.reason || '本日未取得' : '',
+      usesCardrushMarket(p) ? String(currentCardrushAmount(rushMarket.quotes[p.id]) ?? '') : p.market_price != null ? String(p.market_price) : '',
+      !usesCardrushMarket(p) && p.market_listing_count != null ? String(p.market_listing_count) : '',
+      (usesCardrushMarket(p) ? rushMarket.quotes[p.id]?.sourceUpdated : p.market_price_updated_at) ?? '',
+      usesCardrushMarket(p) ? 'カードラッシュ買取' : 'スニダン',
+      usesCardrushMarket(p) ? currentCardrushAmount(rushMarket.quotes[p.id]) !== null ? '本日更新' : rushMarket.quotes[p.id]?.reason || '本日未取得' : '',
     ])
 
     const escapeField = (v: string) => {
@@ -1471,7 +1476,7 @@ export default function ProductsPage() {
               {refreshingMarket ? '相場取得中...' : '相場を更新'}
             </Button>
             <Button variant="outline" disabled={!catalogReady || rushMarket.busy || rushMarketIds.length === 0} onClick={rushMarket.refresh}>{rushMarket.busy ? 'カードラッシュ取得中…' : 'カードラッシュ相場を再取得'}</Button>
-            <CardrushSingleUpdate disabled={!catalogReady} ids={filteredProducts.filter(isIndividualSingle).map(p => p.id)} onApplied={() => { rushMarket.refresh(); void fetchData() }} />
+            <CardrushSingleUpdate disabled={!catalogReady} ids={filteredProducts.filter(usesCardrushMarket).map(p => p.id)} onApplied={() => { rushMarket.refresh(); void fetchData() }} />
             <Button variant="outline" onClick={handleCsvExport} disabled={!catalogReady}>
               <Download className="mr-2 h-4 w-4" />
               CSVエクスポート
@@ -2134,7 +2139,7 @@ export default function ProductsPage() {
                             />
                             <span className="text-sm">円</span>
                             <Button type="button" size="xs" variant="outline" disabled={savingPrice} onClick={() => setInlinePriceDraft(0)}>0円</Button>
-{isIndividualSingle(variant) && (
+{usesCardrushMarket(variant) && (
   <Button
     type="button" size="xs" variant="outline"
     disabled={savingPrice || currentCardrushAmount(rushMarket.quotes[variant.id]) === null}
@@ -2143,7 +2148,7 @@ export default function ProductsPage() {
     {currentCardrushAmount(rushMarket.quotes[variant.id]) === null ? 'カードラッシュ未取得' : `カードラッシュ ${currentCardrushAmount(rushMarket.quotes[variant.id])!.toLocaleString()}円`}
   </Button>
 )}
-{variant.snkrdunk_url && ([90, 93, 95, 97, 100] as const).map(percent => {
+{variant.subcategory?.name === 'PSA10' && variant.snkrdunk_url && ([90, 93, 95, 97, 100] as const).map(percent => {
   const amount = variant.market_price != null && variant.market_price > 0
     ? Math.floor(variant.market_price * percent / 10000) * 100
     : null
@@ -2174,7 +2179,7 @@ export default function ProductsPage() {
                     <div className="flex flex-col items-end gap-1.5">
                       {variantProducts.map(variant => <div key={variant.id} className="flex flex-col items-end">
                         {variant === psa10 && <span className="text-[10px] text-muted-foreground">PSA10</span>}
-                        {isIndividualSingle(variant) && !variant.snkrdunk_url ? (
+                        {usesCardrushMarket(variant) ? (
                           <CardrushMarketCell row={rushMarket.quotes[variant.id]} busy={rushMarket.busy} error={rushMarket.error} refresh={rushMarket.refresh} />
                         ) : singleABQuotes[variant.id] ? (
                           <div className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap text-sm">
