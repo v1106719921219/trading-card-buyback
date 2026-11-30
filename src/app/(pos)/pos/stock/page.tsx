@@ -1,6 +1,7 @@
 import { syncBuybackIntake } from '@/actions/pos-sales'
 import { createClient } from '@/lib/supabase/server'
-import { requireTenantId } from '@/lib/tenant'
+import { getTenant, requireTenantId } from '@/lib/tenant'
+import { pricingFromTenant } from '@/lib/pos-prices'
 import { StockScreen, type StockTab } from '@/components/pos/stock-screen'
 import type { ConditionRank, InventoryItem, PriceBand } from '@/types/database'
 
@@ -12,6 +13,7 @@ export default async function PosStockPage({ searchParams }: { searchParams: Pro
   const tab: StockTab = (['pending', 'store', 'bands'] as const).includes(sp.tab as StockTab) ? (sp.tab as StockTab) : 'pending'
   const q = (sp.q ?? '').normalize('NFKC').trim().slice(0, 50)
   const tenantId = await requireTenantId()
+  const tenant = await getTenant()
   // 支払済の買取でまだ在庫に入っていない分を先に取り込む（支払い時の取り込みが失敗していても、ここで揃う）
   await syncBuybackIntake()
   const supabase = await createClient()
@@ -46,6 +48,7 @@ export default async function PosStockPage({ searchParams }: { searchParams: Pro
       bands={(bands.data ?? []) as PriceBand[]}
       ranks={(ranks.data ?? []) as ConditionRank[]}
       counts={{ pending: pendingCount.count ?? 0, store: storeCount.count ?? 0, storeUnpriced: unpricedCount.count ?? 0 }}
+      pricing={pricingFromTenant(tenant)}
     />
   )
 }

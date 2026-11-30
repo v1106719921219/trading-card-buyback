@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { saveConditionRanks, savePriceBands, saveStoreInfo } from '@/actions/pos-settings'
+import { saveStorePricing } from '@/actions/pos-prices'
+import { ROUND_UNITS, pricingToInput, storeBuyPrice, storeSalePrice, validateStorePricing, type StorePricing } from '@/lib/pos-prices'
 import { formatYen, type ReceiptHeader } from '@/lib/pos-buyback'
 import {
   CUSTOMER_PRICE_DISPLAYS,
@@ -22,8 +24,7 @@ import type { ConditionRank, PriceBand } from '@/types/database'
 
 /**
  * 設定（docs/pos/design.md 4 章 #14）。
- * 3 つの節をそれぞれ別に保存する。admin 以外は読み取り専用（入力欄は無効）。
- * プリンタ接続・価格係数・自動同期は段階 2（販売・価格同期）で足す。
+ * 4 つの節をそれぞれ別に保存する。admin 以外は読み取り専用（入力欄は無効）。
  */
 export function SettingsScreen({
   canEdit,
@@ -32,6 +33,8 @@ export function SettingsScreen({
   tenantFields,
   ranks,
   bands,
+  pricing,
+  priceSourceName,
 }: {
   canEdit: boolean
   header: ReceiptHeader
@@ -39,6 +42,8 @@ export function SettingsScreen({
   tenantFields: { invoice_registration_number: string; high_value_approval_threshold: number | null; customer_price_display: 'ipad' | 'qr' | 'none' }
   ranks: ConditionRank[]
   bands: PriceBand[]
+  pricing: StorePricing
+  priceSourceName: string | null
 }) {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 p-4">
@@ -47,10 +52,11 @@ export function SettingsScreen({
         {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">閲覧のみ（変更は管理者が行います）</span> : null}
       </div>
       <StoreInfoSection canEdit={canEdit} header={header} fallback={fallback} tenantFields={tenantFields} />
+      <PricingSection canEdit={canEdit} initial={pricing} sourceName={priceSourceName} />
       <RanksSection canEdit={canEdit} initial={ranks} />
       <BandsSection canEdit={canEdit} initial={bands} />
       <p className="text-xs text-muted-foreground">
-        プリンタの接続先、買取価格の係数、価格の自動同期、申込書の文面の編集は、販売・価格同期（段階 2）と一緒に足します。
+        プリンタの接続先と申込書の文面の編集は、機材が決まってから足します。
       </p>
     </div>
   )
@@ -160,6 +166,81 @@ function StoreInfoSection({
           <Button type="button" onClick={save} disabled={pending} className="h-11">
             <Save className="h-4 w-4" />
             店舗情報を保存
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 価格の決め方（買取率・売価の上乗せ・端数）
+// ---------------------------------------------------------------------------
+
+function PricingSection({ canEdit, initial, sourceName }: { canEdit: boolean; initial: StorePricing; sourceName: string | null }) {
+  const [pending, startTransition] = useTransition()
+  const [form, setForm] = useState(() => pricingToInput(initial))
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const check = validateStorePricing(form)
+  // 入力中の設定での計算例（通販 16,000 円の商品を A ランクで買い取り、そのまま売る場合）
+  const exampleOnline = 16000
+  const exampleBuy = check.ok ? storeBuyPrice(exampleOnline, check.value) : null
+  const exampleSale = check.ok && exampleBuy !== null ? storeSalePrice(exampleBuy, check.value) : null
+
+  function save() {
+    if (!check.ok) return toast.error(check.error)
+    startTransition(async () => {
+      const res = await saveStorePricing(form)
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success('価格の決め方を保存しました')
+    })
+  }
+
+  const unitSelect = (k: 'buy_round_unit' | 'sale_round_unit', suffix: string) => (
+    <select value={form[k]} onChange={set(k)} disabled={!canEdit} className="h-11 w-full rounded-md border bg-background px-2 text-sm disabled:opacity-60">
+      {ROUND_UNITS.map((u) => (
+        <option key={u} value={String(u)}>
+          {u} 円単位で{suffix}
+        </option>
+      ))}
+    </select>
+  )
+
+  return (
+    <section className="rounded-2xl border bg-card p-4">
+      <h2 className="font-bold">価格の決め方</h2>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {sourceName ? `買取価格は ${sourceName} の価格表に率を掛けて出します。` : '通販の価格表が未設定のため、この店舗の商品の価格に率を掛けます。'}
+        商品ごとの価格は「価格表」で調整でき、調整した商品はここを変えても変わりません。
+      </p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="買取率（通販の何 %）">
+          <Input value={form.buy_rate_percent} onChange={set('buy_rate_percent')} inputMode="decimal" placeholder="95" disabled={!canEdit} className="h-11 text-right" />
+        </Field>
+        <Field label="買取価格の端数">{unitSelect('buy_round_unit', '切り捨て')}</Field>
+        <Field label="売価の上乗せ（仕入単価の +何 %）">
+          <Input value={form.sale_markup_percent} onChange={set('sale_markup_percent')} inputMode="decimal" placeholder="10" disabled={!canEdit} className="h-11 text-right" />
+        </Field>
+        <Field label="売価の端数">{unitSelect('sale_round_unit', '切り上げ')}</Field>
+      </div>
+      <p className="mt-3 rounded-xl bg-muted/50 p-3 text-sm">
+        {check.ok && exampleBuy !== null ? (
+          <>
+            例: 通販の買取 {formatYen(exampleOnline)} → 店舗の買取 <b>{formatYen(exampleBuy)}</b> → 売価の初期値 <b>{exampleSale === null ? '—' : formatYen(exampleSale)}</b>
+            <span className="ml-1 text-xs text-muted-foreground">（状態ランクで減額した場合は、減額後の買取単価に上乗せします）</span>
+          </>
+        ) : (
+          <span className="text-red-700">{check.ok ? '' : check.error}</span>
+        )}
+      </p>
+      {canEdit ? (
+        <div className="mt-3 flex justify-end">
+          <Button type="button" onClick={save} disabled={pending} className="h-11">
+            <Save className="h-4 w-4" />
+            価格の決め方を保存
           </Button>
         </div>
       ) : null}

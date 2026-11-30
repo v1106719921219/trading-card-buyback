@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { addManualInventory, adjustInventory, allocateInventory, setInventorySalePrice } from '@/actions/pos-sales'
 import { formatYen } from '@/lib/pos-buyback'
 import { INVENTORY_SOURCE_LABELS, daysSince } from '@/lib/pos-sales'
+import { storeSalePrice, type StorePricing } from '@/lib/pos-prices'
 import type { ConditionRank, InventoryItem, PriceBand } from '@/types/database'
 
 export type StockTab = 'pending' | 'store' | 'bands'
@@ -38,6 +39,7 @@ export function StockScreen({
   bands,
   ranks,
   counts,
+  pricing,
 }: {
   tab: StockTab
   q: string
@@ -45,6 +47,8 @@ export function StockScreen({
   bands: PriceBand[]
   ranks: ConditionRank[]
   counts: { pending: number; store: number; storeUnpriced: number }
+  /** 売価の初期値の決め方（仕入単価 × 上乗せ率を切り上げ） */
+  pricing: StorePricing
 }) {
   const router = useRouter()
   const [query, setQuery] = useState(q)
@@ -112,7 +116,7 @@ export function StockScreen({
           {/* 数量・売価が変わったら入力欄を作り直す */}
           {items.map((item) => {
             const key = `${item.id}:${item.quantity}:${item.sale_price ?? ''}`
-            return tab === 'pending' ? <PendingRow key={key} item={item} bands={bands} /> : <StoreRow key={key} item={item} />
+            return tab === 'pending' ? <PendingRow key={key} item={item} bands={bands} pricing={pricing} /> : <StoreRow key={key} item={item} />
           })}
         </ul>
       )}
@@ -143,11 +147,13 @@ function ItemHead({ item }: { item: InventoryItem }) {
   )
 }
 
-function PendingRow({ item, bands }: { item: InventoryItem; bands: PriceBand[] }) {
+function PendingRow({ item, bands, pricing }: { item: InventoryItem; bands: PriceBand[]; pricing: StorePricing }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [qty, setQty] = useState(String(item.quantity))
-  const [price, setPrice] = useState('')
+  // 売価の初期値は仕入単価に上乗せ率を掛けたもの（設定タブで変更可）。ここで直せる
+  const suggested = storeSalePrice(item.cost, pricing)
+  const [price, setPrice] = useState(suggested === null ? '' : String(suggested))
   const [bandId, setBandId] = useState('')
 
   function run(target: 'store' | 'band' | 'transfer') {

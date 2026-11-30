@@ -3,13 +3,15 @@ import { getAppraisalMasters } from '@/actions/pos-buyback'
 import { createClient } from '@/lib/supabase/server'
 import { getTenant } from '@/lib/tenant'
 import { SettingsScreen } from '@/components/pos/settings-screen'
+import { catalogSourceName } from '@/lib/pos-catalog'
+import { pricingFromTenant } from '@/lib/pos-prices'
 import type { ReceiptHeader } from '@/lib/pos-buyback'
 import type { ConditionRank, PriceBand } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * 設定（docs/pos/design.md 4 章 #14）。店舗情報・レシート文面、状態ランク表、価格帯。
+ * 設定（docs/pos/design.md 4 章 #14）。店舗情報・レシート文面、価格の決め方、状態ランク表、価格帯。
  * 変更できるのは admin だけ。staff / manager は読むだけ（スリーブ色の対応表を見る用途）。
  */
 export default async function PosSettingsPage() {
@@ -18,9 +20,10 @@ export default async function PosSettingsPage() {
   // 既定値の投入（初回）は査定マスタの読み込みが担う
   await getAppraisalMasters()
   const supabase = await createClient()
-  const [ranks, bands] = await Promise.all([
+  const [ranks, bands, priceSourceName] = await Promise.all([
     supabase.from('condition_ranks').select('*').eq('tenant_id', tenant.id).order('sort_order').order('code'),
     supabase.from('price_bands').select('*').eq('tenant_id', tenant.id).order('sort_order').order('buy_price'),
+    catalogSourceName(tenant),
   ])
   const header = (tenant.receipt_header ?? {}) as ReceiptHeader
   return (
@@ -35,6 +38,8 @@ export default async function PosSettingsPage() {
       }}
       ranks={((ranks.data ?? []) as ConditionRank[]).map((r) => ({ ...r, rate: r.rate === null ? null : Number(r.rate) }))}
       bands={(bands.data ?? []) as PriceBand[]}
+      pricing={pricingFromTenant(tenant)}
+      priceSourceName={priceSourceName}
     />
   )
 }
