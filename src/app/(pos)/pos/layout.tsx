@@ -65,8 +65,14 @@ export default async function PosLayout({ children }: { children: React.ReactNod
   }
 
   const operatorName = await getCurrentOperatorName(tenant.id)
+  // 確認待ちの追加申請の件数を、左メニューの「価格表」に出す（承認できる admin / manager にだけ）
+  let pendingRequests = 0
+  if (['admin', 'manager'].includes(profile.role)) {
+    const { count } = await supabase.from('store_products').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('status', 'pending')
+    pendingRequests = count ?? 0
+  }
   return (
-    <PosShell profile={profile as Profile} tenantName={tenant.name} operatorName={operatorName}>
+    <PosShell profile={profile as Profile} tenantName={tenant.name} operatorName={operatorName} badges={{ '/pos/prices': pendingRequests }}>
       {children}
     </PosShell>
   )

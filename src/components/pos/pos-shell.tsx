@@ -73,11 +73,14 @@ export function PosShell({
   profile,
   tenantName,
   operatorName,
+  badges,
   children,
 }: {
   profile: Profile
   tenantName: string
   operatorName?: string | null
+  /** メニューに出す件数（href ごと）。0 は出さない。例: 価格表 = 確認待ちの追加申請 */
+  badges?: Record<string, number>
   children: React.ReactNode
 }) {
   const router = useRouter()
@@ -109,10 +112,22 @@ export function PosShell({
         {visibleRailItems(RAIL_ITEMS, profile.role).map((item) => {
           const on = isActive(pathname, item)
           const Icon = item.icon
+          const badge = badges?.[item.href] ?? 0
           return (
-            <Link key={item.href} href={item.href} aria-current={on ? 'page' : undefined} className={itemClass(on)}>
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={on ? 'page' : undefined}
+              aria-label={badge > 0 ? `${item.label}（確認待ち ${badge} 件）` : undefined}
+              className={`relative ${itemClass(on)}`}
+            >
               <Icon className="h-[22px] w-[22px]" strokeWidth={1.8} />
               {item.label}
+              {badge > 0 ? (
+                <span className="absolute right-1 top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold leading-none text-white md:right-2 md:top-1">
+                  {badge > 99 ? '99+' : badge}
+                </span>
+              ) : null}
             </Link>
           )
         })}
