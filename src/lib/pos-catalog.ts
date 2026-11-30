@@ -205,21 +205,44 @@ export async function transferInCost(tenant: CatalogTenant, product: Pick<Catalo
   return { cost: 0, basis: 'none', date: null }
 }
 
+export interface HeldRequest {
+  /** 追加申請（store_products）の ID */
+  requestId: string
+  name: string
+  model_number: string | null
+  buy_price: number
+}
+
 /**
- * 「名前確認待ち」の在庫（追加申請中の商品から入り、管理者の確認がまだのもの）の ID を返す。
+ * 「名前確認待ち」の在庫（追加申請中の商品から入り、管理者の確認がまだのもの）と、その申請の内容を返す。
  * 在庫 → 買取の明細（source_order_item_id）→ 申請（store_product_id）とたどる。移行前でテーブルが無ければ空。
  */
-export async function heldInventoryIds(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<string[]> {
+export async function heldInventoryRequests(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<Record<string, HeldRequest>> {
   const sourceIds = [...new Set(items.map((i) => i.source_order_item_id).filter((v): v is string => !!v))]
-  if (sourceIds.length === 0) return []
+  if (sourceIds.length === 0) return {}
   const admin = createAdminClient()
   const { data, error } = await admin
     .from('order_items')
-    .select('id, store_products!inner(status)')
+    .select('id, store_products!inner(id, name, model_number, buy_price, status)')
     .eq('tenant_id', tenantId)
     .in('id', sourceIds)
     .eq('store_products.status', 'pending')
-  if (error) return []
-  const pending = new Set(((data ?? []) as { id: string }[]).map((r) => r.id))
-  return items.filter((i) => i.source_order_item_id && pending.has(i.source_order_item_id)).map((i) => i.id)
+  if (error) return {}
+  type Product = { id: string; name: string; model_number: string | null; buy_price: number }
+  const bySource = new Map<string, HeldRequest>()
+  for (const row of (data ?? []) as unknown as { id: string; store_products: Product | Product[] }[]) {
+    const p = Array.isArray(row.store_products) ? row.store_products[0] : row.store_products
+    if (p) bySource.set(row.id, { requestId: p.id, name: p.name, model_number: p.model_number, buy_price: p.buy_price })
+  }
+  const out: Record<string, HeldRequest> = {}
+  for (const item of items) {
+    const held = item.source_order_item_id ? bySource.get(item.source_order_item_id) : undefined
+    if (held) out[item.id] = held
+  }
+  return out
+}
+
+/** 「名前確認待ち」の在庫の ID だけ */
+export async function heldInventoryIds(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<string[]> {
+  return Object.keys(await heldInventoryRequests(tenantId, items))
 }

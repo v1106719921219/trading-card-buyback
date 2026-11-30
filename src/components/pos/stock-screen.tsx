@@ -12,6 +12,9 @@ import { searchStoreProducts, type StoreProductHit } from '@/actions/pos-buyback
 import { formatYen } from '@/lib/pos-buyback'
 import { INVENTORY_SOURCE_LABELS, daysSince } from '@/lib/pos-sales'
 import { storeSalePrice, type StorePricing } from '@/lib/pos-prices'
+import { reviewStoreProduct } from '@/actions/pos-product-requests'
+import { validateStoreProduct } from '@/lib/pos-product-requests'
+import type { HeldRequest } from '@/lib/pos-catalog'
 import type { ConditionRank, InventoryItem, PriceBand } from '@/types/database'
 
 export type StockTab = 'pending' | 'store' | 'bands'
@@ -41,7 +44,8 @@ export function StockScreen({
   ranks,
   counts,
   pricing,
-  heldIds,
+  heldRequests,
+  canReview,
 }: {
   tab: StockTab
   q: string
@@ -51,8 +55,10 @@ export function StockScreen({
   counts: { pending: number; store: number; storeUnpriced: number }
   /** 売価の初期値の決め方（仕入単価 × 上乗せ率を切り上げ） */
   pricing: StorePricing
-  /** 名前確認待ち（追加申請の確認がまだ）の在庫。振り分けできない */
-  heldIds: string[]
+  /** 名前確認待ち（追加申請の確認がまだ）の在庫と、その申請。振り分けできない */
+  heldRequests: Record<string, HeldRequest>
+  /** 追加申請を承認・却下できるか（admin / manager） */
+  canReview: boolean
 }) {
   const router = useRouter()
   const [query, setQuery] = useState(q)
@@ -125,7 +131,7 @@ export function StockScreen({
           {/* 数量・売価が変わったら入力欄を作り直す */}
           {items.map((item) => {
             const key = `${item.id}:${item.quantity}:${item.sale_price ?? ''}`
-            return tab === 'pending' ? <PendingRow key={`${key}:${heldIds.includes(item.id)}`} item={item} bands={bands} pricing={pricing} held={heldIds.includes(item.id)} /> : <StoreRow key={key} item={item} />
+            return tab === 'pending' ? <PendingRow key={`${key}:${heldRequests[item.id]?.requestId ?? ''}`} item={item} bands={bands} pricing={pricing} held={heldRequests[item.id] ?? null} canReview={canReview} /> : <StoreRow key={key} item={item} />
           })}
         </ul>
       )}
@@ -156,7 +162,7 @@ function ItemHead({ item }: { item: InventoryItem }) {
   )
 }
 
-function PendingRow({ item, bands, pricing, held }: { item: InventoryItem; bands: PriceBand[]; pricing: StorePricing; held: boolean }) {
+function PendingRow({ item, bands, pricing, held, canReview }: { item: InventoryItem; bands: PriceBand[]; pricing: StorePricing; held: HeldRequest | null; canReview: boolean }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [qty, setQty] = useState(String(item.quantity))
@@ -196,7 +202,9 @@ function PendingRow({ item, bands, pricing, held }: { item: InventoryItem; bands
           <div className="font-bold tabular-nums">{item.quantity}</div>
         </div>
       </div>
-      {held ? (
+      {held && canReview ? (
+        <HeldReview held={held} />
+      ) : held ? (
         <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           名前確認待ち: 価格表にない商品として追加申請中です。管理者が申請を確認すると、店頭販売・価格帯・本部への振り分けができます。
         </p>
@@ -654,5 +662,59 @@ function TransferInForm({ ranks, pricing, onDone }: { ranks: ConditionRank[]; pr
         </>
       )}
     </section>
+  )
+}
+
+/**
+ * 名前確認待ちの在庫を、その場で確認する（admin / manager）。価格表の「追加申請」と同じ処理。
+ * 承認: 店舗の価格表に載せる。却下: 載せない。どちらでも、確かめた名前が在庫に入って振り分けできるようになる。
+ */
+function HeldReview({ held }: { held: HeldRequest }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [name, setName] = useState(held.name)
+  const [model, setModel] = useState(held.model_number ?? '')
+  const [price, setPrice] = useState(String(held.buy_price))
+
+  function review(decision: 'approve' | 'reject') {
+    const check = validateStoreProduct({ name, model_number: model, buy_price: price })
+    if (!check.ok) return toast.error(check.error)
+    if (decision === 'reject' && !window.confirm(`「${check.value.name}」を価格表に載せません（買取は取り消されません。在庫はこの名前で振り分けできるようになります）。よろしいですか？`)) return
+    startTransition(async () => {
+      const res = await reviewStoreProduct(held.requestId, { name, model_number: model, buy_price: price, decision })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(decision === 'approve' ? `${check.value.name} を承認しました。振り分けできます` : `${check.value.name} は価格表に載せません。振り分けできます`)
+      router.refresh()
+    })
+  }
+
+  return (
+    <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
+      <p className="text-sm font-bold text-amber-900">名前確認待ち（価格表にない商品の追加申請）</p>
+      <p className="mt-0.5 text-xs text-amber-900">商品名・型番・買取価格を確かめてください。承認すると店舗の価格表に載り、この在庫を振り分けできるようになります。</p>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <label className="min-w-[200px] flex-1 text-xs text-amber-900">
+          商品名
+          <Input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 h-10 bg-white text-foreground" />
+        </label>
+        <label className="text-xs text-amber-900">
+          型番
+          <Input value={model} onChange={(e) => setModel(e.target.value)} className="mt-1 h-10 w-32 bg-white text-foreground" />
+        </label>
+        <label className="text-xs text-amber-900">
+          価格表の買取価格
+          <Input value={price} onChange={(e) => setPrice(e.target.value.normalize('NFKC').replace(/[^\d]/g, ''))} inputMode="numeric" className="mt-1 h-10 w-28 bg-white text-right font-bold text-foreground" />
+        </label>
+        <Button type="button" variant="outline" onClick={() => review('reject')} disabled={pending} className="h-10 bg-white">
+          価格表に載せない
+        </Button>
+        <Button type="button" onClick={() => review('approve')} disabled={pending} className="h-10">
+          承認
+        </Button>
+      </div>
+    </div>
   )
 }

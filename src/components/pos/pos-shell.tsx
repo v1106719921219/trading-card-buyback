@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -19,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { countPendingStoreProducts } from '@/actions/pos-product-requests'
 import { canManagePosStaff, canSeePosFigures } from '@/lib/store-mode'
 import type { Profile } from '@/types/database'
 
@@ -86,6 +88,34 @@ export function PosShell({
   const router = useRouter()
   const pathname = usePathname()
 
+  // 確認待ちの追加申請の件数を、開いたままでも 30 秒おきに取り直す（別の端末で申請されても気づけるように）。
+  // 画面が裏にある間は止め、戻ったときにすぐ取り直す。サーバーから届いた件数（承認直後など）が変わったら、そちらを優先する
+  const serverPending = badges?.['/pos/prices'] ?? 0
+  const canReview = profile.role === 'admin' || profile.role === 'manager'
+  const [polled, setPolled] = useState<{ base: number; count: number } | null>(null)
+  useEffect(() => {
+    if (!canReview) return
+    let stopped = false
+    const fetchCount = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const res = await countPendingStoreProducts()
+        if (!stopped && res.count !== null) setPolled({ base: serverPending, count: res.count })
+      } catch {
+        // 通信できないときは、次の回でまた取りにいく
+      }
+    }
+    const timer = window.setInterval(fetchCount, 30_000)
+    document.addEventListener('visibilitychange', fetchCount)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', fetchCount)
+    }
+  }, [canReview, serverPending])
+  const pendingRequests = polled && polled.base === serverPending ? polled.count : serverPending
+  const liveBadges: Record<string, number> = { ...badges, '/pos/prices': pendingRequests }
+
   async function handleLogout() {
     const supabase = createClient()
     await supabase.auth.signOut()
@@ -112,7 +142,7 @@ export function PosShell({
         {visibleRailItems(RAIL_ITEMS, profile.role).map((item) => {
           const on = isActive(pathname, item)
           const Icon = item.icon
-          const badge = badges?.[item.href] ?? 0
+          const badge = liveBadges[item.href] ?? 0
           return (
             <Link
               key={item.href}

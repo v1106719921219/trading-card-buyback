@@ -91,3 +91,11 @@ export async function reviewStoreProduct(productId: string, input: StoreProductI
   for (const p of PATHS) revalidatePath(p)
   return { renamed }
 }
+
+/** 確認待ちの追加申請の件数（左メニューのバッジの自動更新用）。承認できる人にだけ返す */
+export async function countPendingStoreProducts(): Promise<{ count: number | null }> {
+  const { user, tenant, error } = await requirePosUser(['admin', 'manager'])
+  if (error || !user) return { count: null }
+  const { count, error: countError } = await createAdminClient().from('store_products').select('id', { count: 'exact', head: true }).eq('tenant_id', tenant.id).eq('status', 'pending')
+  return { count: countError ? null : (count ?? 0) }
+}
