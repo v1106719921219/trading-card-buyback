@@ -26,6 +26,7 @@ const TENANT_ID = 'aaaaaaaa-0000-0000-0000-000000000001'
 // 1枚あたり最大48件、件数に応じて行列を調整
 const MAX_PER_PAGE = 48
 const MA_GROUP = 'MA'
+const ALL_GROUP = '全商品'
 
 // ポケモン別グループ（先に長い名前からマッチさせる: ミュウツー→ミュウ の順が必須）
 const CHARACTER_GROUPS = [
@@ -89,12 +90,14 @@ export default function PSA10ImagePage() {
   const [header, setHeader] = useState(DEFAULT_HEADER)
   const [footer, setFooter] = useState(DEFAULT_FOOTER)
   const [publishedOnly, setPublishedOnly] = useState(true)
-  const [maOnly, setMaOnly] = useState(false)
-  const eligibleProducts = maOnly
+  const [groupMode, setGroupMode] = useState<'character' | 'ma' | 'all'>('character')
+  const eligibleProducts = groupMode === 'ma'
     ? allProducts.filter((product) => singleCardRarity(product.name) === 'MA').sort((a, b) => b.price - a.price)
-    : allProducts
+    : groupMode === 'all'
+      ? [...allProducts].sort((a, b) => b.price - a.price)
+      : allProducts
   const { products, selectedIds } = imagePublicationSelection(eligibleProducts, manualSelectedIds, publishedOnly)
-  const groupOf = maOnly ? () => MA_GROUP : displayGroupOf
+  const groupOf = groupMode === 'ma' ? () => MA_GROUP : groupMode === 'all' ? () => ALL_GROUP : displayGroupOf
   const [loading, setLoading] = useState(true)
   const [downloading, setDownloading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -216,14 +219,14 @@ export default function PSA10ImagePage() {
       const dateStr = new Intl.DateTimeFormat('ja-JP', {
         timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
       }).format(new Date()).replace(/\//g, '')
-      if (maOnly && pages.length === 1) {
+      if (groupMode !== 'character' && pages.length === 1) {
         const node = pageRefs.current[0]
         if (!node) throw new Error('Preview unavailable')
         const link = document.createElement('a')
         link.href = await toPng(node, { includeQueryParams: true, pixelRatio: 1 })
-        link.download = `PSA10買取表_MA_${dateStr}.png`
+        link.download = `PSA10買取表_${groupMode === 'ma' ? 'MA' : ALL_GROUP}_${dateStr}.png`
         link.click()
-        toast.success('MAの買取画像をダウンロードしました')
+        toast.success('買取画像をダウンロードしました')
         return
       }
       const JSZip = (await import('jszip')).default
@@ -249,7 +252,7 @@ export default function PSA10ImagePage() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `PSA10買取表${maOnly ? '_MA' : ''}_${dateStr}.zip`
+      a.download = `PSA10買取表${groupMode === 'ma' ? '_MA' : groupMode === 'all' ? `_${ALL_GROUP}` : ''}_${dateStr}.zip`
       a.click()
       URL.revokeObjectURL(url)
       toast.success(`${count}枚の画像をZIPでダウンロードしました`)
@@ -321,11 +324,14 @@ export default function PSA10ImagePage() {
       />
 
       <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="画像のまとめ方">
-        <Button variant={maOnly ? 'outline' : 'default'} aria-pressed={!maOnly} disabled={downloading} onClick={() => setMaOnly(false)}>
+        <Button variant={groupMode === 'character' ? 'default' : 'outline'} aria-pressed={groupMode === 'character'} disabled={downloading} onClick={() => setGroupMode('character')}>
           ポケモン別
         </Button>
-        <Button variant={maOnly ? 'default' : 'outline'} aria-pressed={maOnly} disabled={downloading} onClick={() => setMaOnly(true)}>
+        <Button variant={groupMode === 'ma' ? 'default' : 'outline'} aria-pressed={groupMode === 'ma'} disabled={downloading} onClick={() => setGroupMode('ma')}>
           MAをまとめる
+        </Button>
+        <Button variant={groupMode === 'all' ? 'default' : 'outline'} aria-pressed={groupMode === 'all'} disabled={downloading} onClick={() => setGroupMode('all')}>
+          全商品
         </Button>
       </div>
 
@@ -360,8 +366,8 @@ export default function PSA10ImagePage() {
             <CardContent>
               {loading ? (
                 <p className="text-sm text-muted-foreground">読み込み中...</p>
-              ) : maOnly && products.length === 0 ? (
-                <p className="text-sm text-muted-foreground">掲載できるMA商品がありません。</p>
+              ) : groupMode !== 'character' && products.length === 0 ? (
+                <p className="text-sm text-muted-foreground">掲載できる{groupMode === 'ma' ? 'MA' : ''}商品がありません。</p>
               ) : (
                 <div className="space-y-1.5 max-h-[70vh] overflow-y-auto pr-1">
                   {listGroups.map((group) => {
@@ -451,7 +457,7 @@ export default function PSA10ImagePage() {
             </p>
             <Button onClick={handleDownload} disabled={loading || downloading || pages.length === 0} className="gap-2">
               <Download className="h-4 w-4" />
-              {downloading ? '生成中...' : maOnly && pages.length === 1 ? 'PNGダウンロード' : `${pages.length}枚ダウンロード`}
+              {downloading ? '生成中...' : groupMode !== 'character' && pages.length === 1 ? 'PNGダウンロード' : `${pages.length}枚ダウンロード`}
             </Button>
           </div>
         </div>
