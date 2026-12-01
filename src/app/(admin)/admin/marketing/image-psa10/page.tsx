@@ -317,6 +317,13 @@ export default function PSA10ImagePage() {
     } catch { toast.error('コピーに失敗しました。プレビューからコピーしてください') }
   }
 
+  async function copyAllPageMessages() {
+    try {
+      await navigator.clipboard.writeText(pageMessages.map((message) => message.text).join('\n\n\n'))
+      toast.success(`${pageMessages.length}件の投稿文をまとめてコピーしました`)
+    } catch { toast.error('投稿文の一括コピーに失敗しました') }
+  }
+
   return (
     <div>
       <AdminHeader
@@ -422,7 +429,12 @@ export default function PSA10ImagePage() {
         {/* Right: post text and download */}
         <div className="space-y-4">
           <Card>
-            <CardHeader><CardTitle className="text-base">SNS投稿文</CardTitle></CardHeader>
+            <CardHeader className="flex-row items-center justify-between">
+              <CardTitle className="text-base">SNS投稿文</CardTitle>
+              <Button variant="outline" size="sm" onClick={copyAllPageMessages} disabled={loading || pageMessages.length === 0} className="gap-1.5">
+                <Copy className="h-3.5 w-3.5" />全投稿文をまとめてコピー
+              </Button>
+            </CardHeader>
             <CardContent className="space-y-4">
               <p className="text-sm text-muted-foreground">画像と同じ選択商品・買取価格を反映します。「デフォルト保存」で商品選択と冒頭・末尾を保存できます。</p>
               <label className="block space-y-2 text-sm">
