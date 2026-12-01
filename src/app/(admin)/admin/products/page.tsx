@@ -1326,20 +1326,20 @@ export default function ProductsPage() {
     const ids = [...(defaultBuybackDraftIds.get(group.key) ?? [])]
     setSavingDefaultBuyback(true)
     try {
-      const { error } = await supabase.from('app_settings').upsert({
-        key: group.key,
-        tenant_id: tenantId,
-        value: JSON.stringify(ids),
-        description: `いつもの買取商品（${group.label}）`,
-      }, { onConflict: 'key,tenant_id' })
-      if (error) throw error
+      const response = await fetch('/api/admin/default-buyback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groupKey: group.key.slice(0, group.key.lastIndexOf('_')), ids }),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(result?.error || '保存に失敗しました')
       const savedIds = new Set(ids)
       setDefaultBuybackIds(previous => new Map(previous ?? []).set(group.key, savedIds))
       setDefaultBuybackDraftIds(previous => new Map(previous ?? []).set(group.key, new Set(savedIds)))
       toast.success(`${group.label}の選択${ids.length}件を保存しました`)
     } catch (error) {
       const message = error instanceof Error ? error.message : (error as { message?: string })?.message
-      toast.error(`いつもの買取商品を保存できませんでした${message ? `: ${message}` : ''}`)
+      toast.error(`いつもの買取商品を保存できませんでした${message ? ': ' + message : ''}`)
     } finally {
       setSavingDefaultBuyback(false)
     }
