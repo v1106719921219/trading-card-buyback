@@ -200,6 +200,7 @@ export default function ProductsPage() {
   const [defaultBuybackDraftIds, setDefaultBuybackDraftIds] = useState<Map<string, Set<string>> | null>(null)
   const [savingDefaultBuyback, setSavingDefaultBuyback] = useState(false)
   const [resettingNonUsualPsa10, setResettingNonUsualPsa10] = useState(false)
+  const [repricingUsualPsa10, setRepricingUsualPsa10] = useState(false)
   const visibilityLocks = useRef(new Set<string>())
   const visibilityOverrides = useRef(new Map<string, VisibilityRow>())
   const [visibilitySaving, setVisibilitySaving] = useState<Set<string>>(new Set())
@@ -467,6 +468,13 @@ export default function ProductsPage() {
     const savedIds = defaultBuybackIds.get(`default_psa10_buyback_${tenantId}`) ?? new Set<string>()
     return products.filter(product => product.subcategory?.name === 'PSA10' && !savedIds.has(product.id) && (product.price !== 0 || product.show_in_price_list)).length
   }, [products, defaultBuybackIds, tenantId])
+  const psa10UsualMarketCounts = useMemo(() => {
+    const saved = defaultBuybackGroups.find(group => group.key === `default_psa10_buyback_${tenantId}`)?.saved ?? []
+    return {
+      withMarket: saved.filter(product => product.market_price != null && product.market_price > 0).length,
+      missingMarket: saved.filter(product => product.market_price == null || product.market_price <= 0).length,
+    }
+  }, [defaultBuybackGroups, tenantId])
 
   const filteredProducts = useMemo(() => sortProductsByPrice(products.filter((p) => {
     const matchesVisibility = filterVisibility === 'all' || (filterVisibility === 'shown' ? p.show_in_price_list : !p.show_in_price_list)
@@ -878,6 +886,27 @@ export default function ProductsPage() {
       toast.error('PSA10の買取価格を更新できませんでした')
     } finally {
       setResettingNonUsualPsa10(false)
+    }
+  }
+
+  async function repriceUsualPsa10At93Percent() {
+    setRepricingUsualPsa10(true)
+    try {
+      const res = await fetch('/api/admin/psa10-usual-93', { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        toast.error(data.error ?? `PSA10の一括更新に失敗しました（${data.failed ?? 0}件）`)
+        if (data.updated > 0) await fetchData()
+        return
+      }
+      toast.success(`いつものPSA10を相場93％に更新しました（${data.updated.toLocaleString()}件・100円単位切り上げ）`)
+      if (data.skippedMissingMarket > 0) toast.info(`相場未取得のため${data.skippedMissingMarket}件は変更していません`)
+      await fetchData()
+    } catch {
+      toast.error('PSA10の一括更新に失敗しました。再読み込みして価格を確認してください')
+      await fetchData()
+    } finally {
+      setRepricingUsualPsa10(false)
     }
   }
 
@@ -1928,6 +1957,27 @@ export default function ProductsPage() {
               <AlertDialogCancel>キャンセル</AlertDialogCancel>
               <AlertDialogAction onClick={() => void resetNonUsualPsa10Prices()} disabled={resettingNonUsualPsa10}>
                 0円にする
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button variant="outline" size="sm" disabled={!catalogReady || defaultBuybackIds === null || defaultBuybackBusy || repricingUsualPsa10 || psa10UsualMarketCounts.withMarket === 0}>
+              {repricingUsualPsa10 ? '93％に更新中…' : `PSA10いつものを相場93％（${psa10UsualMarketCounts.withMarket}件）`}
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>いつものPSA10を相場の93％に更新しますか？</AlertDialogTitle>
+              <AlertDialogDescription>
+                保存済みの「いつものPSA10」だけを対象に、取得済み相場の93％を100円単位で切り上げて買取価格に設定します。未取得 {psa10UsualMarketCounts.missingMarket}件は変更しません。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>キャンセル</AlertDialogCancel>
+              <AlertDialogAction onClick={() => void repriceUsualPsa10At93Percent()} disabled={repricingUsualPsa10}>
+                93％で一括更新
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
