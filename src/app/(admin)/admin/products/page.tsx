@@ -138,11 +138,6 @@ function canShowProduct(product: { is_active: boolean; price: number; auto_close
   return product.is_active && product.price > 0 && !product.auto_closed_at
 }
 
-// 商品一覧のシングルカードは、個別登録IDに依存せずカードラッシュを使う。
-function usesCardrushMarket(product: { id: string; subcategory_id: string | null; subcategory?: { name: string } | null }) {
-  return isIndividualSingle(product) || product.subcategory?.name === 'シングルカード'
-}
-
 export default function ProductsPage() {
   const [singleABQuotes, setSingleABQuotes] = useState<Record<string, SingleABQuote>>({})
   const [products, setProducts] = useState<(Product & { category: Category; subcategory: Subcategory | null })[]>([])
@@ -453,6 +448,10 @@ export default function ProductsPage() {
     const dirty = saved.length !== selected.length || saved.some(p => !selectedIds?.has(p.id))
     return { ...group, key, label: group.label, selected, saved, targets, dirty }
   }), [products, tenantId, defaultBuybackIds, defaultBuybackDraftIds])
+  const psa10UsualMissingQuoteIds = useMemo(() => {
+    const group = defaultBuybackGroups.find(item => item.key === `default_psa10_buyback_${tenantId}`)
+    return (group?.saved ?? []).filter(p => p.snkrdunk_url && (p.market_price == null || p.market_price <= 0)).map(p => p.id)
+  }, [defaultBuybackGroups, tenantId])
   const usualBuybackIds = useMemo(
     () => new Set(defaultBuybackGroups.flatMap(group => group.saved.map(product => product.id))),
     [defaultBuybackGroups],
@@ -468,7 +467,7 @@ export default function ProductsPage() {
     const matchesCategory = filterCategory === 'all' || p.category_id === filterCategory
     const matchesSubcategory = filterSubcategory === 'all' || p.subcategory_id === filterSubcategory
     const matchesSearch = !search || p.name.toLowerCase().includes(search.toLowerCase()) || (p.model_number && p.model_number.toLowerCase().includes(search.toLowerCase())) || (p.set_number && p.set_number.toLowerCase().includes(search.toLowerCase()))
-    const amount = priceBasis === 'market' ? (usesCardrushMarket(p) ? null : p.market_price) : p.price
+    const amount = priceBasis === 'market' ? (isIndividualSingle(p) ? null : p.market_price) : p.price
     const hasPriceFilter = minPrice !== '' || maxPrice !== ''
     const matchesPrice = !hasPriceFilter || (amount != null && amount > 0 &&
       (minPrice === '' || amount >= Number(minPrice)) &&
@@ -518,7 +517,7 @@ export default function ProductsPage() {
     return rows
   }, [filteredProducts, visibleProducts, linkedPsa10ByBaseId, psa10BaseIdByProductId])
 
-  const rushMarketIds = catalogReady ? (usualBuybackOnly ? filteredProducts : visibleProducts).filter(usesCardrushMarket).map(p => p.id) : []
+  const rushMarketIds = catalogReady ? (usualBuybackOnly ? filteredProducts : visibleProducts).filter(isIndividualSingle).map(p => p.id) : []
   const rushMarket = useCardrushMarket(rushMarketIds)
 
   const bulkShowTargets = filteredProducts.filter(canShowProduct)
@@ -750,11 +749,11 @@ export default function ProductsPage() {
       String(p.price),
       p.image_url ?? '',
       p.show_in_price_list ? '表示' : '非表示',
-      usesCardrushMarket(p) ? String(currentCardrushAmount(rushMarket.quotes[p.id]) ?? '') : p.market_price != null ? String(p.market_price) : '',
-      !usesCardrushMarket(p) && p.market_listing_count != null ? String(p.market_listing_count) : '',
-      (usesCardrushMarket(p) ? rushMarket.quotes[p.id]?.sourceUpdated : p.market_price_updated_at) ?? '',
-      usesCardrushMarket(p) ? 'カードラッシュ買取' : 'スニダン',
-      usesCardrushMarket(p) ? currentCardrushAmount(rushMarket.quotes[p.id]) !== null ? '本日更新' : rushMarket.quotes[p.id]?.reason || '本日未取得' : '',
+      isIndividualSingle(p) ? String(currentCardrushAmount(rushMarket.quotes[p.id]) ?? '') : p.market_price != null ? String(p.market_price) : '',
+      !isIndividualSingle(p) && p.market_listing_count != null ? String(p.market_listing_count) : '',
+      (isIndividualSingle(p) ? rushMarket.quotes[p.id]?.sourceUpdated : p.market_price_updated_at) ?? '',
+      isIndividualSingle(p) ? 'カードラッシュ買取' : 'スニダン',
+      isIndividualSingle(p) ? currentCardrushAmount(rushMarket.quotes[p.id]) !== null ? '本日更新' : rushMarket.quotes[p.id]?.reason || '本日未取得' : '',
     ])
 
     const escapeField = (v: string) => {
@@ -829,6 +828,30 @@ export default function ProductsPage() {
       }
     } catch {
       toast.error('相場の更新に失敗しました')
+    } finally {
+      setRefreshingMarket(false)
+    }
+  }
+
+  async function refreshMissingPsa10UsualMarketPrices() {
+    if (psa10UsualMissingQuoteIds.length === 0) return
+    setRefreshingMarket(true)
+    try {
+      const res = await fetch('/api/admin/market-prices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productIds: psa10UsualMissingQuoteIds }),
+      })
+      const data = await res.json()
+      if (data.success) {
+        toast.success(`PSA10「いつもの」の未取得相場を${data.updated}件更新しました`)
+        if (data.errors?.length) toast.error(`エラー: ${data.errors.slice(0, 3).join(' / ')}`)
+        fetchData()
+      } else {
+        toast.error(`対象商品の相場更新に失敗しました: ${data.error ?? ''}`)
+      }
+    } catch {
+      toast.error('対象商品の相場更新に失敗しました')
     } finally {
       setRefreshingMarket(false)
     }
@@ -1002,9 +1025,9 @@ export default function ProductsPage() {
     fetchData()
   }
 
-  async function saveInlinePrice(id: string, priceOverride?: string) {
+  async function saveInlinePrice(id: string) {
     if (priceSaveLock.current) return
-    const priceNum = parseInlineProductPrice(priceOverride ?? editingPriceRef.current)
+    const priceNum = parseInlineProductPrice(editingPriceRef.current)
     if (priceNum === null) { toast.error('0以上の金額を数字で入力してください'); return }
     const original = products.find(p => p.id === id)
     if (!original || !tenantId) { toast.error('商品情報を読み込み直してください'); return }
@@ -1338,8 +1361,7 @@ export default function ProductsPage() {
       setDefaultBuybackDraftIds(previous => new Map(previous ?? []).set(group.key, new Set(savedIds)))
       toast.success(`${group.label}の選択${ids.length}件を保存しました`)
     } catch (error) {
-      const message = error instanceof Error ? error.message : (error as { message?: string })?.message
-      toast.error(`いつもの買取商品を保存できませんでした${message ? ': ' + message : ''}`)
+      toast.error(`いつもの買取商品を保存できませんでした${error instanceof Error ? `: ${error.message}` : ''}`)
     } finally {
       setSavingDefaultBuyback(false)
     }
@@ -1476,8 +1498,12 @@ export default function ProductsPage() {
               <RefreshCw className={`mr-2 h-4 w-4 ${refreshingMarket ? 'animate-spin' : ''}`} />
               {refreshingMarket ? '相場取得中...' : '相場を更新'}
             </Button>
+            <Button variant="outline" onClick={refreshMissingPsa10UsualMarketPrices} disabled={refreshingMarket || psa10UsualMissingQuoteIds.length === 0}>
+              <RefreshCw className={`mr-2 h-4 w-4 ${refreshingMarket ? 'animate-spin' : ''}`} />
+              PSA10未取得を更新（{psa10UsualMissingQuoteIds.length}件）
+            </Button>
             <Button variant="outline" disabled={!catalogReady || rushMarket.busy || rushMarketIds.length === 0} onClick={rushMarket.refresh}>{rushMarket.busy ? 'カードラッシュ取得中…' : 'カードラッシュ相場を再取得'}</Button>
-            <CardrushSingleUpdate disabled={!catalogReady} ids={filteredProducts.filter(usesCardrushMarket).map(p => p.id)} onApplied={() => { rushMarket.refresh(); void fetchData() }} />
+            <CardrushSingleUpdate disabled={!catalogReady} ids={filteredProducts.filter(isIndividualSingle).map(p => p.id)} onApplied={() => { rushMarket.refresh(); void fetchData() }} />
             <Button variant="outline" onClick={handleCsvExport} disabled={!catalogReady}>
               <Download className="mr-2 h-4 w-4" />
               CSVエクスポート
@@ -1844,7 +1870,7 @@ export default function ProductsPage() {
                 disabled={filter !== 'all' && defaultBuybackIds === null}
                 onClick={() => setUsualBuybackFilter(filter)}
               >
-                {label}{filter !== 'all' && '（' + (filter === 'usual' ? usualBuybackIds.size : usualBuybackIdsByGroup.get(filter)?.size ?? 0) + '件）'}
+                {label}{filter !== 'all' && `（${filter === 'usual' ? usualBuybackIds.size : usualBuybackIdsByGroup.get(filter)?.size ?? 0}件）`}
               </Button>
             ))}
           </div>
@@ -1948,7 +1974,7 @@ export default function ProductsPage() {
           <SelectTrigger aria-label="価格の基準" className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="buyback">買取価格で絞る</SelectItem>
-            <SelectItem value="market">スニダン相場で絞る（URL設定済み商品）</SelectItem>
+            <SelectItem value="market">スニダン相場で絞る（BOX・PSA等）</SelectItem>
           </SelectContent>
         </Select>
         <div className="flex flex-wrap items-center gap-2">
@@ -2118,82 +2144,84 @@ export default function ProductsPage() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex flex-col items-end gap-1.5">
-                      {variantProducts.map(variant => <div key={variant.id} className="flex items-center justify-end gap-1">
+                      {variantProducts.map(variant => {
+                        const cardrushAmount = currentCardrushAmount(rushMarket.quotes[variant.id])
+                        const cardrushExcess = isIndividualSingle(variant) && cardrushAmount !== null && variant.price > cardrushAmount
+                          ? variant.price - cardrushAmount
+                          : null
+                        return <div key={variant.id} className="flex flex-col items-end gap-1">
                         {variant === psa10 && <span className="mr-1 text-[10px] text-muted-foreground">PSA10</span>}
                         {editingPriceId === variant.id ? (
-                          <div className="flex max-w-[720px] flex-wrap items-center justify-end gap-1">
-                            <Input
-                              type="text"
-                              inputMode="numeric"
-                              value={editingPriceValue}
-                              onChange={(e) => { const v = e.target.value; editingPriceRef.current = v; setEditingPriceValue(v) }}
-                              aria-label={`${variant.name}の買取価格`}
-                              disabled={savingPrice}
-                              className="w-24 h-8 text-right"
-                              onFocus={(e) => e.target.select()}
-                              onKeyDown={(e) => {
-                                if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                                if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void saveInlinePrice(variant.id) }
-                                if (e.key === 'Escape' && !savingPrice) setEditingPriceId(null)
-                              }}
-                              autoFocus
-                            />
-                            <span className="text-sm">円</span>
-                            <Button type="button" size="xs" variant="outline" disabled={savingPrice} onClick={() => setInlinePriceDraft(0)}>0円</Button>
-{usesCardrushMarket(variant) && (
-  <Button
-    type="button" size="xs" variant="outline"
-    disabled={savingPrice || currentCardrushAmount(rushMarket.quotes[variant.id]) === null}
-    onClick={() => { const amount = currentCardrushAmount(rushMarket.quotes[variant.id]); if (amount !== null) setInlinePriceDraft(amount) }}
-  >
-    {currentCardrushAmount(rushMarket.quotes[variant.id]) === null ? 'カードラッシュ未取得' : `カードラッシュ ${currentCardrushAmount(rushMarket.quotes[variant.id])!.toLocaleString()}円`}
-  </Button>
-)}
-{variant.subcategory?.name === 'PSA10' && variant.snkrdunk_url && ([90, 93, 95, 97, 100] as const).map(percent => {
-  const amount = variant.market_price != null && variant.market_price > 0
-    ? Math.floor(variant.market_price * percent / 10000) * 100
-    : null
-  return (
-    <Button key={percent} type="button" size="xs" variant="outline" disabled={savingPrice || amount === null} onClick={() => { if (amount !== null) setInlinePriceDraft(amount) }}>
-      スニダン{percent}%{amount === null ? '' : ` ${amount.toLocaleString()}円`}
-    </Button>
-  )
-})}
-<Button type="button" size="sm" disabled={savingPrice} onClick={() => void saveInlinePrice(variant.id)}>{savingPrice ? '保存中…' : '保存'}</Button>
+                          <div className="flex flex-col items-end gap-1.5">
+                            <div className="flex items-center justify-end gap-1">
+                              <Input
+                                type="text"
+                                inputMode="numeric"
+                                value={editingPriceValue}
+                                onChange={(e) => { const v = e.target.value; editingPriceRef.current = v; setEditingPriceValue(v) }}
+                                aria-label={`${variant.name}の買取価格`}
+                                disabled={savingPrice}
+                                className="w-24 h-8 text-right"
+                                onFocus={(e) => e.target.select()}
+                                onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                                  if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void saveInlinePrice(variant.id) }
+                                  if (e.key === 'Escape' && !savingPrice) setEditingPriceId(null)
+                                }}
+                                autoFocus
+                              />
+                              <span className="text-sm">円</span>
+                              <Button type="button" size="sm" disabled={savingPrice} onClick={() => void saveInlinePrice(variant.id)}>{savingPrice ? '保存中…' : '保存'}</Button>
+                            </div>
+                            <div className="flex max-w-[520px] flex-wrap justify-end gap-1">
+                              <Button type="button" size="xs" variant="outline" disabled={savingPrice} onClick={() => setInlinePriceDraft(0)}>0円</Button>
+                              {isIndividualSingle(variant) && (
+                                <Button type="button" size="xs" variant="outline" disabled={savingPrice || cardrushAmount === null} onClick={() => { if (cardrushAmount !== null) setInlinePriceDraft(cardrushAmount) }}>
+                                  カードラッシュ{cardrushAmount === null ? '未取得' : ` ${cardrushAmount.toLocaleString()}円`}
+                                </Button>
+                              )}
+                              {variant.subcategory?.name === 'PSA10' && variant.snkrdunk_url && ([90, 93, 95, 97, 100] as const).map(percent => {
+                                const amount = variant.market_price != null && variant.market_price > 0
+                                  ? Math.ceil(variant.market_price * percent / 10000 / 100) * 100
+                                  : null
+                                return (
+                                  <Button key={percent} type="button" size="xs" variant="outline" disabled={savingPrice || amount === null} onClick={() => { if (amount !== null) setInlinePriceDraft(amount) }}>
+                                    スニダン{percent}%{amount === null ? '' : ` ${amount.toLocaleString()}円`}
+                                  </Button>
+                                )
+                              })}
+                            </div>
+                            <span className="text-[10px] text-muted-foreground">相場ボタンは金額を入力欄にセットします。保存で確定（スニダン率は100円単位で切り上げ）</span>
                           </div>
                         ) : (
-                          <span
-                            className="cursor-pointer hover:text-primary"
-                            onClick={() => {
-                              setEditingPriceId(variant.id)
-                              editingPriceRef.current = String(variant.price)
-                              setEditingPriceValue(String(variant.price))
-                            }}
-                          >
-                            {variant.price.toLocaleString()}円
-                          </span>
+                          <div className="flex flex-col items-end gap-1">
+                            <span
+                              className={`cursor-pointer hover:text-primary ${cardrushExcess !== null ? 'font-semibold text-destructive' : ''}`}
+                              title={cardrushExcess !== null ? `カードラッシュ相場 ${cardrushAmount!.toLocaleString()}円を ${cardrushExcess.toLocaleString()}円上回っています` : undefined}
+                              onClick={() => {
+                                setEditingPriceId(variant.id)
+                                editingPriceRef.current = String(variant.price)
+                                setEditingPriceValue(String(variant.price))
+                              }}
+                            >
+                              {variant.price.toLocaleString()}円
+                            </span>
+                            {cardrushExcess !== null && (
+                              <Badge variant="destructive" className="text-[10px]" aria-label={`カードラッシュ相場より${cardrushExcess.toLocaleString()}円高い`}>
+                                相場超過 +{cardrushExcess.toLocaleString()}円
+                              </Badge>
+                            )}
+                          </div>
                         )}
-                        {editingPriceId !== variant.id && variant.price > 0 && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            disabled={savingPrice}
-                            title="買取価格を0円に変更し、価格表から非表示にします"
-                            aria-label="買取価格を0円にする"
-                            onClick={() => void saveInlinePrice(variant.id, '0')}
-                          >
-                            0円にする
-                          </Button>
-                        )}
-                      </div>)}
+                      </div>
+                      })}
                     </div>
                   </TableCell>
                   <TableCell className="text-right hidden md:table-cell">
                     <div className="flex flex-col items-end gap-1.5">
                       {variantProducts.map(variant => <div key={variant.id} className="flex flex-col items-end">
                         {variant === psa10 && <span className="text-[10px] text-muted-foreground">PSA10</span>}
-                        {usesCardrushMarket(variant) ? (
+                        {isIndividualSingle(variant) ? (
                           <CardrushMarketCell row={rushMarket.quotes[variant.id]} busy={rushMarket.busy} error={rushMarket.error} refresh={rushMarket.refresh} />
                         ) : singleABQuotes[variant.id] ? (
                           <div className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap text-sm">
