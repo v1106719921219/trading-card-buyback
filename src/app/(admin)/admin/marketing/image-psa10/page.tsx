@@ -332,14 +332,14 @@ export default function PSA10ImagePage() {
       />
 
       <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="画像のまとめ方">
+        <Button variant={groupMode === 'all' ? 'default' : 'outline'} aria-pressed={groupMode === 'all'} disabled={downloading} onClick={() => setGroupMode('all')}>
+          全商品
+        </Button>
         <Button variant={groupMode === 'character' ? 'default' : 'outline'} aria-pressed={groupMode === 'character'} disabled={downloading} onClick={() => setGroupMode('character')}>
           ポケモン別
         </Button>
         <Button variant={groupMode === 'ma' ? 'default' : 'outline'} aria-pressed={groupMode === 'ma'} disabled={downloading} onClick={() => setGroupMode('ma')}>
           MAをまとめる
-        </Button>
-        <Button variant={groupMode === 'all' ? 'default' : 'outline'} aria-pressed={groupMode === 'all'} disabled={downloading} onClick={() => setGroupMode('all')}>
-          全商品
         </Button>
       </div>
 
