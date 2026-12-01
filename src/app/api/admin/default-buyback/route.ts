@@ -9,15 +9,15 @@ const requestSchema = z.object({
   ids: z.array(z.string().uuid()).max(1000),
 })
 
-/** Save the default buyback list after the same role, MFA, and tenant checks as the admin layout. */
+/** Save the default buyback list for roles allowed to use the admin layout, scoped to their tenant. */
 export async function POST(req: NextRequest) {
   const origin = req.headers.get('origin')
   if (origin && origin !== req.nextUrl.origin) {
     return NextResponse.json({ error: '不正な送信元です' }, { status: 403 })
   }
 
-  // The admin layout allows both admins and managers to use this screen.
-  const authorization = await requireRole(['admin', 'manager'])
+  // Staff can use the product management screen and need to save its shared defaults too.
+  const authorization = await requireRole(['admin', 'manager', 'staff'])
   if (authorization.error || !authorization.user) {
     const status = authorization.error === '認証が必要です' ? 401 : 403
     return NextResponse.json({ error: authorization.error ?? '権限がありません' }, { status })
