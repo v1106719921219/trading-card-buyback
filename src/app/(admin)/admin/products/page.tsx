@@ -199,6 +199,7 @@ export default function ProductsPage() {
   const [defaultBuybackIds, setDefaultBuybackIds] = useState<Map<string, Set<string>> | null>(null)
   const [defaultBuybackDraftIds, setDefaultBuybackDraftIds] = useState<Map<string, Set<string>> | null>(null)
   const [savingDefaultBuyback, setSavingDefaultBuyback] = useState(false)
+  const [resettingNonUsualPsa10, setResettingNonUsualPsa10] = useState(false)
   const visibilityLocks = useRef(new Set<string>())
   const visibilityOverrides = useRef(new Map<string, VisibilityRow>())
   const [visibilitySaving, setVisibilitySaving] = useState<Set<string>>(new Set())
@@ -461,6 +462,11 @@ export default function ProductsPage() {
     [defaultBuybackGroups],
   )
   const usualBuybackOnly = usualBuybackFilter !== 'all'
+  const nonUsualPsa10PriceCount = useMemo(() => {
+    if (!tenantId || defaultBuybackIds === null) return 0
+    const savedIds = defaultBuybackIds.get(`default_psa10_buyback_${tenantId}`) ?? new Set<string>()
+    return products.filter(product => product.subcategory?.name === 'PSA10' && !savedIds.has(product.id) && (product.price !== 0 || product.show_in_price_list)).length
+  }, [products, defaultBuybackIds, tenantId])
 
   const filteredProducts = useMemo(() => sortProductsByPrice(products.filter((p) => {
     const matchesVisibility = filterVisibility === 'all' || (filterVisibility === 'shown' ? p.show_in_price_list : !p.show_in_price_list)
@@ -854,6 +860,24 @@ export default function ProductsPage() {
       toast.error('対象商品の相場更新に失敗しました')
     } finally {
       setRefreshingMarket(false)
+    }
+  }
+
+  async function resetNonUsualPsa10Prices() {
+    setResettingNonUsualPsa10(true)
+    try {
+      const res = await fetch('/api/admin/psa10-non-usual-prices', { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        toast.error(data.error ?? 'PSA10の買取価格を更新できませんでした')
+        return
+      }
+      toast.success(`いつものPSA10以外を0円にしました（${data.updated.toLocaleString()}件）`)
+      await fetchData()
+    } catch {
+      toast.error('PSA10の買取価格を更新できませんでした')
+    } finally {
+      setResettingNonUsualPsa10(false)
     }
   }
 
@@ -1887,6 +1911,27 @@ export default function ProductsPage() {
             {defaultBuybackIds !== null && <span className="text-sm text-muted-foreground">保存済み {group.saved.length}件{group.dirty ? '・未保存の変更あり' : ''}</span>}
           </div>
         ))}
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button variant="destructive" size="sm" disabled={!catalogReady || defaultBuybackIds === null || resettingNonUsualPsa10}>
+              {resettingNonUsualPsa10 ? '0円に更新中…' : `いつものPSA10以外を0円にする（${nonUsualPsa10PriceCount}件）`}
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>いつものPSA10以外を0円にしますか？</AlertDialogTitle>
+              <AlertDialogDescription>
+                保存済みの「いつものPSA10」にチェックがないPSA10商品だけを対象に、買取価格を0円にして価格表を非表示にします。チェック済み商品の価格は変更しません。対象は現在 {nonUsualPsa10PriceCount.toLocaleString()} 件です。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>キャンセル</AlertDialogCancel>
+              <AlertDialogAction onClick={() => void resetNonUsualPsa10Prices()} disabled={resettingNonUsualPsa10}>
+                0円にする
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
 
       {catalogLoading && <div role="status" aria-live="polite" className="rounded-lg border bg-muted/30 px-4 py-3 text-sm">商品を順次読み込み中（{loadedCount.toLocaleString()}件取得済み）。一括変更・CSV出力は全件そろってから利用できます。</div>}
