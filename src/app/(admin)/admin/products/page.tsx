@@ -1331,14 +1331,14 @@ export default function ProductsPage() {
         tenant_id: tenantId,
         value: JSON.stringify(ids),
         description: `いつもの買取商品（${group.label}）`,
-      }, { onConflict: 'tenant_id,key' })
+      }, { onConflict: 'key' })
       if (error) throw error
       const savedIds = new Set(ids)
       setDefaultBuybackIds(previous => new Map(previous ?? []).set(group.key, savedIds))
       setDefaultBuybackDraftIds(previous => new Map(previous ?? []).set(group.key, new Set(savedIds)))
       toast.success(`${group.label}の選択${ids.length}件を保存しました`)
-    } catch {
-      toast.error('いつもの買取商品を保存できませんでした')
+    } catch (error) {
+      toast.error(`いつもの買取商品を保存できませんでした${error instanceof Error ? `: ${error.message}` : ''}`)
     } finally {
       setSavingDefaultBuyback(false)
     }
