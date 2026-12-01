@@ -5,6 +5,7 @@ import React from 'react'
 import { singleCardRarity } from '@/lib/single-card-rarity'
 import { imagePublicationSelection } from '@/lib/image-publication'
 import { ImagePublicationControl } from '@/components/admin/image-publication-control'
+import { CardImage } from '@/components/admin/card-image'
 import { AdminHeader } from '@/components/admin/header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -690,13 +691,7 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
             {/* Image area */}
             <div style={{ position: 'relative', width: '100%', height: imgH, background: '#fff' }}>
               {product.image_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={product.image_url}
-                  alt={product.name}
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                  crossOrigin="anonymous"
-                />
+                <CardImage src={product.image_url} alt={product.name} loading="eager" />
               ) : (
                 <div style={{
                   width: '100%', height: '100%',
