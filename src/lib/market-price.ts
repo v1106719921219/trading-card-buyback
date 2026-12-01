@@ -18,7 +18,7 @@ function extractSnkrdunkId(url: string | null): string | null {
   return m ? m[1] : null
 }
 
-export async function updateMarketPrices(): Promise<{ updated: number; errors: string[] }> {
+export async function updateMarketPrices(options: { productIds?: string[] } = {}): Promise<{ updated: number; errors: string[] }> {
   const apiUrl = process.env.TOKYO_PRICE_API_URL
   const apiToken = process.env.TOKYO_PRICE_API_TOKEN
   if (!apiUrl || !apiToken) {
@@ -29,10 +29,12 @@ export async function updateMarketPrices(): Promise<{ updated: number; errors: s
   // 件数が増えても Supabase の既定上限で同期対象が欠落しないようページングする。
   const products: { id: string; name: string; snkrdunk_url: string | null; subcategory: unknown }[] = []
   for (let from = 0; ; from += 500) {
-    const { data, error } = await supabase.from('products')
+    let query = supabase.from('products')
       .select('id, name, snkrdunk_url, subcategory:subcategories(name)')
       .not('snkrdunk_url', 'is', null).eq('is_active', true)
-      .order('id').range(from, from + 499)
+      .order('id')
+    if (options.productIds) query = query.in('id', options.productIds)
+    const { data, error } = await query.range(from, from + 499)
     if (error) return { updated: 0, errors: [error.message] }
     products.push(...(data ?? []))
     if (!data || data.length < 500) break

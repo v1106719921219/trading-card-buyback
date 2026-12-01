@@ -10,5 +10,5 @@ export function isPsa10BoostProduct(id?: string): boolean {
 // 4万円以上の除外・出品数・鮮度の条件は呼び出し側で判定する。
 export function calculatePsa10BuybackPrice(marketPrice: number, productId?: string): number {
   const percent = isPsa10BoostProduct(productId) ? 95 : marketPrice >= 20000 ? 87 : 90
-  return Math.floor(marketPrice * percent / 10000) * 100
+  return Math.ceil(marketPrice * percent / 10000 / 100) * 100
 }
