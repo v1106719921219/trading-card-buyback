@@ -9,14 +9,15 @@ const requestSchema = z.object({
   ids: z.array(z.string().uuid()).max(1000),
 })
 
-/** Save the admin's default buyback list after the same role, MFA, and tenant checks as the admin layout. */
+/** Save the default buyback list after the same role, MFA, and tenant checks as the admin layout. */
 export async function POST(req: NextRequest) {
   const origin = req.headers.get('origin')
   if (origin && origin !== req.nextUrl.origin) {
     return NextResponse.json({ error: '不正な送信元です' }, { status: 403 })
   }
 
-  const authorization = await requireRole(['admin'])
+  // The admin layout allows both admins and managers to use this screen.
+  const authorization = await requireRole(['admin', 'manager'])
   if (authorization.error || !authorization.user) {
     const status = authorization.error === '認証が必要です' ? 401 : 403
     return NextResponse.json({ error: authorization.error ?? '権限がありません' }, { status })
@@ -56,15 +57,24 @@ export async function POST(req: NextRequest) {
   }
 
   const key = `${groupKey}_${tenantId}`
-  const { error } = await db.from('app_settings').upsert({
-    key,
-    tenant_id: tenantId,
-    value: JSON.stringify(ids),
-    description: `いつもの買取商品（${groupKey === 'default_single_buyback' ? 'シングル' : groupKey === 'default_promo_buyback' ? 'プロモ' : 'PSA10'}）`,
-  }, { onConflict: 'key,tenant_id' })
+  const description = `いつもの買取商品（${groupKey === 'default_single_buyback' ? 'シングル' : groupKey === 'default_promo_buyback' ? 'プロモ' : 'PSA10'}）`
+  const value = JSON.stringify(ids)
+  // app_settings.key is the primary key; tenant_id is not part of a composite
+  // unique constraint. Check ownership before updating, and scope writes by tenant.
+  const { data: existing, error: readError } = await db.from('app_settings')
+    .select('tenant_id').eq('key', key).maybeSingle()
+  if (readError) return NextResponse.json({ error: '保存先を確認できませんでした' }, { status: 503 })
+  if (existing && existing.tenant_id !== tenantId) {
+    console.error('Default buyback setting tenant mismatch', groupKey)
+    return NextResponse.json({ error: '保存先のテナントが一致しません' }, { status: 409 })
+  }
 
-  if (error) {
-    console.error('Default buyback selection save failed', error.code)
+  const write = existing
+    ? await db.from('app_settings').update({ value, description }).eq('key', key).eq('tenant_id', tenantId)
+    : await db.from('app_settings').insert({ key, tenant_id: tenantId, value, description })
+
+  if (write.error) {
+    console.error('Default buyback selection save failed', write.error.code)
     return NextResponse.json({ error: 'いつもの買取商品の保存に失敗しました。再読み込みしてもう一度お試しください' }, { status: 500 })
   }
   return NextResponse.json({ success: true, savedCount: ids.length }, { headers: { 'Cache-Control': 'no-store' } })
