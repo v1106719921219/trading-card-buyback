@@ -85,7 +85,7 @@ export default function InspectPage() {
   async function fetchOrder() {
     const orderResult = await supabase
       .from('orders')
-      .select('*, order_items(*, products(subcategories(name))), office:offices(name)')
+      .select('*, order_items(*, products!order_items_product_id_fkey(subcategories(name))), office:offices(name)')
       .eq('id', orderId)
       .single()
 
