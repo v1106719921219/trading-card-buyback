@@ -1,27 +1,48 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Search, UserPlus, ArrowRight } from 'lucide-react'
+import { Search, UserPlus, ArrowRight, Plus, Minus, X, Printer, MessageCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { BuySteps } from '@/components/pos/buy-steps'
 import {
+  addAppraisalItem,
   createStoreIntake,
   searchStoreCustomers,
+  searchStoreProducts,
   type OpenIntake,
   type StoreCustomerHit,
+  type StoreProductHit,
 } from '@/actions/pos-buyback'
 import { INTAKE_KINDS, POS_STATUS_LABELS, formatIntakeDateTime, formatYen, intakeNumberFromOrderNumber, type IntakeKind } from '@/lib/pos-buyback'
+import { sendIntakeTicket } from '@/lib/pos-print'
 import type { OrderStatus } from '@/types/database'
+
+type DraftItem = {
+  key: string
+  kind: 'catalog' | 'store' | 'free'
+  refId: string | null
+  name: string
+  listPrice: number | null
+  quantity: number
+}
 
 /**
  * 買取受付（docs/pos/design.md 4 章 #3）。
  * 顧客を電話番号か氏名で探す → なければ新規 → 持込点数と区分 → 受付番号を発行して査定へ。
  */
-export function IntakeScreen({ intakes }: { intakes: OpenIntake[] }) {
+export function IntakeScreen({
+  intakes,
+  printerAddress,
+  storeName,
+}: {
+  intakes: OpenIntake[]
+  printerAddress: string | null
+  storeName: string
+}) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [query, setQuery] = useState('')
@@ -30,8 +51,92 @@ export function IntakeScreen({ intakes }: { intakes: OpenIntake[] }) {
   const [isNew, setIsNew] = useState(false)
   const [newName, setNewName] = useState('')
   const [newPhone, setNewPhone] = useState('')
-  const [count, setCount] = useState('')
   const [kind, setKind] = useState<IntakeKind>('singles')
+
+  // 商品名の入力（価格表から探す。無ければメモとして自由入力で足せる）
+  const [itemQuery, setItemQuery] = useState('')
+  const [itemResults, setItemResults] = useState<StoreProductHit[]>([])
+  const [itemSearching, setItemSearching] = useState(false)
+  const itemSearchSeq = useRef(0)
+  const [draftItems, setDraftItems] = useState<DraftItem[]>([])
+  useEffect(() => {
+    const q = itemQuery.trim()
+    if (q.length < 1) return
+    const seq = ++itemSearchSeq.current
+    const t = setTimeout(async () => {
+      setItemSearching(true)
+      const res = await searchStoreProducts(q)
+      if (seq !== itemSearchSeq.current) return
+      setItemSearching(false)
+      if (!res.error) setItemResults(res.products ?? [])
+    }, 250)
+    return () => clearTimeout(t)
+  }, [itemQuery])
+
+  function addDraftFromHit(hit: StoreProductHit) {
+    const key = `${hit.kind}:${hit.id}`
+    setDraftItems((prev) => {
+      const idx = prev.findIndex((d) => d.key === key)
+      if (idx >= 0) {
+        const next = [...prev]
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 }
+        return next
+      }
+      return [...prev, { key, kind: hit.kind, refId: hit.id, name: hit.name, listPrice: hit.price, quantity: 1 }]
+    })
+    setItemQuery('')
+    setItemResults([])
+  }
+
+  function addDraftFreeText() {
+    const name = itemQuery.trim()
+    if (!name) return
+    const key = `free:${name}`
+    setDraftItems((prev) => {
+      const idx = prev.findIndex((d) => d.key === key)
+      if (idx >= 0) {
+        const next = [...prev]
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 }
+        return next
+      }
+      return [...prev, { key, kind: 'free', refId: null, name, listPrice: null, quantity: 1 }]
+    })
+    setItemQuery('')
+    setItemResults([])
+  }
+
+  function changeDraftQty(key: string, delta: number) {
+    setDraftItems((prev) =>
+      prev.map((d) => (d.key === key ? { ...d, quantity: d.quantity + delta } : d)).filter((d) => d.quantity > 0)
+    )
+  }
+
+  function removeDraft(key: string) {
+    setDraftItems((prev) => prev.filter((d) => d.key !== key))
+  }
+
+  // LINEチェックインは画面に出てくるだけでよい（2026-12-03 決定）。新着に気づけるよう軽く定期更新する
+  useEffect(() => {
+    const t = setInterval(() => router.refresh(), 20000)
+    return () => clearInterval(t)
+  }, [router])
+
+  const [printingId, setPrintingId] = useState<string | null>(null)
+  async function printTicket(o: OpenIntake) {
+    if (!printerAddress) return
+    setPrintingId(o.id)
+    const res = await sendIntakeTicket(printerAddress, {
+      storeName,
+      orderNumber: o.order_number,
+      intakeNumber: intakeNumberFromOrderNumber(o.order_number),
+      customerName: o.customer_name,
+      itemNames: [],
+      createdAt: new Date(o.created_at),
+    })
+    setPrintingId(null)
+    if (!res.ok) toast.error(`受付票を印刷できませんでした: ${res.error}`)
+    else toast.success('受付票を印刷しました')
+  }
 
   function search() {
     const q = query.trim()
@@ -57,11 +162,7 @@ export function IntakeScreen({ intakes }: { intakes: OpenIntake[] }) {
   }
 
   function submit() {
-    const intakeCount = count.trim() === '' ? null : Number(count)
-    if (intakeCount !== null && (!Number.isInteger(intakeCount) || intakeCount < 0)) {
-      toast.error('持込点数は 0 以上の整数で入力してください')
-      return
-    }
+    const intakeCount = draftItems.length > 0 ? draftItems.reduce((s, d) => s + d.quantity, 0) : null
     startTransition(async () => {
       const res = await createStoreIntake({
         customer_id: selected?.id ?? null,
@@ -74,7 +175,35 @@ export function IntakeScreen({ intakes }: { intakes: OpenIntake[] }) {
         toast.error(res.error ?? '受付を作れませんでした')
         return
       }
-      toast.success(`受付 ${intakeNumberFromOrderNumber(res.orderNumber ?? '')} を発行しました`)
+      for (const d of draftItems) {
+        const addRes = await addAppraisalItem(res.orderId, {
+          product_id: d.kind === 'catalog' ? d.refId : null,
+          store_product_id: d.kind === 'store' ? d.refId : null,
+          product_name: d.name,
+          model_number: null,
+          list_price: d.listPrice,
+          unit_price: d.listPrice ?? 0,
+          quantity: d.quantity,
+          condition_rank: null,
+          price_band_id: null,
+          deduction_reason: null,
+          request_catalog: false,
+        })
+        if (addRes.error) toast.error(`「${d.name}」を明細に追加できませんでした: ${addRes.error}`)
+      }
+      const intakeNumber = intakeNumberFromOrderNumber(res.orderNumber ?? '')
+      toast.success(`受付 ${intakeNumber} を発行しました`)
+      if (printerAddress) {
+        const printRes = await sendIntakeTicket(printerAddress, {
+          storeName,
+          orderNumber: res.orderNumber ?? '',
+          intakeNumber,
+          customerName: isNew ? newName || 'お客様' : selected?.name || 'お客様',
+          itemNames: draftItems.map((d) => d.name),
+          createdAt: new Date(),
+        })
+        if (!printRes.ok) toast.error(`受付票を印刷できませんでした: ${printRes.error}`)
+      }
       router.push(`/pos/buy/${res.orderId}/appraise`)
     })
   }
@@ -161,31 +290,95 @@ export function IntakeScreen({ intakes }: { intakes: OpenIntake[] }) {
 
         <section className="rounded-2xl border bg-card p-4">
           <h2 className="mb-3 font-bold">持込内容</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm">
-              <span className="text-muted-foreground">持込点数（概算・任意）</span>
-              <Input value={count} onChange={(e) => setCount(e.target.value)} className="mt-1 h-11" inputMode="numeric" placeholder="6" />
-            </label>
-            <div className="text-sm">
-              <span className="text-muted-foreground">区分</span>
-              <div className="mt-1 flex flex-wrap gap-2">
-                {INTAKE_KINDS.map((k) => (
-                  <button
-                    key={k.value}
-                    type="button"
-                    onClick={() => setKind(k.value)}
-                    className={[
-                      'rounded-full border px-4 py-2 text-sm',
-                      kind === k.value ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
-                    ].join(' ')}
-                  >
-                    {k.label}
-                  </button>
-                ))}
-              </div>
+          <div className="text-sm">
+            <span className="text-muted-foreground">区分</span>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {INTAKE_KINDS.map((k) => (
+                <button
+                  key={k.value}
+                  type="button"
+                  onClick={() => setKind(k.value)}
+                  className={[
+                    'rounded-full border px-4 py-2 text-sm',
+                    kind === k.value ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
+                  ].join(' ')}
+                >
+                  {k.label}
+                </button>
+              ))}
             </div>
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">受付番号は自動で振られます。受付票の印刷はプリンタ接続後に足します。</p>
+
+          <div className="mt-4">
+            <span className="text-sm text-muted-foreground">商品名（分かるものだけでよい）</span>
+            <div className="mt-1 flex gap-2">
+              <Input
+                value={itemQuery}
+                onChange={(e) => setItemQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && itemResults.length === 0) addDraftFreeText()
+                }}
+                placeholder="型番 または 名前 例: SV4a 349 / リザードン"
+                className="h-11 text-base"
+              />
+            </div>
+            {itemQuery.trim() !== '' ? (
+              <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border">
+                {itemSearching && itemResults.length === 0 ? (
+                  <p className="p-3 text-sm text-muted-foreground">検索中…</p>
+                ) : itemResults.length === 0 ? (
+                  <button type="button" onClick={addDraftFreeText} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50">
+                    <Plus className="h-4 w-4" />「{itemQuery.trim()}」をメモとしてリストに追加（価格表にない商品）
+                  </button>
+                ) : (
+                  <ul className="divide-y">
+                    {itemResults.map((p) => (
+                      <li key={`${p.kind}:${p.id}`}>
+                        <button type="button" onClick={() => addDraftFromHit(p)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50">
+                          <div className="flex-1">
+                            <div className="font-medium leading-tight">{p.name}</div>
+                            <div className="text-xs text-muted-foreground">{p.model_number ?? ''}</div>
+                          </div>
+                          <span className="tabular-nums text-sm">{formatYen(p.price)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+
+            {draftItems.length > 0 ? (
+              <ul className="mt-3 divide-y rounded-xl border">
+                {draftItems.map((d) => (
+                  <li key={d.key} className="flex items-center gap-3 px-3 py-2">
+                    <div className="flex-1 text-sm">
+                      <div className="font-medium leading-tight">{d.name}</div>
+                      {d.listPrice === null ? <div className="text-xs text-muted-foreground">価格未定（査定で入力）</div> : null}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button type="button" variant="outline" size="icon" className="h-8 w-8" onClick={() => changeDraftQty(d.key, -1)}>
+                        <Minus className="h-3 w-3" />
+                      </Button>
+                      <span className="w-6 text-center tabular-nums">{d.quantity}</span>
+                      <Button type="button" variant="outline" size="icon" className="h-8 w-8" onClick={() => changeDraftQty(d.key, 1)}>
+                        <Plus className="h-3 w-3" />
+                      </Button>
+                    </div>
+                    <button type="button" onClick={() => removeDraft(d.key)} className="text-muted-foreground hover:text-foreground">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">商品名を入れておくと、査定画面にそのまま明細の下書きとして入ります（ランク・単価は査定で選びます）。空のままでも進められます。</p>
+            )}
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            受付番号は自動で振られます。
+            {printerAddress ? '「査定へ」を押すと受付票を自動で印刷します。' : '受付票の印刷は設定タブでプリンタの接続先を登録すると使えます。'}
+          </p>
         </section>
 
         {intakes.length > 0 ? (
@@ -197,6 +390,12 @@ export function IntakeScreen({ intakes }: { intakes: OpenIntake[] }) {
                   <span className="rounded-full bg-muted px-2 py-0.5 text-xs">
                     {POS_STATUS_LABELS[o.status as OrderStatus] ?? o.status}
                   </span>
+                  {o.line_checkin ? (
+                    <span className="flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">
+                      <MessageCircle className="h-3 w-3" />
+                      LINE
+                    </span>
+                  ) : null}
                   <div className="flex-1 text-sm">
                     <div className="font-medium">
                       受付 {intakeNumberFromOrderNumber(o.order_number)} ・ {o.customer_name} 様
@@ -207,6 +406,11 @@ export function IntakeScreen({ intakes }: { intakes: OpenIntake[] }) {
                       {o.item_count > 0 ? ` ・ 明細 ${o.item_count} 点 ${formatYen(o.total_amount)}` : ''}
                     </div>
                   </div>
+                  {printerAddress ? (
+                    <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={printingId === o.id} onClick={() => printTicket(o)} title="受付票を印刷">
+                      <Printer className="h-4 w-4" />
+                    </Button>
+                  ) : null}
                   <Button asChild variant="outline" size="sm">
                     <Link href={o.status === '検品完了' ? `/pos/buy/${o.id}/present` : `/pos/buy/${o.id}/appraise`}>
                       {o.status === '検品完了' ? '提示へ' : '続ける'}

@@ -30,6 +30,12 @@ export interface Tenant {
   printer_address?: string | null
   high_value_approval_threshold?: number | null
   customer_price_display?: 'ipad' | 'qr' | 'none'
+  // 店舗専用の公式LINE（通販のBotとは別チャンネル。QRチェックイン用）
+  line_channel_id?: string | null
+  line_channel_secret?: string | null
+  line_liff_id?: string | null
+  // 高額承認の通知先（管理者個人のLINE userId）
+  line_admin_user_id?: string | null
 }
 
 /**

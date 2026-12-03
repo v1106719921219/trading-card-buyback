@@ -22,6 +22,7 @@ import { getInspectorOptions } from '@/actions/inspection'
 import { sanitizeImage } from '@/lib/safe-image'
 import { jstToday } from '@/lib/payment-display'
 import { generateAgreementPdf, generateReceiptPdf } from '@/lib/pos-pdf'
+import { pushApprovalRequest } from '@/lib/line-store'
 import {
   IDENTITY_DOCUMENT_TYPES,
   buildAgreementSnapshot,
@@ -369,6 +370,10 @@ export async function recordStoreCashPayment(orderId: string, expectedUpdatedAt:
   if (!agreement) return { error: '先に申込書へ署名してもらってください' }
   const amount = (order.inspected_total_amount ?? order.total_amount) - (order.inspection_discount ?? 0)
   if (!Number.isSafeInteger(amount) || amount <= 0) return { error: '支払金額が 0 円のため記録できません' }
+  const highValue = tenant.high_value_approval_threshold != null && amount >= tenant.high_value_approval_threshold
+  if (highValue && order.high_value_approval_status !== 'approved') {
+    return { error: '高額取引です。先に管理者の承認を受けてください（支払い画面の「承認を依頼する」）' }
+  }
 
   const admin = createAdminClient()
   // 受領サインは申込書の署名を使う。既存の支払画面が cash-receipts バケットから読むので複製しておく
@@ -398,7 +403,7 @@ export async function recordStoreCashPayment(orderId: string, expectedUpdatedAt:
     actor_id: user.id,
     action: 'store_cash_paid',
     record_id: orderId,
-    details: { amount, payment_id: requestId, role: user.role, high_value: tenant.high_value_approval_threshold != null && amount >= tenant.high_value_approval_threshold },
+    details: { amount, payment_id: requestId, role: user.role, high_value: highValue },
   })
 
   // 古物台帳の確定（同じ受付で 2 回は書かない）
@@ -431,6 +436,47 @@ export async function recordStoreCashPayment(orderId: string, expectedUpdatedAt:
   revalidatePath('/pos/stock')
   for (const p of posPaths(orderId)) revalidatePath(p)
   return { amount }
+}
+
+/**
+ * 高額取引の承認を管理者のLINEへ依頼する（2026-12-03 決定: 通知→返信で承認）。
+ * 承認そのものは Webhook（src/app/api/pos/line/webhook）が管理者の返信を受けて行う。
+ */
+export async function requestHighValueApproval(orderId: string): Promise<ActionResult> {
+  const { user, tenant, error } = await requirePosUser()
+  if (error || !user) return { error }
+  if (!uuid.safeParse(orderId).success) return { error: '不正なリクエストです' }
+  if (!tenant.line_admin_user_id) return { error: '管理者のLINE連携が未設定です。設定タブで登録してください' }
+
+  const { order, items, error: orderError } = await loadStoreOrder(user.tenant_id, orderId)
+  if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
+  if (order.status !== '検品完了') return { error: '査定確定の受付だけ承認を依頼できます' }
+  const amount = (order.inspected_total_amount ?? order.total_amount) - (order.inspection_discount ?? 0)
+  if (tenant.high_value_approval_threshold == null || amount < tenant.high_value_approval_threshold) {
+    return { error: '高額承認ラインに達していません' }
+  }
+  if (order.high_value_approval_status === 'approved') return { ok: true }
+
+  const admin = createAdminClient()
+  const { error: updateError } = await admin
+    .from('orders')
+    .update({ high_value_approval_status: 'pending', high_value_approval_requested_at: new Date().toISOString() })
+    .eq('tenant_id', user.tenant_id)
+    .eq('id', orderId)
+  if (updateError) return { error: sanitizeError(updateError) }
+
+  const { count } = sumAppraisal(items)
+  const push = await pushApprovalRequest(tenant, tenant.line_admin_user_id, {
+    storeName: resolveReceiptHeader(tenant).store_name,
+    intakeNumber: intakeNumberFromOrderNumber(order.order_number),
+    customerName: order.customer_name,
+    amount,
+    itemCount: count,
+    orderId,
+  })
+  if (!push.success) return { error: push.error ?? '管理者への通知に失敗しました' }
+  for (const p of posPaths(orderId)) revalidatePath(p)
+  return { ok: true }
 }
 
 // ---------------------------------------------------------------------------

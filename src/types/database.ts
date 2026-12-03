@@ -125,6 +125,11 @@ export interface Order {
   customer_line_name: string | null
   line_user_id: string | null
   line_push_user_id: string | null
+  // 高額取引の遠隔承認（docs/pos/design.md 2.3 節・11 章。店舗POS専用）
+  high_value_approval_status?: 'pending' | 'approved' | null
+  high_value_approval_requested_at?: string | null
+  high_value_approved_at?: string | null
+  high_value_approved_by?: string | null
   id_reminder_sent_at: string | null
   customer_birth_date: string | null
   customer_occupation: string | null

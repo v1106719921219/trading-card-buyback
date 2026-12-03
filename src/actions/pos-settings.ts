@@ -16,11 +16,14 @@ import { sanitizeError } from '@/lib/security'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
+import { signAdminLinkToken } from '@/lib/line-store'
 import {
   safeValidateConditionRanks,
   safeValidatePriceBands,
+  validateLineChannel,
   validateStoreInfo,
   type ConditionRankInput,
+  type LineChannelInput,
   type PriceBandInput,
   type StoreInfoInput,
 } from '@/lib/pos-settings'
@@ -49,6 +52,7 @@ const storeInfoSchema = z.object({
   invoice_registration_number: z.string().max(50),
   high_value_approval_threshold: z.string().max(20),
   customer_price_display: z.string().max(10),
+  printer_address: z.string().max(100),
 })
 
 export async function saveStoreInfo(input: StoreInfoInput): Promise<ActionResult> {
@@ -68,6 +72,7 @@ export async function saveStoreInfo(input: StoreInfoInput): Promise<ActionResult
       invoice_registration_number: v.invoice_registration_number,
       high_value_approval_threshold: v.high_value_approval_threshold,
       customer_price_display: v.customer_price_display,
+      printer_address: v.printer_address,
     })
     .eq('id', tenant.id)
     .eq('mode', 'store')
@@ -79,6 +84,66 @@ export async function saveStoreInfo(input: StoreInfoInput): Promise<ActionResult
     record_id: tenant.id,
     details: { section: 'store_info', high_value_approval_threshold: v.high_value_approval_threshold, customer_price_display: v.customer_price_display },
   })
+  revalidateSettings()
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------------------
+// LINE チェックイン
+// ---------------------------------------------------------------------------
+
+const lineChannelSchema = z.object({
+  line_channel_id: z.string().max(30),
+  line_channel_secret: z.string().max(80),
+  line_liff_id: z.string().max(40),
+})
+
+export async function saveLineChannel(input: LineChannelInput): Promise<ActionResult> {
+  const { user, tenant, error } = await requirePosUser(['admin'])
+  if (error || !user) return { error }
+  const parsed = lineChannelSchema.safeParse(input)
+  if (!parsed.success) return { error: '入力内容を確認してください' }
+  const check = validateLineChannel(parsed.data)
+  if (!check.ok) return { error: check.error }
+  const v = check.value
+
+  const admin = createAdminClient()
+  const { error: updErr } = await admin
+    .from('tenants')
+    .update({ line_channel_id: v.line_channel_id, line_channel_secret: v.line_channel_secret, line_liff_id: v.line_liff_id })
+    .eq('id', tenant.id)
+    .eq('mode', 'store')
+  if (updErr) return { error: sanitizeError(updErr) }
+  await admin.from('security_audit_events').insert({
+    tenant_id: tenant.id,
+    actor_id: user.id,
+    action: 'store_settings_updated',
+    record_id: tenant.id,
+    details: { section: 'line_channel', configured: !!v.line_channel_id && !!v.line_liff_id },
+  })
+  revalidateSettings()
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------------------
+// 高額承認（管理者のLINE連携）
+// ---------------------------------------------------------------------------
+
+/** 管理者が公式LINEに送るワンタイムコードを発行する（10 分有効） */
+export async function createAdminLinkCode(): Promise<ActionResult<{ code: string }>> {
+  const { tenant, error } = await requirePosUser(['admin'])
+  if (error || !tenant) return { error }
+  if (!tenant.line_channel_id) return { error: 'LINEチェックインの設定（チャンネルID）が先に必要です' }
+  return { code: signAdminLinkToken(tenant.id) }
+}
+
+export async function unlinkAdminLine(): Promise<ActionResult> {
+  const { user, tenant, error } = await requirePosUser(['admin'])
+  if (error || !user) return { error }
+  const admin = createAdminClient()
+  const { error: updErr } = await admin.from('tenants').update({ line_admin_user_id: null }).eq('id', tenant.id).eq('mode', 'store')
+  if (updErr) return { error: sanitizeError(updErr) }
+  await admin.from('security_audit_events').insert({ tenant_id: tenant.id, actor_id: user.id, action: 'store_settings_updated', record_id: tenant.id, details: { section: 'line_admin_unlink' } })
   revalidateSettings()
   return { ok: true }
 }

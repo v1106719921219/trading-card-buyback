@@ -24,6 +24,7 @@ export interface StoreInfoInput {
   invoice_registration_number: string
   high_value_approval_threshold: string
   customer_price_display: string
+  printer_address: string
 }
 
 export interface StoreInfoValue {
@@ -31,6 +32,15 @@ export interface StoreInfoValue {
   invoice_registration_number: string | null
   high_value_approval_threshold: number | null
   customer_price_display: 'ipad' | 'qr' | 'none'
+  printer_address: string | null
+}
+
+/** レシートプリンタの接続先。ホスト名か IP（任意でポート）。例: 192.168.1.50 / printer.local:443 */
+export function normalizePrinterAddress(raw: string): string | null {
+  const s = clean(raw).replace(/^https?:\/\//i, '').replace(/\/$/, '')
+  if (!s) return null
+  if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(s)) return null
+  return s
 }
 
 const clean = (s: unknown) => (typeof s === 'string' ? s.normalize('NFKC').trim() : '')
@@ -71,6 +81,10 @@ export function validateStoreInfo(input: StoreInfoInput): Validation<StoreInfoVa
   const display = CUSTOMER_PRICE_DISPLAYS.find((d) => d.value === input.customer_price_display)
   if (!display) return { ok: false, error: '客向け価格表示の選択が正しくありません' }
 
+  const printerRaw = clean(input.printer_address)
+  const printer_address = printerRaw ? normalizePrinterAddress(printerRaw) : null
+  if (printerRaw && !printer_address) return { ok: false, error: 'プリンタの接続先は IP アドレスかホスト名で入力してください（例: 192.168.1.50）' }
+
   return {
     ok: true,
     value: {
@@ -78,8 +92,35 @@ export function validateStoreInfo(input: StoreInfoInput): Validation<StoreInfoVa
       invoice_registration_number,
       high_value_approval_threshold,
       customer_price_display: display.value,
+      printer_address,
     },
   }
+}
+
+// ---------------------------------------------------------------------------
+// LINE チェックイン（店舗専用の公式LINE。通販のBotとは別チャンネル）
+// ---------------------------------------------------------------------------
+
+export interface LineChannelInput {
+  line_channel_id: string
+  line_channel_secret: string
+  line_liff_id: string
+}
+
+export interface LineChannelValue {
+  line_channel_id: string | null
+  line_channel_secret: string | null
+  line_liff_id: string | null
+}
+
+export function validateLineChannel(input: LineChannelInput): Validation<LineChannelValue> {
+  const line_channel_id = clean(input.line_channel_id)
+  const line_channel_secret = clean(input.line_channel_secret)
+  const line_liff_id = clean(input.line_liff_id)
+  if (line_channel_id && !/^\d{5,20}$/.test(line_channel_id)) return { ok: false, error: 'チャンネルIDは数字で入力してください' }
+  if (line_channel_secret && !/^[a-f0-9]{20,64}$/i.test(line_channel_secret)) return { ok: false, error: 'チャンネルシークレットの形式を確認してください' }
+  if (line_liff_id && !/^\d{10}-[a-zA-Z0-9]{8,12}$/.test(line_liff_id)) return { ok: false, error: 'LIFF ID の形式を確認してください（例: 1234567890-abcdWXYZ）' }
+  return { ok: true, value: { line_channel_id: line_channel_id || null, line_channel_secret: line_channel_secret || null, line_liff_id: line_liff_id || null } }
 }
 
 // ---------------------------------------------------------------------------

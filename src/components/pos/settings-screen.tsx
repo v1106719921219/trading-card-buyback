@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { saveConditionRanks, savePriceBands, saveStoreInfo } from '@/actions/pos-settings'
+import { createAdminLinkCode, saveConditionRanks, saveLineChannel, savePriceBands, saveStoreInfo, unlinkAdminLine } from '@/actions/pos-settings'
 import { saveStorePricing } from '@/actions/pos-prices'
 import { ROUND_UNITS, pricingToInput, storeBuyPrice, storeSalePrice, validateStorePricing, type StorePricing } from '@/lib/pos-prices'
 import { formatYen, type ReceiptHeader } from '@/lib/pos-buyback'
@@ -16,6 +16,7 @@ import {
   rateToPercent,
   safeValidateConditionRanks,
   safeValidatePriceBands,
+  validateLineChannel,
   validateStoreInfo,
   type ConditionRankInput,
   type PriceBandInput,
@@ -35,15 +36,26 @@ export function SettingsScreen({
   bands,
   pricing,
   priceSourceName,
+  lineChannel,
+  checkinUrl,
+  adminLineLinked,
 }: {
   canEdit: boolean
   header: ReceiptHeader
   fallback: { store_name: string; license_number: string }
-  tenantFields: { invoice_registration_number: string; high_value_approval_threshold: number | null; customer_price_display: 'ipad' | 'qr' | 'none' }
+  tenantFields: {
+    invoice_registration_number: string
+    high_value_approval_threshold: number | null
+    customer_price_display: 'ipad' | 'qr' | 'none'
+    printer_address: string
+  }
   ranks: ConditionRank[]
   bands: PriceBand[]
   pricing: StorePricing
   priceSourceName: string | null
+  lineChannel: { line_channel_id: string; line_channel_secret: string; line_liff_id: string }
+  checkinUrl: string
+  adminLineLinked: boolean
 }) {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 p-4">
@@ -52,13 +64,156 @@ export function SettingsScreen({
         {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">閲覧のみ（変更は管理者が行います）</span> : null}
       </div>
       <StoreInfoSection canEdit={canEdit} header={header} fallback={fallback} tenantFields={tenantFields} />
+      <LineChannelSection canEdit={canEdit} initial={lineChannel} checkinUrl={checkinUrl} />
+      <AdminLineApprovalSection canEdit={canEdit} linked={adminLineLinked} channelConfigured={!!lineChannel.line_channel_id} />
       <PricingSection canEdit={canEdit} initial={pricing} sourceName={priceSourceName} />
       <RanksSection canEdit={canEdit} initial={ranks} />
       <BandsSection canEdit={canEdit} initial={bands} />
       <p className="text-xs text-muted-foreground">
-        プリンタの接続先と申込書の文面の編集は、機材が決まってから足します。
+        申込書の文面の編集は、機材が決まってから足します。
       </p>
     </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// LINE チェックイン（店舗専用の公式LINE）
+// ---------------------------------------------------------------------------
+
+function LineChannelSection({
+  canEdit,
+  initial,
+  checkinUrl,
+}: {
+  canEdit: boolean
+  initial: { line_channel_id: string; line_channel_secret: string; line_liff_id: string }
+  checkinUrl: string
+}) {
+  const [pending, startTransition] = useTransition()
+  const [form, setForm] = useState(initial)
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const configured = !!initial.line_channel_id && !!initial.line_liff_id
+
+  function save() {
+    const check = validateLineChannel(form)
+    if (!check.ok) return toast.error(check.error)
+    startTransition(async () => {
+      const res = await saveLineChannel(form)
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success('LINEチェックインの設定を保存しました')
+    })
+  }
+
+  return (
+    <section className="rounded-2xl border bg-card p-4">
+      <div className="flex items-center gap-2">
+        <h2 className="font-bold">LINE チェックイン</h2>
+        {configured ? (
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">設定済み</span>
+        ) : (
+          <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">未設定</span>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        店舗専用の公式LINE（LINE Developers コンソールで作成した Messaging API チャンネルと LIFF アプリ）の接続先。
+        店頭の QR コードから開く受付ページは <code className="rounded bg-muted px-1 py-0.5">{checkinUrl}</code> で、
+        LIFF アプリのエンドポイント URL にこの URL を設定してください。
+      </p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <Field label="チャンネル ID">
+          <Input value={form.line_channel_id} onChange={set('line_channel_id')} placeholder="1234567890" disabled={!canEdit} className="h-11" />
+        </Field>
+        <Field label="チャンネルシークレット">
+          <Input value={form.line_channel_secret} onChange={set('line_channel_secret')} placeholder="32桁の16進文字列" disabled={!canEdit} className="h-11" type="password" />
+        </Field>
+        <Field label="LIFF ID" className="sm:col-span-2">
+          <Input value={form.line_liff_id} onChange={set('line_liff_id')} placeholder="1234567890-abcdWXYZ" disabled={!canEdit} className="h-11" />
+        </Field>
+      </div>
+      {canEdit ? (
+        <div className="mt-4 flex justify-end">
+          <Button type="button" onClick={save} disabled={pending} className="h-11">
+            <Save className="h-4 w-4" />
+            LINE設定を保存
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 高額承認（管理者のLINE連携）
+// ---------------------------------------------------------------------------
+
+function AdminLineApprovalSection({ canEdit, linked, channelConfigured }: { canEdit: boolean; linked: boolean; channelConfigured: boolean }) {
+  const [pending, startTransition] = useTransition()
+  const [code, setCode] = useState<string | null>(null)
+
+  function issue() {
+    startTransition(async () => {
+      const res = await createAdminLinkCode()
+      if (res.error || !res.code) {
+        toast.error(res.error ?? 'コードを発行できませんでした')
+        return
+      }
+      setCode(res.code)
+    })
+  }
+
+  function unlink() {
+    startTransition(async () => {
+      const res = await unlinkAdminLine()
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      setCode(null)
+      toast.success('連携を解除しました')
+    })
+  }
+
+  return (
+    <section className="rounded-2xl border bg-card p-4">
+      <div className="flex items-center gap-2">
+        <h2 className="font-bold">高額承認（管理者のLINE）</h2>
+        {linked ? (
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">連携済み</span>
+        ) : (
+          <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">未連携</span>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        高額承認ライン（店舗情報の欄）以上の支払いは、ここで連携した管理者個人のLINEに通知し、「承認する」ボタンの返信で承認します。
+        上の店舗専用の公式LINEをあなた（管理者）が友だち追加してから使います。
+      </p>
+      {canEdit ? (
+        <div className="mt-3 space-y-3">
+          {!channelConfigured ? (
+            <p className="text-xs text-muted-foreground">先に上の「LINE チェックイン」でチャンネルIDを登録してください。</p>
+          ) : linked ? (
+            <Button type="button" variant="outline" onClick={unlink} disabled={pending} className="h-11">
+              連携を解除
+            </Button>
+          ) : (
+            <>
+              <Button type="button" onClick={issue} disabled={pending} className="h-11">
+                登録用コードを発行
+              </Button>
+              {code ? (
+                <div className="rounded-xl border bg-muted/30 p-3 text-sm">
+                  <p>店舗の公式LINEを友だち追加し、次のメッセージをそのまま送ってください（10分有効）。</p>
+                  <p className="mt-2 break-all rounded-lg bg-background px-3 py-2 font-mono text-xs">承認者登録 {code}</p>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+    </section>
   )
 }
 
@@ -75,7 +230,12 @@ function StoreInfoSection({
   canEdit: boolean
   header: ReceiptHeader
   fallback: { store_name: string; license_number: string }
-  tenantFields: { invoice_registration_number: string; high_value_approval_threshold: number | null; customer_price_display: 'ipad' | 'qr' | 'none' }
+  tenantFields: {
+    invoice_registration_number: string
+    high_value_approval_threshold: number | null
+    customer_price_display: 'ipad' | 'qr' | 'none'
+    printer_address: string
+  }
 }) {
   const [pending, startTransition] = useTransition()
   const [form, setForm] = useState({
@@ -87,6 +247,7 @@ function StoreInfoSection({
     invoice_registration_number: tenantFields.invoice_registration_number,
     high_value_approval_threshold: tenantFields.high_value_approval_threshold === null ? '' : String(tenantFields.high_value_approval_threshold),
     customer_price_display: tenantFields.customer_price_display as string,
+    printer_address: tenantFields.printer_address,
   })
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
 
@@ -133,6 +294,10 @@ function StoreInfoSection({
           <Field label="高額承認ライン（円・空欄なら承認不要）">
             <Input value={form.high_value_approval_threshold} onChange={set('high_value_approval_threshold')} inputMode="numeric" placeholder="100000" disabled={!canEdit} className="h-11" />
             <p className="mt-1 text-xs text-muted-foreground">この金額以上の買取は、支払い画面で管理者への連絡を促します（遠隔承認は未実装）。</p>
+          </Field>
+          <Field label="レシートプリンタの接続先（任意。例: 192.168.1.50）">
+            <Input value={form.printer_address} onChange={set('printer_address')} placeholder="192.168.1.50" disabled={!canEdit} className="h-11" />
+            <p className="mt-1 text-xs text-muted-foreground">店の Wi-Fi 内での IP アドレス。空欄なら受付票の印刷ボタンは出ません。プリンタ本体の自己署名証明書を端末に入れる作業は別途必要です。</p>
           </Field>
           <Field label="客向けの売価表示（段階 2 で使用）">
             <div className="flex flex-wrap gap-2">

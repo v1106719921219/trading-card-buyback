@@ -19,11 +19,13 @@ import { catalogTenantId, loadCatalogProduct, searchCatalog } from '@/lib/pos-ca
 import { searchTerms } from '@/lib/pos-prices'
 import { validateStoreProduct } from '@/lib/pos-product-requests'
 import { resolveOperatorName } from '@/lib/pos-operator'
+import { pushStoreMessage } from '@/lib/line-store'
 import {
   DEFAULT_CONDITION_RANKS,
   DEFAULT_PRICE_BANDS,
   applyConditionRate,
   bulkItemName,
+  intakeNumberFromOrderNumber,
   isOpenBuybackStatus,
   looksLikePhone,
   normalizePhone,
@@ -264,7 +266,7 @@ async function loadOpenOrder(db: Awaited<ReturnType<typeof createClient>>, tenan
   if (!uuid.safeParse(orderId).success) return { order: null, error: '不正なリクエストです' }
   const { data, error } = await db
     .from('orders')
-    .select('id, status, channel, total_amount, updated_at, store_customer_id, customer_name')
+    .select('id, order_number, status, channel, total_amount, updated_at, store_customer_id, customer_name, line_push_user_id')
     .eq('tenant_id', tenantId)
     .eq('id', orderId)
     .single()
@@ -456,7 +458,7 @@ export async function removeAppraisalItem(orderId: string, itemId: string): Prom
  * 明細が無ければ確定できない。検品完了への変更は検品者名が必須（既存トリガー）なので担当者名を入れる。
  */
 export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ total: number }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const db = await createClient()
   const { order, error: orderError } = await loadOpenOrder(db, user.tenant_id, orderId, ['申込', '検品完了'])
@@ -491,6 +493,11 @@ export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ 
       if (updateError.code === 'P0001' && updateError.message) return { error: `査定を確定できませんでした: ${updateError.message}` }
       // それ以外は中身を出さず、原因を特定するためのコードだけ添える
       return { error: `${sanitizeError(updateError)}${updateError.code ? `（コード: ${updateError.code}）` : ''}` }
+    }
+    // LINEチェックインの客には査定完了を通知する。金額は入れない（2026-12-03 決定）。失敗しても査定確定は止めない
+    if (order.line_push_user_id) {
+      const intakeNumber = intakeNumberFromOrderNumber(order.order_number)
+      pushStoreMessage(tenant, order.line_push_user_id, `査定が完了しました（受付番号 ${intakeNumber}）。カウンターへお越しください。`).catch(() => {})
     }
   }
   for (const p of posPaths(order.id)) revalidatePath(p)
@@ -567,6 +574,8 @@ export interface OpenIntake {
   total_amount: number
   created_at: string
   item_count: number
+  /** LINEのチェックインから作られた受付か（受付票がまだ印刷されていない可能性が高い） */
+  line_checkin: boolean
 }
 
 export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenIntake[] }>> {
@@ -575,7 +584,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
   const db = await createClient()
   const { data, error: dbError } = await db
     .from('orders')
-    .select('id, order_number, status, customer_name, intake_count, intake_kind, total_amount, created_at, order_items(quantity)')
+    .select('id, order_number, status, customer_name, intake_count, intake_kind, total_amount, created_at, line_push_user_id, order_items(quantity)')
     .eq('tenant_id', user.tenant_id)
     .eq('channel', 'store')
     .in('status', ['申込', '検品完了'])
@@ -594,6 +603,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
       total_amount: o.total_amount,
       created_at: o.created_at,
       item_count: ((o.order_items ?? []) as { quantity: number }[]).reduce((s, i) => s + i.quantity, 0),
+      line_checkin: !!o.line_push_user_id,
     }))
   return { intakes }
 }

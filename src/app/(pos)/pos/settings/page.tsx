@@ -35,11 +35,19 @@ export default async function PosSettingsPage() {
         invoice_registration_number: tenant.invoice_registration_number ?? '',
         high_value_approval_threshold: tenant.high_value_approval_threshold ?? null,
         customer_price_display: tenant.customer_price_display ?? 'ipad',
+        printer_address: tenant.printer_address ?? '',
       }}
       ranks={((ranks.data ?? []) as ConditionRank[]).map((r) => ({ ...r, rate: r.rate === null ? null : Number(r.rate) }))}
       bands={(bands.data ?? []) as PriceBand[]}
       pricing={pricingFromTenant(tenant)}
       priceSourceName={priceSourceName}
+      lineChannel={{
+        line_channel_id: tenant.line_channel_id ?? '',
+        line_channel_secret: tenant.line_channel_secret ?? '',
+        line_liff_id: tenant.line_liff_id ?? '',
+      }}
+      checkinUrl={`https://${tenant.slug}.kaitorisquare.com/checkin`}
+      adminLineLinked={!!tenant.line_admin_user_id}
     />
   )
 }

@@ -1,0 +1,61 @@
+// 店舗 POS の受付票印刷（ePOS-Print XML の組み立て）。DB にも DOM にも依存しない純粋な組み立てだけをここで確かめる。
+const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript'), assert = require('node:assert/strict');
+function load(file) {
+  const m = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+    { module: m, exports: m.exports, require: () => ({}) });
+  return m.exports;
+}
+const p = load('src/lib/pos-print.ts');
+
+// XML エスケープ
+assert.equal(p.escapeXml('A&B<C>"D"'), 'A&amp;B&lt;C&gt;&quot;D&quot;');
+
+// コマンド列 → ePOS-Print の XML 断片
+assert.equal(p.commandsToEposBody([{ type: 'align', value: 'center' }]), '<text align="center"/>');
+assert.equal(p.commandsToEposBody([{ type: 'size', width: 2, height: 2 }]), '<text width="2" height="2"/>');
+assert.equal(p.commandsToEposBody([{ type: 'text', value: 'A&B\n' }]), '<text>A&amp;B\n</text>');
+assert.equal(p.commandsToEposBody([{ type: 'feed' }]), '<feed/>');
+assert.equal(p.commandsToEposBody([{ type: 'feed', lines: 3 }]), '<feed line="3"/>');
+assert.equal(p.commandsToEposBody([{ type: 'cut' }]), '<cut type="feed"/>');
+
+// SOAP 全体に包む
+const xml = p.buildEposRequestXml([{ type: 'text', value: 'hi\n' }]);
+assert.ok(xml.startsWith('<?xml version="1.0" encoding="utf-8"?>'));
+assert.ok(xml.includes('<s:Envelope'));
+assert.ok(xml.includes('<epos-print xmlns="http://www.epson-pos.com/schemas/2011/03/epos-print">'));
+assert.ok(xml.includes('<text>hi\n</text>'));
+
+// プリンタの接続先 → リクエスト URL（http(s) が付いていても外し、ポートは保つ）
+assert.equal(p.eposRequestUrl('192.168.1.50'), 'https://192.168.1.50/cgi-bin/epos/service.cgi?devid=local_printer&timeout=10000');
+assert.equal(p.eposRequestUrl('https://printer.local:8043/'), 'https://printer.local:8043/cgi-bin/epos/service.cgi?devid=local_printer&timeout=10000');
+
+// 受付票の内容: 受付番号・客名・商品名が入り、商品が無ければ区切り線だけ省く
+const commands = p.buildIntakeTicketCommands({
+  storeName: '山口カードショップ',
+  orderNumber: 'ST-20261203-001',
+  intakeNumber: '001',
+  customerName: '山本 拓也',
+  itemNames: ['ピカチュウ SV4a 349'],
+  createdAt: new Date(2026, 11, 3, 11, 28),
+});
+const body = p.commandsToEposBody(commands);
+assert.ok(body.includes('山口カードショップ'));
+assert.ok(body.includes('001'));
+assert.ok(body.includes('ST-20261203-001'));
+assert.ok(body.includes('山本 拓也 様'));
+assert.ok(body.includes('ピカチュウ SV4a 349'));
+assert.ok(body.includes('2026/12/03 11:28'));
+assert.ok(body.endsWith('<cut type="feed"/>'));
+
+const noItems = p.commandsToEposBody(p.buildIntakeTicketCommands({
+  storeName: '山口カードショップ',
+  orderNumber: 'ST-20261203-002',
+  intakeNumber: '002',
+  customerName: 'お客様',
+  itemNames: [],
+  createdAt: new Date(2026, 11, 3, 12, 0),
+}));
+assert.equal((noItems.match(/--------------------------------/g) || []).length, 1);
+
+console.log('pos-print: ok');

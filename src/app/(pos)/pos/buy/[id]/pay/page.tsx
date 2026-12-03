@@ -15,5 +15,12 @@ export default async function PosPayPage({ params }: { params: Promise<{ id: str
   const [identity, agreement, tenant] = await Promise.all([loadIdentityCheck(id), loadAgreement(id), getTenant()])
   if (!identity) redirect(`/pos/buy/${id}/identity`)
   if (!agreement) redirect(`/pos/buy/${id}/sign`)
-  return <PayScreen order={order} items={items} approvalThreshold={tenant?.high_value_approval_threshold ?? null} />
+  return (
+    <PayScreen
+      order={order}
+      items={items}
+      approvalThreshold={tenant?.high_value_approval_threshold ?? null}
+      adminLineLinked={!!tenant?.line_admin_user_id}
+    />
+  )
 }

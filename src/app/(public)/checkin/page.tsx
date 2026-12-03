@@ -1,0 +1,31 @@
+import { getTenant } from '@/lib/tenant'
+import { isStoreMode } from '@/lib/store-mode'
+import { resolveReceiptHeader } from '@/lib/pos-buyback'
+import { CheckinLiff } from '@/components/public/checkin-liff'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * LINE QR チェックイン（docs/pos/design.md 6.3 節）。
+ * 店舗専用の公式LINEのQR（またはリッチメニュー）から開く LIFF ページ。店舗テナント以外、
+ * LINEチャンネルが未設定の店舗では案内だけ出す。
+ */
+export default async function CheckinPage() {
+  const tenant = await getTenant()
+  if (!tenant || !isStoreMode(tenant.mode)) {
+    return <CheckinUnavailable message="このページは利用できません" />
+  }
+  if (!tenant.line_liff_id || !tenant.line_channel_id) {
+    return <CheckinUnavailable message="LINEチェックインは準備中です。受付はスタッフにお声がけください" />
+  }
+  const storeName = resolveReceiptHeader(tenant).store_name
+  return <CheckinLiff liffId={tenant.line_liff_id} storeName={storeName} />
+}
+
+function CheckinUnavailable({ message }: { message: string }) {
+  return (
+    <div className="mx-auto flex min-h-screen w-full max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
+      <p className="text-sm text-muted-foreground">{message}</p>
+    </div>
+  )
+}

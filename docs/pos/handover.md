@@ -61,12 +61,13 @@ admin と manager は二段階認証（MFA）済みのセッションでない�
 |---|---|---|---|
 | 状況 | `/pos/status` | （ページ内） | `src/lib/pos-overview.ts` |
 | 待機 | `/pos/standby` | （ページ内） | — |
-| 買取: 受付 | `/pos/buy` | `intake-screen` | `pos-buyback.ts` |
+| 買取: 受付 | `/pos/buy` | `intake-screen` | `pos-buyback.ts`（印刷は `src/lib/pos-print.ts`） |
+| LINEチェックイン | `/checkin`（`(public)`） | `checkin-liff` | `pos-line-checkin.ts`、`src/lib/line-store.ts` |
 | 買取: 査定 | `/pos/buy/[id]/appraise` | `appraise-screen` | `pos-buyback.ts` |
 | 買取: 提示 | `/pos/buy/[id]/present` | `present-screen` | `pos-buyback.ts` |
 | 買取: 本人確認 | `/pos/buy/[id]/identity` | `identity-screen` | `pos-checkout.ts` |
 | 買取: 署名 | `/pos/buy/[id]/sign` | `sign-screen` | `pos-checkout.ts`、PDF は `src/lib/pos-pdf.ts` |
-| 買取: 支払い | `/pos/buy/[id]/pay` | `pay-screen` | `pos-checkout.ts` |
+| 買取: 支払い | `/pos/buy/[id]/pay` | `pay-screen` | `pos-checkout.ts`（高額承認は `src/lib/line-store.ts`） |
 | 買取: 完了・明細 | `/pos/buy/[id]/done` | `done-screen` | — |
 | 販売 | `/pos/sell`、`/pos/sell/[id]` | `sell-screen`、`sale-receipt-screen` | `pos-sales.ts` |
 | 在庫 | `/pos/stock` | `stock-screen` | `pos-sales.ts` |
@@ -134,7 +135,8 @@ admin と manager は二段階認証（MFA）済みのセッションでない�
 # POS のテスト（1 本ずつ実行する。どれも数秒）
 for t in store-mode pos-buyback pos-buyback-db pos-checkout-db pos-sales pos-sales-db \
          pos-stocktake pos-stocktake-db pos-prices pos-prices-db \
-         pos-product-requests pos-product-requests-db pos-labels; do
+         pos-product-requests pos-product-requests-db pos-labels pos-print \
+         pos-settings pos-line-checkin-db pos-high-value-approval-db; do
   node scripts/tests/$t.cjs > /dev/null 2>&1 && echo "OK   $t" || echo "FAIL $t"
 done
 
