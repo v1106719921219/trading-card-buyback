@@ -13,6 +13,7 @@ export function SummaryPane({
   customerLabel,
   onRemove,
   onSelect,
+  onUpdateItem,
   selectedId,
   busy,
 }: {
@@ -20,6 +21,8 @@ export function SummaryPane({
   customerLabel: string
   onRemove?: (itemId: string) => void
   onSelect?: (itemId: string) => void
+  /** 数量・単価を表の中でそのまま直せるようにする（査定画面でだけ渡す。提示画面は読み取り専用のまま） */
+  onUpdateItem?: (itemId: string, patch: { quantity?: number; unit_price?: number }) => void
   selectedId?: string | null
   busy?: boolean
 }) {
@@ -66,8 +69,31 @@ export function SummaryPane({
                         {i.deduction_reason ? <span>／ {i.deduction_reason}</span> : null}
                       </div>
                     </td>
-                    <td className="px-2 py-2 text-right tabular-nums">{i.quantity}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{formatYen(i.unit_price)}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {onUpdateItem ? (
+                        <NumberCell
+                          value={i.quantity}
+                          disabled={busy}
+                          className="w-12"
+                          min={1}
+                          onCommit={(v) => onUpdateItem(i.id, { quantity: v })}
+                        />
+                      ) : (
+                        i.quantity
+                      )}
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {onUpdateItem ? (
+                        <NumberCell
+                          value={i.unit_price}
+                          disabled={busy}
+                          className="w-20"
+                          onCommit={(v) => onUpdateItem(i.id, { unit_price: v })}
+                        />
+                      ) : (
+                        formatYen(i.unit_price)
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-right tabular-nums font-medium">{formatYen(i.unit_price * i.quantity)}</td>
                     {onRemove ? (
                       <td className="py-2 pr-2">
@@ -97,5 +123,44 @@ export function SummaryPane({
         <span className="text-2xl font-bold tabular-nums">{formatYen(total)}</span>
       </div>
     </aside>
+  )
+}
+
+/**
+ * 表の中で直接直せる数値欄（数量・単価）。確定はフォーカスを外した時（Enterでも外れる）。
+ * 保存に失敗したときはサーバーの値に戻るよう、行のkeyに現在値を含めて呼び出し側で再描画させる。
+ */
+function NumberCell({
+  value,
+  onCommit,
+  disabled,
+  className,
+  min = 0,
+}: {
+  value: number
+  onCommit: (value: number) => void
+  disabled?: boolean
+  className?: string
+  min?: number
+}) {
+  return (
+    <input
+      key={value}
+      type="text"
+      inputMode="numeric"
+      defaultValue={value}
+      disabled={disabled}
+      onClick={(e) => e.stopPropagation()}
+      onFocus={(e) => e.target.select()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+      onBlur={(e) => {
+        const v = Number(e.target.value)
+        if (Number.isInteger(v) && v >= min && v !== value) onCommit(v)
+        else e.target.value = String(value)
+      }}
+      className={['rounded border bg-background px-1 py-0.5 text-right tabular-nums', className ?? ''].join(' ')}
+    />
   )
 }

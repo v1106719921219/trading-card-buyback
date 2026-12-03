@@ -22,7 +22,7 @@ import { getInspectorOptions } from '@/actions/inspection'
 import { sanitizeImage } from '@/lib/safe-image'
 import { jstToday } from '@/lib/payment-display'
 import { generateAgreementPdf, generateReceiptPdf } from '@/lib/pos-pdf'
-import { pushApprovalRequest } from '@/lib/line-store'
+import { pushApprovalRequest, pushStoreMessage } from '@/lib/line-store'
 import { ID_DOCUMENT_TYPE_LABELS } from '@/types/kyc'
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
@@ -225,7 +225,7 @@ export async function syncIdentityFromLineKyc(orderId: string): Promise<ActionRe
 }
 
 export async function saveIdentityCheck(orderId: string, input: IdentityInput): Promise<ActionResult<{ minor?: boolean; age?: number }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const parsed = identitySchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? '入力内容を確認してください' }
@@ -356,6 +356,15 @@ export async function saveIdentityCheck(orderId: string, input: IdentityInput): 
   } catch (e) {
     if (uploaded.length) await admin.storage.from(BUCKET).remove(uploaded).catch(() => {})
     return { error: e instanceof Error ? e.message : '本人確認を保存できませんでした' }
+  }
+  // 本人確認が終わって初めて署名リンクを送る（査定確定の時点ではまだ内容を確認できないため。2026-12-04 修正）
+  if (order.line_push_user_id) {
+    const signUrl = `https://${tenant.slug}.kaitorisquare.com/sign?order=${encodeURIComponent(order.order_number)}`
+    pushStoreMessage(
+      tenant,
+      order.line_push_user_id,
+      `本人確認ありがとうございました。内容のご確認・署名はこちらからお願いします。\n${signUrl}`
+    ).catch(() => {})
   }
   for (const p of posPaths(orderId)) revalidatePath(p)
   return { age }

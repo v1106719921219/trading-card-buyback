@@ -84,16 +84,31 @@ export function AppraiseScreen({
     request: boolean
   } | null>(null)
 
-  function pickProduct(p: StoreProductHit) {
-    setDraft({
-      product: p,
-      name: p.name,
-      listPrice: p.price,
-      unitPrice: String(applyConditionRate(p.price, rank?.rate ?? null)),
-      quantity: '1',
-      reason: '',
-      model: '',
-      request: false,
+  // 価格表・店舗商品を選んだら、確認のひと手間を挟まずそのまま明細に追加する（ランクの単価・数量1で仮置きし、
+  // 直すなら右側の査定明細でそのまま数量・単価を直せる。2026-12-03 決定: 検索→明細追加を1タップにする）
+  function quickAddProduct(p: StoreProductHit) {
+    if (locked) return
+    startTransition(async () => {
+      const res = await addAppraisalItem(order.id, {
+        product_id: p.kind === 'catalog' ? p.id : null,
+        store_product_id: p.kind === 'store' ? p.id : null,
+        request_catalog: false,
+        model_number: null,
+        product_name: p.name,
+        list_price: p.price,
+        unit_price: applyConditionRate(p.price, rank?.rate ?? null),
+        quantity: 1,
+        condition_rank: rankCode,
+        price_band_id: null,
+        deduction_reason: null,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      setQuery('')
+      setResults([])
+      router.refresh()
     })
   }
 
@@ -179,43 +194,50 @@ export function AppraiseScreen({
     })
   }
 
-  // 明細の編集・削除
+  // 明細の編集・削除。数量・単価は査定明細（右側の表）でそのまま直せるので、ここでは状態ランクと減額理由だけを扱う
+  // (2026-12-03 変更: 表の中で直接直せるようにしたため、ここで古い数量・単価を保持し続けて上書きしてしまわないようにする)
   const [editing, setEditing] = useState<OrderItem | null>(null)
-  const [editQty, setEditQty] = useState('')
-  const [editUnit, setEditUnit] = useState('')
   const [editReason, setEditReason] = useState('')
-  const [editRank, setEditRank] = useState<string | null>(null)
+  // 選択中の明細は、表の中編集で変わった最新の内容を常に items から拾う（editing は「どれを選んでいるか」の印のみ）
+  const editingLive = editing ? items.find((i) => i.id === editing.id) ?? editing : null
   function openEdit(id: string) {
     if (locked) return
     const it = items.find((i) => i.id === id)
     if (!it) return
     setEditing(it)
-    setEditQty(String(it.quantity))
-    setEditUnit(String(it.unit_price))
     setEditReason(it.deduction_reason ?? '')
-    setEditRank(it.condition_rank ?? null)
   }
-  // ランクを選び直すと、現在の単価がそれまでのランクの計算値と同じときだけ新しいランクの単価に置き換える（手で直した単価は守る）
-  function changeEditRank(code: string) {
-    const next = ranks.find((r) => r.code === code) ?? null
-    setEditRank(next ? code : null)
-    if (!editing || editing.list_price == null) return
-    const prevRank = ranks.find((r) => r.code === editRank) ?? null
-    const prevExpected = applyConditionRate(editing.list_price, prevRank?.rate ?? null)
-    if (String(prevExpected) !== editUnit) return
-    setEditUnit(String(applyConditionRate(editing.list_price, next?.rate ?? null)))
+  // ランクを選び直したらその場で保存する（現在の単価が前のランクの計算値と同じときだけ新しいランクの単価に置き換え、手で直した単価は守る）
+  function changeEditRank(code: string | null) {
+    if (!editingLive) return
+    const prevRank = ranks.find((r) => r.code === editingLive.condition_rank) ?? null
+    const prevExpected = editingLive.list_price != null ? applyConditionRate(editingLive.list_price, prevRank?.rate ?? null) : null
+    const nextRank = code ? ranks.find((r) => r.code === code) ?? null : null
+    const nextUnitPrice =
+      editingLive.list_price != null && prevExpected === editingLive.unit_price
+        ? applyConditionRate(editingLive.list_price, nextRank?.rate ?? null)
+        : editingLive.unit_price
+    startTransition(async () => {
+      const res = await updateAppraisalItem(order.id, editingLive.id, {
+        quantity: editingLive.quantity,
+        unit_price: nextUnitPrice,
+        condition_rank: code,
+        deduction_reason: editingLive.deduction_reason ?? null,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      router.refresh()
+    })
   }
   function saveEdit() {
-    if (!editing) return
-    const quantity = Number(editQty)
-    const unitPrice = Number(editUnit)
-    if (!Number.isInteger(quantity) || quantity < 1) return toast.error('数量は 1 以上で入力してください')
-    if (!Number.isInteger(unitPrice) || unitPrice < 0) return toast.error('単価は 0 円以上の整数で入力してください')
+    if (!editingLive) return
     startTransition(async () => {
-      const res = await updateAppraisalItem(order.id, editing.id, {
-        quantity,
-        unit_price: unitPrice,
-        condition_rank: editing.price_band_id ? null : editRank,
+      const res = await updateAppraisalItem(order.id, editingLive.id, {
+        quantity: editingLive.quantity,
+        unit_price: editingLive.unit_price,
+        condition_rank: editingLive.price_band_id ? null : editingLive.condition_rank,
         deduction_reason: editReason.trim() || null,
       })
       if (res.error) {
@@ -226,6 +248,22 @@ export function AppraiseScreen({
       router.refresh()
     })
   }
+  // 査定明細の表の中で数量・単価を直接直す（2026-12-03 追加: 毎回「明細を直す」を開かなくても済むように）
+  function updateItemInline(id: string, patch: { quantity?: number; unit_price?: number }) {
+    const it = items.find((i) => i.id === id)
+    if (!it) return
+    startTransition(async () => {
+      const res = await updateAppraisalItem(order.id, id, {
+        quantity: patch.quantity ?? it.quantity,
+        unit_price: patch.unit_price ?? it.unit_price,
+        condition_rank: it.price_band_id ? null : it.condition_rank,
+        deduction_reason: it.deduction_reason ?? null,
+      })
+      if (res.error) toast.error(res.error)
+      router.refresh()
+    })
+  }
+
   function remove(id: string) {
     startTransition(async () => {
       const res = await removeAppraisalItem(order.id, id)
@@ -344,12 +382,9 @@ export function AppraiseScreen({
                           <li key={p.id}>
                             <button
                               type="button"
-                              disabled={locked}
-                              onClick={() => pickProduct(p)}
-                              className={[
-                                'flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50',
-                                draft?.product?.id === p.id ? 'bg-amber-50' : '',
-                              ].join(' ')}
+                              disabled={locked || pending}
+                              onClick={() => quickAddProduct(p)}
+                              className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50"
                             >
                               <div className="flex-1">
                                 <div className="font-medium leading-tight">{name}</div>
@@ -405,7 +440,7 @@ export function AppraiseScreen({
               </div>
             ) : null}
 
-            {draft && (mode === 'search' || mode === 'free') ? (
+            {draft && mode === 'free' ? (
               <div className="mt-3 rounded-xl border bg-muted/30 p-3">
                 <div className="grid gap-2 sm:grid-cols-[1fr_120px_120px]">
                   <label className="text-sm sm:col-span-3">
@@ -468,10 +503,11 @@ export function AppraiseScreen({
             ) : null}
           </section>
 
-          {editing ? (
+          {editingLive ? (
             <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
-              <h2 className="mb-2 font-bold">明細を直す: {editing.product_name}</h2>
-              {!editing.price_band_id ? (
+              <h2 className="mb-2 font-bold">明細を直す: {editingLive.product_name}</h2>
+              <p className="mb-3 text-xs text-muted-foreground">数量・単価は右側の査定明細の中でそのまま書き換えられます。ここではランクと減額理由だけ直します。</p>
+              {!editingLive.price_band_id ? (
                 <div className="mb-3">
                   <span className="text-sm text-muted-foreground">状態ランク</span>
                   <div className="mt-1 flex flex-wrap gap-2">
@@ -479,46 +515,35 @@ export function AppraiseScreen({
                       <button
                         key={r.code}
                         type="button"
+                        disabled={pending}
                         onClick={() => changeEditRank(r.code)}
                         className={[
                           'rounded-full border px-4 py-2 text-sm',
-                          editRank === r.code ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
+                          editingLive.condition_rank === r.code ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
                         ].join(' ')}
                       >
                         {r.code} {r.label}
                         {r.rate !== null ? ` ・ ${Math.round(Number(r.rate) * 100)}%` : ''}
                       </button>
                     ))}
-                    {editRank !== null ? (
-                      <button type="button" onClick={() => changeEditRank('')} className="rounded-full border px-4 py-2 text-sm bg-background hover:bg-muted">
+                    {editingLive.condition_rank !== null ? (
+                      <button type="button" disabled={pending} onClick={() => changeEditRank(null)} className="rounded-full border px-4 py-2 text-sm bg-background hover:bg-muted">
                         未選択に戻す
                       </button>
                     ) : null}
                   </div>
                 </div>
               ) : null}
-              <div className="grid gap-2 sm:grid-cols-3">
-                <label className="text-sm">
-                  <span className="text-muted-foreground">数量</span>
-                  <Input value={editQty} onChange={(e) => setEditQty(e.target.value)} inputMode="numeric" className="mt-1 h-11 bg-background" />
-                </label>
-                <label className="text-sm">
-                  <span className="text-muted-foreground">
-                    買取単価{editing.list_price != null ? `（価格表 ${formatYen(editing.list_price)}）` : ''}
-                  </span>
-                  <Input value={editUnit} onChange={(e) => setEditUnit(e.target.value)} inputMode="numeric" className="mt-1 h-11 bg-background" />
-                </label>
-                <label className="text-sm">
-                  <span className="text-muted-foreground">減額理由</span>
-                  <Input value={editReason} onChange={(e) => setEditReason(e.target.value)} className="mt-1 h-11 bg-background" />
-                </label>
-              </div>
+              <label className="block text-sm">
+                <span className="text-muted-foreground">減額理由</span>
+                <Input value={editReason} onChange={(e) => setEditReason(e.target.value)} className="mt-1 h-11 bg-background" placeholder="例: 角に凹み" />
+              </label>
               <div className="mt-3 flex justify-end gap-2">
                 <Button type="button" variant="ghost" onClick={() => setEditing(null)} disabled={pending}>
                   閉じる
                 </Button>
                 <Button type="button" onClick={saveEdit} disabled={pending}>
-                  保存
+                  理由を保存
                 </Button>
               </div>
             </section>
@@ -531,6 +556,7 @@ export function AppraiseScreen({
             customerLabel={customerLabel}
             onRemove={locked ? undefined : remove}
             onSelect={locked ? undefined : openEdit}
+            onUpdateItem={locked ? undefined : updateItemInline}
             selectedId={editing?.id ?? null}
             busy={pending}
           />
