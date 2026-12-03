@@ -21,8 +21,9 @@ type Stage = 'loading' | 'ready' | 'submitting' | 'kyc' | 'done' | 'error'
 
 /**
  * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節、2026-12-03 本人確認の事前eKYC追加）。
- * QR から開くと LINE ログイン → 氏名・電話番号・職業・持込商品（分かる分だけ）を入れて送信 → そのまま
+ * QR から開くと LINE ログイン → 氏名・電話番号・職業を入れて送信 → そのまま
  * 本人確認（eKYC。通販と同じ画面・仕組みを店舗専用チャンネルで流用）まで一続きで済ませる。
+ * 持込商品は受付でスタッフが入力するので、ここでは聞かない（2026-12-03 決定）。
  * 受付番号の控え（紙）はスタッフ側のPOSで印刷するので、ここでは番号の案内だけ出す。
  */
 export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: string }) {
@@ -31,8 +32,6 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [occupation, setOccupation] = useState('')
-  const [itemQuery, setItemQuery] = useState('')
-  const [itemNames, setItemNames] = useState<string[]>([])
   const [idToken, setIdToken] = useState<string | null>(null)
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
   const [intakeNumber, setIntakeNumber] = useState<string | null>(null)
@@ -69,16 +68,6 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
     }
   }, [sdkLoaded, liffId])
 
-  function addItem() {
-    const v = itemQuery.trim()
-    if (!v) return
-    setItemNames((prev) => [...prev, v])
-    setItemQuery('')
-  }
-  function removeItem(i: number) {
-    setItemNames((prev) => prev.filter((_, idx) => idx !== i))
-  }
-
   async function submit() {
     if (!window.liff) return
     const token = window.liff.getIDToken()
@@ -88,7 +77,7 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
       return
     }
     setStage('submitting')
-    const res = await checkinFromLine({ idToken: token, name, phone, occupation, itemNames })
+    const res = await checkinFromLine({ idToken: token, name, phone, occupation })
     if (res.error || !res.intakeNumber || !res.orderNumber) {
       setError(res.error ?? 'チェックインできませんでした')
       setStage('error')
@@ -139,38 +128,6 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
                 placeholder="会社員 / 学生 / 自営業 など"
               />
             </label>
-            <div className="text-sm">
-              <span className="text-muted-foreground">持込商品（分かるものだけでよい）</span>
-              <div className="mt-1 flex gap-2">
-                <input
-                  value={itemQuery}
-                  onChange={(e) => setItemQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      addItem()
-                    }
-                  }}
-                  className="h-11 flex-1 rounded-lg border px-3"
-                  placeholder="例: リザードン"
-                />
-                <button type="button" onClick={addItem} className="h-11 rounded-lg border px-4 text-sm">
-                  追加
-                </button>
-              </div>
-              {itemNames.length > 0 ? (
-                <ul className="mt-2 divide-y rounded-lg border">
-                  {itemNames.map((n, i) => (
-                    <li key={i} className="flex items-center justify-between px-3 py-2 text-sm">
-                      <span>{n}</span>
-                      <button type="button" onClick={() => removeItem(i)} className="text-muted-foreground">
-                        ×
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
             <button
               type="button"
               onClick={submit}

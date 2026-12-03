@@ -24,7 +24,6 @@ const checkinSchema = z.object({
   name: z.string().trim().max(100).optional().default(''),
   phone: z.string().trim().max(30).optional().default(''),
   occupation: z.string().trim().max(100).optional().default(''),
-  itemNames: z.array(z.string().trim().min(1).max(200)).max(50).optional().default([]),
 })
 export type CheckinFromLineInput = z.input<typeof checkinSchema>
 
@@ -103,25 +102,6 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
     .select('id, order_number')
     .single()
   if (orderError || !order) return { error: '受付を作れませんでした。スタッフにお声がけください' }
-
-  // 持込商品（分かる分だけ）をメモとして明細の下書きに入れる。価格表はここでは引けないので単価は査定で入れる
-  if (v.itemNames.length > 0) {
-    await admin.from('order_items').insert(
-      v.itemNames.map((n) => ({
-        tenant_id: tenant.id,
-        order_id: order.id,
-        product_id: null,
-        product_name: n,
-        unit_price: 0,
-        quantity: 1,
-        list_price: null,
-        condition_rank: null,
-        price_band_id: null,
-        deduction_reason: null,
-        added_at: new Date().toISOString(),
-      }))
-    )
-  }
 
   for (const p of ['/pos/buy', '/pos/standby', '/pos/status']) revalidatePath(p)
   return { orderNumber: order.order_number, intakeNumber: intakeNumberFromOrderNumber(order.order_number) }
