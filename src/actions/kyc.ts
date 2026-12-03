@@ -49,18 +49,21 @@ export async function createKycRequest(input: KycSubmitInput) {
   const supabase = createAdminClient()
   const { customer_email, customer_name, id_document_type, order_number, line_id_token, consented_at } = parsed.data
 
+  // 店舗テナントは店舗専用の公式LINE（通販のBotとは別チャンネル）で検証する。通販は従来どおりenvの既定チャンネル
+  const lineChannelId = tenant.mode === 'store' ? (tenant.line_channel_id ?? undefined) : undefined
+
   // LINE本人（line_user_id）を復元。以降のeKYC照合はメールではなくこれで行う
   let lineUserId: string | null = null
   if (line_id_token) {
     const { verifyLineIdToken } = await import('@/lib/line-verify')
-    const verified = await verifyLineIdToken(line_id_token)
+    const verified = await verifyLineIdToken(line_id_token, lineChannelId)
     lineUserId = verified?.userId ?? null
   }
 
   // 注文番号が渡された場合は注文に紐付ける（同一テナントのみ）
   let orderId: string | null = null
   if (order_number) {
-    if (!await hasOrderAccess(tenantId, order_number, line_id_token ?? undefined)) return { error: '注文の本人確認が必要です' }
+    if (!await hasOrderAccess(tenantId, order_number, line_id_token ?? undefined, lineChannelId)) return { error: '注文の本人確認が必要です' }
     const { data: order } = await supabase
       .from('orders')
       .select('id, customer_name, line_user_id')

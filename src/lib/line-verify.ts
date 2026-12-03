@@ -76,12 +76,17 @@ async function verifyLocally(idToken: string, channelId: string): Promise<Verifi
 
 /**
  * LIFFで取得したIDトークンを検証する
+ * @param channelId 省略時は通販の既定チャンネル（env）。店舗テナントなど別チャンネルのLIFFで取得したトークンを
+ * 検証するときは呼び出し側からそのチャンネルのIDを渡す（LINEのaudはチャンネルごとに異なる）。
  * 成功時: { userId, name }、失敗時: null
  */
-export async function verifyLineIdToken(idToken: string): Promise<VerifiedResult | null> {
-  const channelId = process.env.LINE_LOGIN_CHANNEL_ID
-  if (!channelId || !idToken) return null
+export async function verifyLineIdToken(idToken: string, channelId?: string): Promise<VerifiedResult | null> {
+  const resolvedChannelId = channelId || process.env.LINE_LOGIN_CHANNEL_ID
+  if (!resolvedChannelId || !idToken) return null
+  return verifyLineIdTokenForChannel(idToken, resolvedChannelId)
+}
 
+async function verifyLineIdTokenForChannel(idToken: string, channelId: string): Promise<VerifiedResult | null> {
   // キャッシュヒット（期限内のみ）
   const cached = resultCache.get(idToken)
   if (cached) {

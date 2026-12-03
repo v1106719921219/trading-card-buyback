@@ -23,6 +23,10 @@ import { sanitizeImage } from '@/lib/safe-image'
 import { jstToday } from '@/lib/payment-display'
 import { generateAgreementPdf, generateReceiptPdf } from '@/lib/pos-pdf'
 import { pushApprovalRequest } from '@/lib/line-store'
+import { ID_DOCUMENT_TYPE_LABELS } from '@/types/kyc'
+import { getTenant } from '@/lib/tenant'
+import { isStoreMode } from '@/lib/store-mode'
+import { hasOrderAccess } from '@/lib/order-access'
 import {
   IDENTITY_DOCUMENT_TYPES,
   buildAgreementSnapshot,
@@ -139,6 +143,81 @@ function parseSignaturePng(dataUrl: string | null | undefined): string | null {
  * 本人確認を保存する。18 歳未満は保護者（親権者）の同席と同意署名がなければ保存できない（山口県青少年健全育成条例 10 条）。
  * 再入力したときは前の記録を取消にして新しい行を足す。
  */
+/**
+ * LINEで事前に済ませたeKYC（通販と同じ仕組みを店舗専用チャンネルで利用。src/actions/kyc.ts）が承認済みなら、
+ * その内容で店頭の本人確認（store_identity_checks）を自動的に作る。18歳未満（または生年月日が
+ * 読み取れない）ときは安全側に倒して対面の確認に回す（2026-12-03 決定: LINE事前確認は18歳以上のみ）。
+ * 必要項目（住所など）がOCRで取れていなければ何もしない（false を返すだけ。エラーにはしない）。
+ */
+export async function syncIdentityFromLineKyc(orderId: string): Promise<ActionResult<{ synced: boolean }>> {
+  const { user, error } = await requirePosUser()
+  if (error || !user) return { error }
+  const { order, error: orderError } = await loadStoreOrder(user.tenant_id, orderId)
+  if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
+  const existingIdentity = await loadActiveIdentity(user.tenant_id, orderId)
+  if (existingIdentity) return { synced: false }
+
+  const admin = createAdminClient()
+  const { data: kyc } = await admin
+    .from('kyc_requests')
+    .select('id, status, id_document_type, customer_name, ocr_extracted_name, ocr_extracted_address, ocr_extracted_birth_date, reviewed_by')
+    .eq('tenant_id', user.tenant_id)
+    .eq('order_id', orderId)
+    .eq('status', 'approved')
+    .order('reviewed_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (!kyc) return { synced: false }
+
+  const name = (kyc.ocr_extracted_name || kyc.customer_name || '').trim()
+  const address = (kyc.ocr_extracted_address || '').trim()
+  const birthDate = kyc.ocr_extracted_birth_date
+  if (!name || !address || !birthDate) return { synced: false }
+  const age = calcAge(birthDate)
+  if (age === null || isMinor(age)) return { synced: false }
+
+  // 職業はLINEチェックインで先に聞いている（store_customers.occupation）
+  const occupation = (order.store_customer_id ? (await admin.from('store_customers').select('occupation').eq('tenant_id', user.tenant_id).eq('id', order.store_customer_id).maybeSingle()).data?.occupation : null) ?? ''
+  if (!occupation.trim()) return { synced: false }
+
+  const { error: insertError } = await admin.from('store_identity_checks').insert({
+    tenant_id: user.tenant_id,
+    order_id: orderId,
+    customer_id: order.store_customer_id,
+    method: 'id_document',
+    document_type: kyc.id_document_type,
+    name,
+    address,
+    birth_date: birthDate,
+    occupation: occupation.trim(),
+    age_at_check: age,
+    verified_by: kyc.reviewed_by,
+  })
+  if (insertError) return { error: sanitizeError(insertError) }
+
+  await admin
+    .from('orders')
+    .update({
+      customer_name: name,
+      customer_address: address,
+      customer_birth_date: birthDate,
+      customer_occupation: occupation.trim(),
+      customer_identity_method: `LINE事前確認（${ID_DOCUMENT_TYPE_LABELS[kyc.id_document_type as keyof typeof ID_DOCUMENT_TYPE_LABELS] ?? kyc.id_document_type}）`,
+      identity_verified_at: new Date().toISOString(),
+    })
+    .eq('tenant_id', user.tenant_id)
+    .eq('id', orderId)
+  await admin.from('security_audit_events').insert({
+    tenant_id: user.tenant_id,
+    actor_id: user.id,
+    action: 'store_identity_checked',
+    record_id: orderId,
+    details: { method: 'id_document', document_type: kyc.id_document_type, age, source: 'line_kyc', kyc_request_id: kyc.id },
+  })
+  for (const p of posPaths(orderId)) revalidatePath(p)
+  return { synced: true }
+}
+
 export async function saveIdentityCheck(orderId: string, input: IdentityInput): Promise<ActionResult<{ minor?: boolean; age?: number }>> {
   const { user, error } = await requirePosUser()
   if (error || !user) return { error }
@@ -343,6 +422,133 @@ export async function signAgreement(orderId: string, signatureDataUrl: string): 
     return { error: sanitizeError(insErr ?? new Error('insert failed')) }
   }
   for (const p of posPaths(orderId)) revalidatePath(p)
+  return { agreementId: data.id }
+}
+
+// ---------------------------------------------------------------------------
+// LINEでの署名同意（2026-12-03 決定: 査定確定後に通知してLINEで署名）
+// 呼び出し元はスタッフではなく客（LIFF 経由）。hasOrderAccess で注文の持ち主であることを確かめる。
+// ---------------------------------------------------------------------------
+
+async function loadLineSigningOrder(tenantId: string, orderNumber: string) {
+  const admin = createAdminClient()
+  const { data: order } = await admin
+    .from('orders')
+    .select('id, order_number, status')
+    .eq('tenant_id', tenantId)
+    .eq('order_number', orderNumber)
+    .eq('channel', 'store')
+    .maybeSingle()
+  if (!order) return { order: null, items: [] as OrderItem[] }
+  const { data: items } = await admin.from('order_items').select('*').eq('tenant_id', tenantId).eq('order_id', order.id)
+  return { order, items: (items ?? []) as OrderItem[] }
+}
+
+export async function getLineSigningInfo(orderNumber: string, idToken: string): Promise<ActionResult<{
+  storeName: string
+  intakeNumber: string
+  customerName: string
+  items: { product_name: string; quantity: number; unit_price: number }[]
+  total: number
+  alreadySigned: boolean
+}>> {
+  const tenant = await getTenant()
+  if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗では利用できません' }
+  if (!tenant.line_channel_id) return { error: '準備中です' }
+  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
+
+  const { order, items } = await loadLineSigningOrder(tenant.id, orderNumber)
+  if (!order) return { error: '受付が見つかりません' }
+  if (order.status !== '検品完了') return { error: 'まだ査定が確定していません。しばらくしてからもう一度お試しください' }
+  const identity = await loadActiveIdentity(tenant.id, order.id)
+  if (!identity) return { error: '先に本人確認が必要です。スタッフにお伝えください' }
+  const existing = await loadActiveAgreement(tenant.id, order.id)
+  const { total } = sumAppraisal(items)
+
+  return {
+    storeName: resolveReceiptHeader(tenant).store_name,
+    intakeNumber: intakeNumberFromOrderNumber(order.order_number),
+    customerName: identity.name,
+    items: items.map((i) => ({ product_name: i.product_name, quantity: i.quantity, unit_price: i.unit_price })),
+    total,
+    alreadySigned: !!existing,
+  }
+}
+
+export async function signAgreementFromLine(orderNumber: string, idToken: string, signatureDataUrl: string): Promise<ActionResult<{ agreementId: string }>> {
+  const tenant = await getTenant()
+  if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗では利用できません' }
+  if (!tenant.line_channel_id) return { error: '準備中です' }
+  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
+
+  const { order, items } = await loadLineSigningOrder(tenant.id, orderNumber)
+  if (!order) return { error: '受付が見つかりません' }
+  if (order.status !== '検品完了') return { error: 'まだ査定が確定していません' }
+  if (items.length === 0) return { error: '明細がありません' }
+  const identity = await loadActiveIdentity(tenant.id, order.id)
+  if (!identity) return { error: '先に本人確認が必要です。スタッフにお伝えください' }
+  const existing = await loadActiveAgreement(tenant.id, order.id)
+  if (existing) return { agreementId: existing.id }
+
+  const prefix = 'data:image/png;base64,'
+  if (typeof signatureDataUrl !== 'string' || !signatureDataUrl.startsWith(prefix)) return { error: '署名が必要です' }
+  const base64 = signatureDataUrl.slice(prefix.length)
+  if (base64.length < 500 || base64.length > 700_000 || !/^[A-Za-z0-9+/=]+$/.test(base64)) return { error: '署名画像を読み取れませんでした。書き直してください' }
+
+  const snapshot: AgreementSnapshot = buildAgreementSnapshot({
+    orderNumber: order.order_number,
+    store: resolveReceiptHeader(tenant),
+    identity,
+    items,
+    // 対面の立会ではないので、誰が店頭で確認したかではなく経路を記録する
+    witnessedByName: 'LINE（お客様ご自身の署名。立会スタッフなし）',
+  })
+  const signedAt = new Date().toISOString()
+  const admin = createAdminClient()
+  const stamp = randomUUID()
+  const sigPath = `${tenant.id}/${order.id}/signature-${stamp}.png`
+  const pdfPath = `${tenant.id}/${order.id}/agreement-${stamp}.pdf`
+  const sigUpload = await admin.storage.from(BUCKET).upload(sigPath, Buffer.from(base64, 'base64'), { contentType: 'image/png', upsert: false })
+  if (sigUpload.error) return { error: '署名の保存に失敗しました。通信環境を確認して再度お試しください' }
+  let pdfSaved = false
+  try {
+    let guardianSignature: string | null = null
+    if (identity.guardian_signature_path) {
+      const g = await admin.storage.from(BUCKET).download(identity.guardian_signature_path)
+      if (!g.error && g.data) guardianSignature = Buffer.from(await g.data.arrayBuffer()).toString('base64')
+    }
+    const pdf = await generateAgreementPdf(snapshot, base64, signedAt, guardianSignature)
+    const pdfUpload = await admin.storage.from(BUCKET).upload(pdfPath, pdf, { contentType: 'application/pdf', upsert: false })
+    pdfSaved = !pdfUpload.error
+  } catch {
+    pdfSaved = false
+  }
+  const { data, error: insErr } = await admin
+    .from('store_agreements')
+    .insert({
+      tenant_id: tenant.id,
+      order_id: order.id,
+      template_version: snapshot.template_version,
+      content_snapshot: snapshot,
+      signature_path: sigPath,
+      pdf_path: pdfSaved ? pdfPath : null,
+      signed_at: signedAt,
+      witnessed_by: null,
+    })
+    .select('id')
+    .single()
+  if (insErr || !data) {
+    await admin.storage.from(BUCKET).remove([sigPath, pdfPath]).catch(() => {})
+    return { error: sanitizeError(insErr ?? new Error('insert failed')) }
+  }
+  await admin.from('security_audit_events').insert({
+    tenant_id: tenant.id,
+    actor_id: null,
+    action: 'line_agreement_signed',
+    record_id: order.id,
+    details: { source: 'line' },
+  })
+  for (const p of posPaths(order.id)) revalidatePath(p)
   return { agreementId: data.id }
 }
 

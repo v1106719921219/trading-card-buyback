@@ -506,7 +506,12 @@ export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ 
     // LINEチェックインの客には査定完了を通知する。金額は入れない（2026-12-03 決定）。失敗しても査定確定は止めない
     if (order.line_push_user_id) {
       const intakeNumber = intakeNumberFromOrderNumber(order.order_number)
-      pushStoreMessage(tenant, order.line_push_user_id, `査定が完了しました（受付番号 ${intakeNumber}）。カウンターへお越しください。`).catch(() => {})
+      const signUrl = `https://${tenant.slug}.kaitorisquare.com/sign?order=${encodeURIComponent(order.order_number)}`
+      pushStoreMessage(
+        tenant,
+        order.line_push_user_id,
+        `査定が完了しました（受付番号 ${intakeNumber}）。カウンターへお越しください。\n内容のご確認・署名はこちらからお願いします。\n${signUrl}`
+      ).catch(() => {})
     }
   }
   for (const p of posPaths(order.id)) revalidatePath(p)

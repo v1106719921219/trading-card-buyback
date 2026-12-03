@@ -12,17 +12,23 @@ export interface LiffState {
 
 let cachedPromise: Promise<LiffState> | null = null
 
-export function initLiff(): Promise<LiffState> {
-  if (cachedPromise) return cachedPromise
+/**
+ * @param liffId 省略時は通販の既定チャンネル（env）。店舗テナントなど別チャンネルの LIFF を使うときは呼び出し側から渡す。
+ * 異なる liffId で呼ばれたらキャッシュを作り直す（同一チャンネルの再呼び出しだけキャッシュを使う）。
+ */
+let cachedLiffId: string | undefined
+export function initLiff(liffId?: string): Promise<LiffState> {
+  if (cachedPromise && cachedLiffId === liffId) return cachedPromise
+  cachedLiffId = liffId
 
   cachedPromise = (async () => {
     const empty: LiffState = { ready: true, inLiff: false, idToken: null, displayName: null }
-    const liffId = process.env.NEXT_PUBLIC_LIFF_ID
-    if (!liffId || typeof window === 'undefined') return empty
+    const resolvedLiffId = liffId || process.env.NEXT_PUBLIC_LIFF_ID
+    if (!resolvedLiffId || typeof window === 'undefined') return empty
 
     try {
       const liff = (await import('@line/liff')).default
-      await liff.init({ liffId })
+      await liff.init({ liffId: resolvedLiffId })
 
       // LINEアプリ内で開かれていない（＝普通のブラウザ）場合は紐付けしない
       if (!liff.isInClient()) return empty

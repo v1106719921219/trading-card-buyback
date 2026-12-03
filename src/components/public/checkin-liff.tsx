@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Script from 'next/script'
 import { checkinFromLine } from '@/actions/pos-line-checkin'
+import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
 
 declare global {
   interface Window {
@@ -16,11 +17,12 @@ declare global {
   }
 }
 
-type Stage = 'loading' | 'ready' | 'submitting' | 'done' | 'error'
+type Stage = 'loading' | 'ready' | 'submitting' | 'kyc' | 'done' | 'error'
 
 /**
- * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節）。
- * QR から開くと LINE ログイン → 氏名・電話番号（任意）を入れて送信するだけ。
+ * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節、2026-12-03 本人確認の事前eKYC追加）。
+ * QR から開くと LINE ログイン → 氏名・電話番号・職業・持込商品（分かる分だけ）を入れて送信 → そのまま
+ * 本人確認（eKYC。通販と同じ画面・仕組みを店舗専用チャンネルで流用）まで一続きで済ませる。
  * 受付番号の控え（紙）はスタッフ側のPOSで印刷するので、ここでは番号の案内だけ出す。
  */
 export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: string }) {
@@ -28,7 +30,12 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
   const [error, setError] = useState('')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
-  const [result, setResult] = useState<{ intakeNumber: string } | null>(null)
+  const [occupation, setOccupation] = useState('')
+  const [itemQuery, setItemQuery] = useState('')
+  const [itemNames, setItemNames] = useState<string[]>([])
+  const [idToken, setIdToken] = useState<string | null>(null)
+  const [orderNumber, setOrderNumber] = useState<string | null>(null)
+  const [intakeNumber, setIntakeNumber] = useState<string | null>(null)
   const [sdkLoaded, setSdkLoaded] = useState(false)
 
   useEffect(() => {
@@ -62,30 +69,42 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
     }
   }, [sdkLoaded, liffId])
 
+  function addItem() {
+    const v = itemQuery.trim()
+    if (!v) return
+    setItemNames((prev) => [...prev, v])
+    setItemQuery('')
+  }
+  function removeItem(i: number) {
+    setItemNames((prev) => prev.filter((_, idx) => idx !== i))
+  }
+
   async function submit() {
     if (!window.liff) return
-    const idToken = window.liff.getIDToken()
-    if (!idToken) {
-      setError('LINEのログイン状態を確認できませんでした')
+    const token = window.liff.getIDToken()
+    if (!token || !name.trim()) {
+      setError(!token ? 'LINEのログイン状態を確認できませんでした' : 'お名前を入力してください')
       setStage('error')
       return
     }
     setStage('submitting')
-    const res = await checkinFromLine({ idToken, name, phone })
-    if (res.error || !res.intakeNumber) {
+    const res = await checkinFromLine({ idToken: token, name, phone, occupation, itemNames })
+    if (res.error || !res.intakeNumber || !res.orderNumber) {
       setError(res.error ?? 'チェックインできませんでした')
       setStage('error')
       return
     }
-    setResult({ intakeNumber: res.intakeNumber })
-    setStage('done')
+    setIdToken(token)
+    setOrderNumber(res.orderNumber)
+    setIntakeNumber(res.intakeNumber)
+    setStage('kyc')
   }
 
   return (
     <>
       <Script src="https://static.line-scdn.net/liff/edge/2/sdk.js" strategy="afterInteractive" onLoad={() => setSdkLoaded(true)} />
-      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col items-center justify-center gap-6 p-6 text-center">
-        <h1 className="text-xl font-bold">{storeName}</h1>
+      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col items-center gap-6 p-6 text-center">
+        <h1 className="mt-6 text-xl font-bold">{storeName}</h1>
 
         {stage === 'loading' ? <p className="text-sm text-muted-foreground">読み込み中…</p> : null}
 
@@ -111,22 +130,72 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
                 placeholder="090-1234-5678"
               />
             </label>
+            <label className="block text-sm">
+              <span className="text-muted-foreground">職業</span>
+              <input
+                value={occupation}
+                onChange={(e) => setOccupation(e.target.value)}
+                className="mt-1 h-11 w-full rounded-lg border px-3"
+                placeholder="会社員 / 学生 / 自営業 など"
+              />
+            </label>
+            <div className="text-sm">
+              <span className="text-muted-foreground">持込商品（分かるものだけでよい）</span>
+              <div className="mt-1 flex gap-2">
+                <input
+                  value={itemQuery}
+                  onChange={(e) => setItemQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      addItem()
+                    }
+                  }}
+                  className="h-11 flex-1 rounded-lg border px-3"
+                  placeholder="例: リザードン"
+                />
+                <button type="button" onClick={addItem} className="h-11 rounded-lg border px-4 text-sm">
+                  追加
+                </button>
+              </div>
+              {itemNames.length > 0 ? (
+                <ul className="mt-2 divide-y rounded-lg border">
+                  {itemNames.map((n, i) => (
+                    <li key={i} className="flex items-center justify-between px-3 py-2 text-sm">
+                      <span>{n}</span>
+                      <button type="button" onClick={() => removeItem(i)} className="text-muted-foreground">
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
             <button
               type="button"
               onClick={submit}
               disabled={stage === 'submitting'}
               className="h-12 w-full rounded-xl bg-primary text-base font-bold text-primary-foreground disabled:opacity-60"
             >
-              {stage === 'submitting' ? '送信中…' : 'チェックインする'}
+              {stage === 'submitting' ? '送信中…' : 'チェックインして本人確認へ進む'}
             </button>
           </div>
         ) : null}
 
-        {stage === 'done' && result ? (
+        {stage === 'kyc' && orderNumber && idToken ? (
+          <div className="w-full">
+            <div className="mb-4 rounded-xl border bg-muted/30 p-3 text-sm">
+              受付番号 <span className="font-bold tabular-nums">{intakeNumber}</span> を発行しました。続けて本人確認をお願いします。
+            </div>
+            <KycFlow orderNumber={orderNumber} initialName={name} lineIdToken={idToken} onComplete={() => setStage('done')} />
+          </div>
+        ) : null}
+
+        {stage === 'done' ? (
           <div className="w-full rounded-2xl border bg-card p-6">
             <p className="text-sm text-muted-foreground">受付番号</p>
-            <p className="mt-1 text-4xl font-bold tabular-nums">{result.intakeNumber}</p>
-            <p className="mt-4 text-sm">商品とこの画面をスタッフにお見せください。順番にご案内します。</p>
+            <p className="mt-1 text-4xl font-bold tabular-nums">{intakeNumber}</p>
+            <p className="mt-4 text-sm">本人確認を受け付けました。商品とこの画面をスタッフにお見せください。順番にご案内します。</p>
           </div>
         ) : null}
 

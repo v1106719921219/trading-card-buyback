@@ -23,6 +23,8 @@ const checkinSchema = z.object({
   idToken: z.string().min(1).max(4000),
   name: z.string().trim().max(100).optional().default(''),
   phone: z.string().trim().max(30).optional().default(''),
+  occupation: z.string().trim().max(100).optional().default(''),
+  itemNames: z.array(z.string().trim().min(1).max(200)).max(50).optional().default([]),
 })
 export type CheckinFromLineInput = z.input<typeof checkinSchema>
 
@@ -41,11 +43,12 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
   const admin = createAdminClient()
   const name = (v.name || verified.name || '').normalize('NFKC').trim()
   const phone = v.phone ? v.phone.normalize('NFKC').trim() : ''
+  const occupation = v.occupation ? v.occupation.normalize('NFKC').trim() : ''
 
   // 同じ LINE アカウントの前回の客を探す。無ければ新規に作る
   const { data: existing } = await admin
     .from('store_customers')
-    .select('id, name, phone')
+    .select('id, name, phone, occupation')
     .eq('tenant_id', tenant.id)
     .eq('line_user_id', verified.userId)
     .maybeSingle()
@@ -53,10 +56,11 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
   let customerId: string
   if (existing) {
     customerId = existing.id
-    // 今回名前・電話を入れていれば、空だった項目だけ補う
+    // 今回入れていれば、空だった項目だけ補う
     const patch: Record<string, string> = {}
     if (name && !existing.name) patch.name = name
     if (phone && !existing.phone) patch.phone = phone
+    if (occupation && !existing.occupation) patch.occupation = occupation
     if (Object.keys(patch).length > 0) await admin.from('store_customers').update(patch).eq('tenant_id', tenant.id).eq('id', customerId)
   } else {
     const { data: created, error: insertError } = await admin
@@ -65,6 +69,7 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
         tenant_id: tenant.id,
         name: name || 'LINEのお客様',
         phone: phone ? normalizePhone(phone) : null,
+        occupation: occupation || null,
         line_user_id: verified.userId,
       })
       .select('id')
@@ -91,11 +96,32 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
       planned_payment_note: '店頭買取（現金払い）',
       kyc_deferred: false,
       assigned_to: null,
+      // line_user_id: LIFF（本人確認の事前eKYCで注文の持ち主と確かめるのに使う）。line_push_user_id: 通知の送信先（別の役割、src/lib/line.ts と同じ分け方）
+      line_user_id: verified.userId,
       line_push_user_id: verified.userId,
     })
     .select('id, order_number')
     .single()
   if (orderError || !order) return { error: '受付を作れませんでした。スタッフにお声がけください' }
+
+  // 持込商品（分かる分だけ）をメモとして明細の下書きに入れる。価格表はここでは引けないので単価は査定で入れる
+  if (v.itemNames.length > 0) {
+    await admin.from('order_items').insert(
+      v.itemNames.map((n) => ({
+        tenant_id: tenant.id,
+        order_id: order.id,
+        product_id: null,
+        product_name: n,
+        unit_price: 0,
+        quantity: 1,
+        list_price: null,
+        condition_rank: null,
+        price_band_id: null,
+        deduction_reason: null,
+        added_at: new Date().toISOString(),
+      }))
+    )
+  }
 
   for (const p of ['/pos/buy', '/pos/standby', '/pos/status']) revalidatePath(p)
   return { orderNumber: order.order_number, intakeNumber: intakeNumberFromOrderNumber(order.order_number) }

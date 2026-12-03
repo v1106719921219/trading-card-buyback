@@ -30,7 +30,7 @@ export async function grantOrderAccess(tenantId: string, orderNumber: string, tt
   })
 }
 
-export async function hasOrderAccess(tenantId: string, orderNumber: string, idToken?: string): Promise<boolean> {
+export async function hasOrderAccess(tenantId: string, orderNumber: string, idToken?: string, channelId?: string): Promise<boolean> {
   if (!orderNumber || orderNumber.length > 100) return false
   const value = (await cookies()).get(cookieName(tenantId, orderNumber))?.value
   if (value && /^\d{10}\.[a-f0-9]{64}$/.test(value)) {
@@ -40,7 +40,7 @@ export async function hasOrderAccess(tenantId: string, orderNumber: string, idTo
       timingSafeEqual(Buffer.from(mac, 'hex'), Buffer.from(signature(tenantId, orderNumber, expires), 'hex'))) return true
   }
   if (!idToken) return false
-  const verified = await verifyLineIdToken(idToken)
+  const verified = await verifyLineIdToken(idToken, channelId)
   if (!verified?.userId) return false
   const { data, error } = await createAdminClient().from('orders').select('id')
     .eq('tenant_id', tenantId).eq('order_number', orderNumber).eq('line_user_id', verified.userId).maybeSingle()
