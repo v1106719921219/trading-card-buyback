@@ -60,16 +60,6 @@ function displayGroupOf(name: string): string {
   return DISPLAY_GROUPS.find((g) => g.characters.includes(character))?.label ?? character
 }
 
-// Gold palette
-const P = {
-  WHITE: '#fffbe8',
-  LIGHT: '#fde8a4',
-  BASE: '#e8c25c',
-  MID: '#d4a853',
-  DARK: '#8a6a2a',
-  DEEP: '#5a4518',
-}
-
 type ProductWithRelations = Product & {
   category: Category | null
   subcategory: Subcategory | null
@@ -580,96 +570,42 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
   // 最終行が中途半端な数のときは中央寄せ
   const lastRowCount = count - Math.floor((count - 1) / cols) * cols
 
+  const sectionLabel = [groupLabel, pageLabel].filter(Boolean).join(' ')
+
   return (
     <div
       ref={ref}
       style={{
         width: W,
         height: H,
-        background: '#000',
+        background: '#fff7eb',
         position: 'relative',
         overflow: 'hidden',
         fontFamily: '"Noto Sans JP", sans-serif',
         boxSizing: 'border-box',
-        color: '#fff',
+        color: '#201913',
       }}
     >
-      {/* Background image (テクスチャのみ) */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/assets/psa10-bg-flat.png"
-        alt=""
-        style={{ position: 'absolute', top: 0, left: 0, width: W, height: H, objectFit: 'fill', zIndex: 0 }}
-        crossOrigin="anonymous"
-      />
-
-      {/* Logo inside white circle */}
-      <div style={{
-        position: 'absolute', left: 56, top: 18, width: 150, height: 150,
-        borderRadius: '50%', zIndex: 4, background: '#fff',
-        border: `3px solid ${P.BASE}`,
-        boxShadow: `0 0 18px rgba(232,194,92,0.55)`,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        overflow: 'hidden',
+      {/* Header: logo + title + section label（シングル買取価格表と同じフラットな構成） */}
+      <header style={{
+        display: 'flex', alignItems: 'center', gap: 24, margin: '12px 20px', height: 112,
+        borderBottom: '4px solid #ea630c', color: '#201913',
       }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/assets/logo-full.png" alt="買取スクエア" style={{ width: 165, height: 165, objectFit: 'contain' }} crossOrigin="anonymous" />
-      </div>
+        <img src="/assets/logo-full.png" alt="買取スクエア" style={{ width: 94, height: 94, objectFit: 'contain' }} crossOrigin="anonymous" />
+        <span style={{ fontSize: 50, fontWeight: 900 }}>PSA10買取価格表</span>
+        <span style={{ marginLeft: 'auto', fontSize: 25, fontWeight: 800 }}>{products.length > 0 ? `${products.length}商品` : ''}</span>
+      </header>
 
-      {/* Title + Pokemon name (HTML描画・コンパクトヘッダー)
-          右端の更新日プレート(約280px)と被らないよう、その分を除いた領域の中央に置き、
-          長いグループ名はフォントを段階的に縮める */}
-      <div style={{
-        position: 'absolute', left: 240, right: 330, top: 30, zIndex: 4,
-        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 28,
-      }}>
-        <span style={{
-          fontSize: 96, fontWeight: 900, lineHeight: 1,
-          letterSpacing: '0.04em', whiteSpace: 'nowrap',
-          background: `linear-gradient(180deg, ${P.WHITE} 0%, ${P.LIGHT} 30%, ${P.BASE} 62%, ${P.DARK} 88%, ${P.MID} 100%)`,
-          WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
-          filter: `drop-shadow(0 0 16px rgba(232,194,92,0.5)) drop-shadow(0 3px 4px rgba(0,0,0,0.9))`,
-        }}>PSA10買取表</span>
-        {groupLabel && (() => {
-          const nameFontSize = groupLabel.length > 12 ? 30 : groupLabel.length > 8 ? 38 : 46
-          return (
-          <span style={{
-            display: 'inline-flex', alignItems: 'center', gap: 12,
-            background: 'linear-gradient(180deg, rgba(10,8,2,0.95) 0%, rgba(28,20,6,0.95) 100%)',
-            border: `2px solid ${P.MID}`,
-            borderRadius: 999,
-            padding: '10px 30px 12px',
-            boxShadow: `0 0 14px rgba(232,194,92,0.4), inset 0 1px 0 rgba(255,251,232,0.25)`,
-          }}>
-            <span style={{
-              fontSize: nameFontSize, fontWeight: 900, lineHeight: 1,
-              letterSpacing: '0.06em', whiteSpace: 'nowrap',
-              background: `linear-gradient(180deg, ${P.WHITE} 0%, ${P.LIGHT} 35%, ${P.BASE} 70%, ${P.MID} 100%)`,
-              WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
-              filter: `drop-shadow(0 1px 2px rgba(0,0,0,0.9))`,
-            }}>{groupLabel}</span>
-            {pageLabel && (
-              <span style={{
-                fontSize: nameFontSize, fontWeight: 900, lineHeight: 1, color: P.LIGHT,
-                textShadow: `0 0 12px ${P.BASE}, 0 1px 3px rgba(0,0,0,0.8)`,
-              }}>{pageLabel}</span>
-            )}
-          </span>
-          )
-        })()}
-      </div>
-
-      {/* Update date plaque (top-right) */}
-      <div style={{
-        position: 'absolute', right: 44, top: 40, zIndex: 4,
-        padding: '14px 30px',
-        background: 'linear-gradient(180deg, rgba(10,8,2,0.95) 0%, rgba(28,20,6,0.95) 100%)',
-        border: `2px solid ${P.MID}`, borderRadius: 10,
-        boxShadow: `0 0 12px rgba(232,194,92,0.35)`,
-        color: P.LIGHT, fontSize: 30, fontWeight: 900,
-        letterSpacing: '0.06em', whiteSpace: 'nowrap',
-        textShadow: '0 1px 3px rgba(0,0,0,0.8)',
-      }}>{updatedDateStr}</div>
+      {/* Section label（グループ名・ページ） */}
+      {sectionLabel && (
+        <div style={{
+          position: 'absolute', left: padX, top: gridTop - 28, zIndex: 3,
+          background: '#dc2626', color: '#fff', padding: '2px 14px',
+          fontSize: 14, fontWeight: 900, letterSpacing: '0.1em',
+          borderRadius: 3, border: '2px solid #111', boxShadow: '2px 2px 0 #111',
+        }}>{sectionLabel}</div>
+      )}
 
       {/* Product cards - absolute positioning */}
       {products.map((product, index) => {
@@ -694,11 +630,11 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
           <div key={product.id} style={{
             position: 'absolute', left: x, top: y, width: cellW, height: cellH,
             background: '#fff',
-            border: `1.5px solid ${P.BASE}`,
+            border: '1.5px solid #111',
             borderRadius: 3,
             overflow: 'hidden', zIndex: 2,
             boxSizing: 'border-box',
-            boxShadow: `0 0 6px rgba(212,168,83,0.35)`,
+            boxShadow: '1px 1px 0 #111',
           }}>
             {/* Image area */}
             <div style={{ position: 'relative', width: '100%', height: imgH, background: '#fff' }}>
@@ -718,27 +654,24 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
 
             </div>
             {/* Keep the card number on a dedicated line, separate from the product name. */}
-            <div style={{ height: nameH, padding: '2px 4px', boxSizing: 'border-box', background: '#191919', color: '#fff', fontSize: nameFontSize, fontWeight: 900, textAlign: 'center', lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            <div style={{ height: nameH, padding: '2px 4px', boxSizing: 'border-box', background: '#111', color: '#fff', fontSize: nameFontSize, fontWeight: 900, textAlign: 'center', lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
               {cardName}
             </div>
-            <div data-card-code={cardCode} style={{ height: modelH, background: '#191919', color: P.LIGHT, fontFamily: "'Inter', sans-serif", fontSize: codeFontSize, fontWeight: 800, textAlign: 'center', lineHeight: modelH + 'px', whiteSpace: 'nowrap' }}>
+            <div data-card-code={cardCode} style={{ height: modelH, background: '#111', color: '#fff', fontFamily: "'Inter', sans-serif", fontSize: codeFontSize, fontWeight: 800, textAlign: 'center', lineHeight: modelH + 'px', whiteSpace: 'nowrap' }}>
               {cardCode || '型番未登録'}
             </div>
 
             {/* Price bar */}
             <div style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'linear-gradient(180deg, #dc2626 0%, #b91c1c 50%, #7f1d1d 100%)',
+              background: '#111',
               height: priceBarH,
-              borderTop: `1px solid ${P.BASE}`,
-              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
             }}>
               <span data-card-price={product.price} style={{
                 whiteSpace: 'nowrap', flexShrink: 0,
-                color: '#fff', fontSize: fittedPriceFontSize, fontWeight: 900,
+                color: '#FCD34D', fontSize: fittedPriceFontSize, fontWeight: 900,
                 lineHeight: 1, letterSpacing: '-0.01em',
                 fontFamily: "'Inter', sans-serif",
-                textShadow: '0 1px 2px rgba(0,0,0,0.6)',
               }}>
                 {priceLabel}
               </span>
@@ -750,11 +683,11 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
       {/* Footer */}
       <footer style={{
         position: 'absolute', top: 1000, left: padX, right: padX, height: 66,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 18, color: '#aaa',
-        letterSpacing: '0.04em', zIndex: 4,
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        fontSize: 13, color: '#111', fontWeight: 700, zIndex: 4,
       }}>
         <span>※買取価格は日付当日限り有効です。相場や在庫状況によって予告なく変更になる場合がございます。</span>
+        <span style={{ fontWeight: 900, whiteSpace: 'nowrap', marginLeft: 20 }}>{updatedDateStr}</span>
       </footer>
     </div>
   )
