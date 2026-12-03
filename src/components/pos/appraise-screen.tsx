@@ -275,6 +275,36 @@ export function AppraiseScreen({
           ) : null}
 
           <section className="rounded-2xl border bg-card p-4">
+            <h2 className="mb-2 font-bold">① 状態ランクを選ぶ</h2>
+            <div className="flex flex-wrap gap-2">
+              {ranks.map((r) => (
+                <button
+                  key={r.code}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => changeRank(r.code)}
+                  className={[
+                    'rounded-full border px-4 py-2 text-sm',
+                    rankCode === r.code ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
+                  ].join(' ')}
+                >
+                  {r.code} {r.label}
+                  {r.rate !== null ? ` ・ ${Math.round(Number(r.rate) * 100)}%` : ''}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {rank
+                ? rank.rate !== null
+                  ? `価格表 × ${Math.round(Number(rank.rate) * 100)}% で単価を計算します。ランク外の減額は理由の入力が必要です。`
+                  : `${rank.code} は個別に金額と理由を入れます。`
+                : '状態ランクが未設定です。'}
+              {rank?.description ? ` ${rank.description}` : ''}
+            </p>
+          </section>
+
+          <section className="rounded-2xl border bg-card p-4">
+            <h2 className="mb-2 font-bold">② 商品を探して明細に追加</h2>
             <div className="mb-3 flex flex-wrap gap-2">
               <ModeButton active={mode === 'search'} onClick={() => setMode('search')} icon={<Search className="h-4 w-4" />} label="価格表から探す" />
               <ModeButton active={mode === 'bulk'} onClick={() => setMode('bulk')} icon={<Layers className="h-4 w-4" />} label="まとめ買取" />
@@ -436,35 +466,6 @@ export function AppraiseScreen({
                 </div>
               </div>
             ) : null}
-          </section>
-
-          <section className="rounded-2xl border bg-card p-4">
-            <h2 className="mb-2 font-bold">状態ランク（これから追加する商品に適用）</h2>
-            <div className="flex flex-wrap gap-2">
-              {ranks.map((r) => (
-                <button
-                  key={r.code}
-                  type="button"
-                  disabled={locked}
-                  onClick={() => changeRank(r.code)}
-                  className={[
-                    'rounded-full border px-4 py-2 text-sm',
-                    rankCode === r.code ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
-                  ].join(' ')}
-                >
-                  {r.code} {r.label}
-                  {r.rate !== null ? ` ・ ${Math.round(Number(r.rate) * 100)}%` : ''}
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {rank
-                ? rank.rate !== null
-                  ? `価格表 × ${Math.round(Number(rank.rate) * 100)}% で単価を計算します。ランク外の減額は理由の入力が必要です。`
-                  : `${rank.code} は個別に金額と理由を入れます。`
-                : '状態ランクが未設定です。'}
-              {rank?.description ? ` ${rank.description}` : ''}
-            </p>
           </section>
 
           {editing ? (
