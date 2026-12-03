@@ -184,6 +184,7 @@ export function AppraiseScreen({
   const [editQty, setEditQty] = useState('')
   const [editUnit, setEditUnit] = useState('')
   const [editReason, setEditReason] = useState('')
+  const [editRank, setEditRank] = useState<string | null>(null)
   function openEdit(id: string) {
     if (locked) return
     const it = items.find((i) => i.id === id)
@@ -192,6 +193,17 @@ export function AppraiseScreen({
     setEditQty(String(it.quantity))
     setEditUnit(String(it.unit_price))
     setEditReason(it.deduction_reason ?? '')
+    setEditRank(it.condition_rank ?? null)
+  }
+  // ランクを選び直すと、現在の単価がそれまでのランクの計算値と同じときだけ新しいランクの単価に置き換える（手で直した単価は守る）
+  function changeEditRank(code: string) {
+    const next = ranks.find((r) => r.code === code) ?? null
+    setEditRank(next ? code : null)
+    if (!editing || editing.list_price == null) return
+    const prevRank = ranks.find((r) => r.code === editRank) ?? null
+    const prevExpected = applyConditionRate(editing.list_price, prevRank?.rate ?? null)
+    if (String(prevExpected) !== editUnit) return
+    setEditUnit(String(applyConditionRate(editing.list_price, next?.rate ?? null)))
   }
   function saveEdit() {
     if (!editing) return
@@ -200,7 +212,12 @@ export function AppraiseScreen({
     if (!Number.isInteger(quantity) || quantity < 1) return toast.error('数量は 1 以上で入力してください')
     if (!Number.isInteger(unitPrice) || unitPrice < 0) return toast.error('単価は 0 円以上の整数で入力してください')
     startTransition(async () => {
-      const res = await updateAppraisalItem(order.id, editing.id, { quantity, unit_price: unitPrice, deduction_reason: editReason.trim() || null })
+      const res = await updateAppraisalItem(order.id, editing.id, {
+        quantity,
+        unit_price: unitPrice,
+        condition_rank: editing.price_band_id ? null : editRank,
+        deduction_reason: editReason.trim() || null,
+      })
       if (res.error) {
         toast.error(res.error)
         return
@@ -453,6 +470,32 @@ export function AppraiseScreen({
           {editing ? (
             <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
               <h2 className="mb-2 font-bold">明細を直す: {editing.product_name}</h2>
+              {!editing.price_band_id ? (
+                <div className="mb-3">
+                  <span className="text-sm text-muted-foreground">状態ランク</span>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {ranks.map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        onClick={() => changeEditRank(r.code)}
+                        className={[
+                          'rounded-full border px-4 py-2 text-sm',
+                          editRank === r.code ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:bg-muted',
+                        ].join(' ')}
+                      >
+                        {r.code} {r.label}
+                        {r.rate !== null ? ` ・ ${Math.round(Number(r.rate) * 100)}%` : ''}
+                      </button>
+                    ))}
+                    {editRank !== null ? (
+                      <button type="button" onClick={() => changeEditRank('')} className="rounded-full border px-4 py-2 text-sm bg-background hover:bg-muted">
+                        未選択に戻す
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
               <div className="grid gap-2 sm:grid-cols-3">
                 <label className="text-sm">
                   <span className="text-muted-foreground">数量</span>

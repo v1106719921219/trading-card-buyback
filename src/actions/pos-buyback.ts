@@ -399,9 +399,11 @@ const updateItemSchema = z.object({
   quantity: z.number().int().min(1),
   unit_price: z.number().int().min(0),
   deduction_reason: z.string().max(200).nullable(),
+  /** 未指定なら既存のランクのまま。まとめ買取（価格帯）の明細には適用しない */
+  condition_rank: z.string().max(20).nullable().optional(),
 })
 
-/** 明細の数量・単価・減額理由を直す */
+/** 明細の数量・単価・状態ランク・減額理由を直す。受付の下書き（ランク未選択）に後からランクを付けるときもここを通る */
 export async function updateAppraisalItem(orderId: string, itemId: string, input: z.input<typeof updateItemSchema>): Promise<ActionResult> {
   const { user, error } = await requirePosUser()
   if (error || !user) return { error }
@@ -418,15 +420,22 @@ export async function updateAppraisalItem(orderId: string, itemId: string, input
     .eq('id', itemId)
     .single()
   if (!existing) return { error: '明細が見つかりません' }
-  const rank = await loadRank(db, user.tenant_id, existing.condition_rank)
+  const nextRankCode = existing.price_band_id ? null : (parsed.data.condition_rank ?? existing.condition_rank)
+  const rank = await loadRank(db, user.tenant_id, nextRankCode)
+  if (nextRankCode && !rank) return { error: '状態ランクが見つかりません' }
   const check = validateAppraisalItem(
-    { ...existing, ...parsed.data, deduction_reason: parsed.data.deduction_reason ?? null },
+    { ...existing, ...parsed.data, condition_rank: nextRankCode, deduction_reason: parsed.data.deduction_reason ?? null },
     rank
   )
   if (!check.ok) return { error: check.error }
   const { error: updateError } = await db
     .from('order_items')
-    .update({ quantity: parsed.data.quantity, unit_price: parsed.data.unit_price, deduction_reason: parsed.data.deduction_reason?.trim() || null })
+    .update({
+      quantity: parsed.data.quantity,
+      unit_price: parsed.data.unit_price,
+      condition_rank: nextRankCode,
+      deduction_reason: parsed.data.deduction_reason?.trim() || null,
+    })
     .eq('tenant_id', user.tenant_id)
     .eq('id', itemId)
   if (updateError) return { error: sanitizeError(updateError) }
