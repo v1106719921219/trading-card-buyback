@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Script from 'next/script'
-import { checkPriorEkyc, checkinFromLine, reuseEkycForOrder } from '@/actions/pos-line-checkin'
+import { checkPriorEkyc, checkinFromLine, lookupStoreCustomerByLiff, reuseEkycForOrder } from '@/actions/pos-line-checkin'
 import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
 
 declare global {
@@ -55,6 +55,16 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
           if (!cancelled) setName((n) => n || profile.displayName || '')
         } catch {
           // プロフィールの scope が無ければ名前は空のまま（画面で入力してもらう）
+        }
+        // 前回チェックインした客なら、電話番号・職業（と、分かれば名前）を呼び出してあらかじめ入れておく
+        const token = window.liff.getIDToken()
+        if (token) {
+          const prior = await lookupStoreCustomerByLiff(token)
+          if (!cancelled && prior) {
+            if (prior.name) setName(prior.name)
+            if (prior.phone) setPhone(prior.phone)
+            if (prior.occupation) setOccupation(prior.occupation)
+          }
         }
         if (!cancelled) setStage('ready')
       } catch {

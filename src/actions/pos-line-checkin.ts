@@ -28,6 +28,23 @@ const checkinSchema = z.object({
 })
 export type CheckinFromLineInput = z.input<typeof checkinSchema>
 
+/** 前回チェックインした客なら、名前・電話番号・職業を呼び出して画面にあらかじめ入れておく（2026-12-03 追加） */
+export async function lookupStoreCustomerByLiff(idToken: string): Promise<{ name: string; phone: string; occupation: string } | null> {
+  const tenant = await getTenant()
+  if (!tenant || !isStoreMode(tenant.mode) || !tenant.line_login_channel_id) return null
+  const verified = await verifyLiffIdToken(idToken, tenant.line_login_channel_id)
+  if (!verified?.userId) return null
+  const admin = createAdminClient()
+  const { data } = await admin
+    .from('store_customers')
+    .select('name, phone, occupation')
+    .eq('tenant_id', tenant.id)
+    .eq('line_user_id', verified.userId)
+    .maybeSingle()
+  if (!data) return null
+  return { name: data.name ?? '', phone: data.phone ?? '', occupation: data.occupation ?? '' }
+}
+
 export async function checkinFromLine(input: CheckinFromLineInput): Promise<ActionResult<{ orderNumber: string; intakeNumber: string }>> {
   const tenant = await getTenant()
   if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗ではチェックインを利用できません' }
