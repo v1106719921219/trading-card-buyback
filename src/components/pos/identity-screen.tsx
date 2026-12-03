@@ -7,6 +7,13 @@ import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, Camera, RotateCcw, ShieldCheck, UserCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import { SignaturePad } from '@/components/admin/signature-pad'
@@ -24,7 +31,17 @@ import {
   validateGuardianConsent,
   type IdentityMethod,
 } from '@/lib/pos-buyback'
+import { OCCUPATIONS } from '@/lib/constants'
 import type { Order, OrderItem, StoreCustomer, StoreIdentityCheck } from '@/types/database'
+
+const OCCUPATION_PRESETS = OCCUPATIONS.slice(0, -1)
+
+/** "YYYY-MM-DD" を年/月/日の選択欄の値（月日は先頭ゼロなし）に分解する */
+function splitBirthDate(d: string | null | undefined): [string, string, string] {
+  if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return ['', '', '']
+  const [y, m, dd] = d.split('-')
+  return [y, String(Number(m)), String(Number(dd))]
+}
 
 /** 撮った写真を長辺 1600px の JPEG に縮めてから送る（iPad の写真はそのままだと数 MB になる） */
 async function fileToJpegDataUrl(file: File, maxEdge = 1600): Promise<string> {
@@ -61,7 +78,12 @@ export function IdentityScreen({
   const [docType, setDocType] = useState<string>(existing?.document_type ?? 'drivers_license')
   const [name, setName] = useState(src?.name ?? (order.customer_name !== '店頭のお客様' ? order.customer_name : ''))
   const [address, setAddress] = useState(src?.address ?? '')
-  const [birth, setBirth] = useState(src?.birth_date ?? '')
+  // 生年月日はiPadのネイティブ日付ホイール（今日からの大量スクロールが必要）を避け、年/月/日の選択式にする。
+  // birthは単一の文字列状態を持たず、年/月/日の選択から毎回組み立てる（他のstateとの同期をeffectに頼らない）
+  const [birthYear, setBirthYear] = useState(() => splitBirthDate(src?.birth_date)[0])
+  const [birthMonth, setBirthMonth] = useState(() => splitBirthDate(src?.birth_date)[1])
+  const [birthDay, setBirthDay] = useState(() => splitBirthDate(src?.birth_date)[2])
+  const birth = birthYear && birthMonth && birthDay ? `${birthYear}-${birthMonth.padStart(2, '0')}-${birthDay.padStart(2, '0')}` : ''
   const [occupation, setOccupation] = useState(src?.occupation ?? '')
   // 書類は撮影せず、目視で確かめたことを記録する
   const [visuallyConfirmed, setVisuallyConfirmed] = useState(false)
@@ -73,6 +95,18 @@ export function IdentityScreen({
   const [guardianRelation, setGuardianRelation] = useState(existing?.guardian_relation ?? '')
   const [guardianDocType, setGuardianDocType] = useState<string>(existing?.guardian_document_type ?? '')
   const [guardianSignature, setGuardianSignature] = useState<string | null>(null)
+
+  // 18歳未満も保護者同意で買取できるため、年の範囲は18歳未満を含めて広めに取る
+  const currentYear = new Date().getFullYear()
+  const BIRTH_YEARS = Array.from({ length: 100 }, (_, i) => currentYear - i)
+  const BIRTH_MONTHS = Array.from({ length: 12 }, (_, i) => i + 1)
+  const birthDayOptions = birthYear && birthMonth
+    ? Array.from({ length: new Date(Number(birthYear), Number(birthMonth), 0).getDate() }, (_, i) => i + 1)
+    : Array.from({ length: 31 }, (_, i) => i + 1)
+
+  const occupationSelectValue = occupation
+    ? (OCCUPATION_PRESETS.includes(occupation as typeof OCCUPATION_PRESETS[number]) ? occupation : 'その他')
+    : ''
 
   const doc = IDENTITY_DOCUMENT_TYPES.find((d) => d.value === docType)
   const age = birth ? calcAge(birth) : null
@@ -87,7 +121,10 @@ export function IdentityScreen({
     if (!customer) return
     setName(customer.name)
     setAddress(customer.address ?? '')
-    setBirth(customer.birth_date ?? '')
+    const [y, m, d] = splitBirthDate(customer.birth_date)
+    setBirthYear(y)
+    setBirthMonth(m)
+    setBirthDay(d)
     setOccupation(customer.occupation ?? '')
     toast.info('前回の本人確認内容を呼び出しました。書類と見比べて確認してください')
   }
@@ -225,7 +262,25 @@ export function IdentityScreen({
               </label>
               <label className="text-sm">
                 <span className="text-muted-foreground">職業</span>
-                <Input value={occupation} onChange={(e) => setOccupation(e.target.value)} className="mt-1 h-11" placeholder="会社員 / 学生 / 自営業 など" />
+                <Select
+                  value={occupationSelectValue}
+                  onValueChange={(v) => setOccupation(v === 'その他' ? '' : v)}
+                >
+                  <SelectTrigger className="mt-1 h-11"><SelectValue placeholder="選択してください" /></SelectTrigger>
+                  <SelectContent>
+                    {OCCUPATIONS.map((o) => (
+                      <SelectItem key={o} value={o}>{o}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {occupationSelectValue === 'その他' ? (
+                  <Input
+                    value={occupation}
+                    onChange={(e) => setOccupation(e.target.value)}
+                    className="mt-2 h-11"
+                    placeholder="職業を入力してください"
+                  />
+                ) : null}
               </label>
               <label className="text-sm sm:col-span-2">
                 <span className="text-muted-foreground">住所</span>
@@ -233,7 +288,32 @@ export function IdentityScreen({
               </label>
               <label className="text-sm">
                 <span className="text-muted-foreground">生年月日</span>
-                <Input type="date" value={birth} onChange={(e) => setBirth(e.target.value)} className="mt-1 h-11" max={new Date().toISOString().slice(0, 10)} />
+                <div className="mt-1 grid grid-cols-3 gap-2">
+                  <Select value={birthYear} onValueChange={setBirthYear}>
+                    <SelectTrigger className="h-11"><SelectValue placeholder="年" /></SelectTrigger>
+                    <SelectContent>
+                      {BIRTH_YEARS.map((y) => (
+                        <SelectItem key={y} value={String(y)}>{y}年</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={birthMonth} onValueChange={setBirthMonth}>
+                    <SelectTrigger className="h-11"><SelectValue placeholder="月" /></SelectTrigger>
+                    <SelectContent>
+                      {BIRTH_MONTHS.map((m) => (
+                        <SelectItem key={m} value={String(m)}>{m}月</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={birthDay} onValueChange={setBirthDay}>
+                    <SelectTrigger className="h-11"><SelectValue placeholder="日" /></SelectTrigger>
+                    <SelectContent>
+                      {birthDayOptions.map((d) => (
+                        <SelectItem key={d} value={String(d)}>{d}日</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </label>
               <div className="text-sm">
                 <span className="text-muted-foreground">年齢（自動）</span>

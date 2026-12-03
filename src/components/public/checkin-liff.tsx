@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react'
 import Script from 'next/script'
 import { checkPriorEkyc, checkinFromLine, lookupAddressByZipcode, lookupStoreCustomerByLiff, reuseEkycForOrder } from '@/actions/pos-line-checkin'
 import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
+import { OCCUPATIONS } from '@/lib/constants'
+
+const OCCUPATION_PRESETS = OCCUPATIONS.slice(0, -1)
 
 declare global {
   interface Window {
@@ -17,7 +20,8 @@ declare global {
   }
 }
 
-type Stage = 'loading' | 'ready' | 'submitting' | 'kyc' | 'done' | 'error'
+// 'quick': 本人確認済みのリピーターは、前回の内容を見せて1タップでチェックインできる（2026-12-03 追加）
+type Stage = 'loading' | 'ready' | 'quick' | 'kyc' | 'done' | 'error'
 
 /**
  * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節、2026-12-03 本人確認の事前eKYC追加）。
@@ -55,6 +59,11 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
   const [intakeNumber, setIntakeNumber] = useState<string | null>(null)
   const [sdkLoaded, setSdkLoaded] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  const occupationSelectValue = occupation
+    ? (OCCUPATION_PRESETS.includes(occupation as typeof OCCUPATION_PRESETS[number]) ? occupation : 'その他')
+    : ''
 
   const address = `${addressPrefix}${addressDetail}`.trim()
   const birthDate = birthYear && birthMonth && birthDay
@@ -108,6 +117,7 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
         }
         // 前回チェックインした客なら、電話番号・職業（と、分かれば名前）を呼び出してあらかじめ入れておく
         const token = window.liff.getIDToken()
+        let priorComplete = false
         if (token) {
           const prior = await lookupStoreCustomerByLiff(token)
           if (!cancelled && prior) {
@@ -123,6 +133,16 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
                 setBirthMonth(String(Number(m)))
                 setBirthDay(String(Number(d)))
               }
+            }
+            priorComplete = !!(prior.name && prior.occupation && prior.address && prior.birthDate)
+          }
+          // 本人確認とチェックインは別の処理（2026-12-03 決定）。必要項目が前回の内容で揃っていて、かつ
+          // 過去に承認済みのeKYCがあるリピーターは、入力フォームを出さず1タップでチェックインできるようにする
+          if (!cancelled && priorComplete && prior?.name) {
+            const ekyc = await checkPriorEkyc(token, prior.name)
+            if (!cancelled && ekyc.verified) {
+              setStage('quick')
+              return
             }
           }
         }
@@ -147,9 +167,10 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
       setStage('error')
       return
     }
-    setStage('submitting')
+    setSubmitting(true)
     const res = await checkinFromLine({ idToken: token, name, phone, occupation, address, birthDate })
     if (res.error || !res.intakeNumber || !res.orderNumber) {
+      setSubmitting(false)
       setError(res.error ?? 'チェックインできませんでした')
       setStage('error')
       return
@@ -163,10 +184,12 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
     if (prior.verified) {
       const reused = await reuseEkycForOrder(res.orderNumber, token, name)
       if (reused.reused) {
+        setSubmitting(false)
         setStage('done')
         return
       }
     }
+    setSubmitting(false)
     setStage('kyc')
   }
 
@@ -178,7 +201,50 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
 
         {stage === 'loading' ? <p className="text-sm text-muted-foreground">読み込み中…</p> : null}
 
-        {stage === 'ready' || stage === 'submitting' ? (
+        {stage === 'quick' ? (
+          <div className="w-full space-y-4 rounded-2xl border bg-card p-5 text-left">
+            <h2 className="text-center font-bold">買取のチェックイン</h2>
+            <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+              本人確認済みです。前回の内容でチェックインできます。
+            </div>
+            <dl className="space-y-2 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">お名前</dt>
+                <dd className="font-medium">{name}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">職業</dt>
+                <dd className="font-medium">{occupation}</dd>
+              </div>
+              <div className="flex justify-between gap-3 text-right">
+                <dt className="text-muted-foreground shrink-0">住所</dt>
+                <dd className="font-medium">{address}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">生年月日</dt>
+                <dd className="font-medium">{birthDate}</dd>
+              </div>
+            </dl>
+            <button
+              type="button"
+              onClick={submit}
+              disabled={submitting}
+              className="h-12 w-full rounded-xl bg-primary text-base font-bold text-primary-foreground disabled:opacity-60"
+            >
+              {submitting ? '送信中…' : 'この内容でチェックインする'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStage('ready')}
+              disabled={submitting}
+              className="w-full text-center text-sm text-muted-foreground underline disabled:opacity-60"
+            >
+              情報を変更する
+            </button>
+          </div>
+        ) : null}
+
+        {stage === 'ready' ? (
           <div className="w-full space-y-4 rounded-2xl border bg-card p-5 text-left">
             <h2 className="text-center font-bold">買取のチェックイン</h2>
             <label className="block text-sm">
@@ -202,12 +268,26 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
             </label>
             <label className="block text-sm">
               <span className="text-muted-foreground">職業</span>
-              <input
-                value={occupation}
-                onChange={(e) => setOccupation(e.target.value)}
+              <select
+                value={occupationSelectValue}
+                onChange={(e) => setOccupation(e.target.value === 'その他' ? '' : e.target.value)}
                 className="mt-1 h-11 w-full rounded-lg border px-3"
-                placeholder="会社員 / 学生 / 自営業 など"
-              />
+              >
+                <option value="">選択してください</option>
+                {OCCUPATIONS.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+              {occupationSelectValue === 'その他' ? (
+                <input
+                  value={occupation}
+                  onChange={(e) => setOccupation(e.target.value)}
+                  className="mt-2 h-11 w-full rounded-lg border px-3"
+                  placeholder="職業を入力してください"
+                />
+              ) : null}
             </label>
             <div className="space-y-2 text-sm">
               <span className="text-muted-foreground">住所</span>
@@ -290,10 +370,10 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
             <button
               type="button"
               onClick={submit}
-              disabled={stage === 'submitting'}
+              disabled={submitting}
               className="h-12 w-full rounded-xl bg-primary text-base font-bold text-primary-foreground disabled:opacity-60"
             >
-              {stage === 'submitting' ? '送信中…' : 'チェックインして本人確認へ進む'}
+              {submitting ? '送信中…' : 'チェックインして本人確認へ進む'}
             </button>
           </div>
         ) : null}

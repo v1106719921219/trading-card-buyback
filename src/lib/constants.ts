@@ -227,6 +227,19 @@ export const DELIVERY_DAYS: Record<string, Record<string, number>> = {
   '沖縄県':   { '山口': 2, '東京': 2 },
 }
 
+// 職業の選択肢（古物営業法の本人確認で必須入力。選択式にして手入力の手間・表記ゆれを減らす）
+// 「その他」を選ぶとその場で自由入力してもらう
+export const OCCUPATIONS = [
+  '会社員',
+  '公務員',
+  '自営業',
+  'パート・アルバイト',
+  '学生',
+  '主婦・主夫',
+  '無職',
+  'その他',
+] as const
+
 // 都道府県名から事務所キーを抽出（東京都→東京, 千葉県→千葉, 山口県→山口）
 export function prefectureToOfficeKey(prefecture: string): string {
   return prefecture.replace(/[都道府県]$/, '')

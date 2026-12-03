@@ -36,7 +36,9 @@ import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
 import { initLiff, type LiffState } from '@/lib/liff-client'
 import { parseOrderText } from '@/actions/ai-parse-order'
 import { toast } from 'sonner'
-import { PREFECTURES, BANK_NAMES } from '@/lib/constants'
+import { PREFECTURES, BANK_NAMES, OCCUPATIONS } from '@/lib/constants'
+
+const OCCUPATION_PRESETS = OCCUPATIONS.slice(0, -1)
 import { splitProductCode, matchesProductSearch } from '@/lib/product-display'
 import type { Category, Product, Office, Subcategory } from '@/types/database'
 
@@ -122,6 +124,24 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
   const [customerEmail, setCustomerEmail] = useState(prefillCustomer?.customer_email ?? '')
   const [customerPhone, setCustomerPhone] = useState(prefillCustomer?.customer_phone ?? '')
   const [customerBirthDate, setCustomerBirthDate] = useState(prefillCustomer?.customer_birth_date ?? '')
+  // 生年月日はLINE内ブラウザのネイティブ日付ホイール（今日からの大量スクロールが必要）を避け、年/月/日の選択式にする
+  const [birthYear, setBirthYear] = useState('')
+  const [birthMonth, setBirthMonth] = useState('')
+  const [birthDay, setBirthDay] = useState('')
+  // プレフィル・下書き復元など外部からcustomerBirthDateが変わった時だけ、選択欄に反映する
+  useEffect(() => {
+    if (customerBirthDate && /^\d{4}-\d{2}-\d{2}$/.test(customerBirthDate)) {
+      const [y, m, d] = customerBirthDate.split('-')
+      setBirthYear(y)
+      setBirthMonth(String(Number(m)))
+      setBirthDay(String(Number(d)))
+    }
+  }, [customerBirthDate])
+  useEffect(() => {
+    if (birthYear && birthMonth && birthDay) {
+      setCustomerBirthDate(`${birthYear}-${birthMonth.padStart(2, '0')}-${birthDay.padStart(2, '0')}`)
+    }
+  }, [birthYear, birthMonth, birthDay])
   const [customerOccupation, setCustomerOccupation] = useState(prefillCustomer?.customer_occupation ?? '')
   const [customerPrefecture, setCustomerPrefecture] = useState(prefillCustomer?.customer_prefecture ?? '')
   const [customerAddress, setCustomerAddress] = useState(prefillCustomer?.customer_address ?? '')
@@ -418,6 +438,15 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
 
   // 生年月日の上限（今日のJST日付）。未来日は入力ミスなので弾く
   const todayJst = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+  const currentYear = new Date().getFullYear()
+  const BIRTH_YEARS = Array.from({ length: 100 }, (_, i) => currentYear - 18 - i)
+  const BIRTH_MONTHS = Array.from({ length: 12 }, (_, i) => i + 1)
+  const birthDayOptions = birthYear && birthMonth
+    ? Array.from({ length: new Date(Number(birthYear), Number(birthMonth), 0).getDate() }, (_, i) => i + 1)
+    : Array.from({ length: 31 }, (_, i) => i + 1)
+  const occupationSelectValue = customerOccupation
+    ? (OCCUPATION_PRESETS.includes(customerOccupation as typeof OCCUPATION_PRESETS[number]) ? customerOccupation : 'その他')
+    : ''
 
   function canProceed() {
     if (step === 0) return cart.length > 0 && !!selectedOfficeId
@@ -1072,31 +1101,66 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                   </div>
                   <div className="space-y-2">
                     <Label>生年月日 <span className="text-destructive">*</span></Label>
-                    <Input
-                      type="date"
-                      value={customerBirthDate}
-                      onChange={(e) => setCustomerBirthDate(e.target.value)}
-                      max={todayJst}
-                      required
-                    />
+                    <div className="grid grid-cols-3 gap-2">
+                      <Select value={birthYear} onValueChange={setBirthYear}>
+                        <SelectTrigger><SelectValue placeholder="年" /></SelectTrigger>
+                        <SelectContent>
+                          {BIRTH_YEARS.map((y) => (
+                            <SelectItem key={y} value={String(y)}>{y}年</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select value={birthMonth} onValueChange={setBirthMonth}>
+                        <SelectTrigger><SelectValue placeholder="月" /></SelectTrigger>
+                        <SelectContent>
+                          {BIRTH_MONTHS.map((m) => (
+                            <SelectItem key={m} value={String(m)}>{m}月</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select value={birthDay} onValueChange={setBirthDay}>
+                        <SelectTrigger><SelectValue placeholder="日" /></SelectTrigger>
+                        <SelectContent>
+                          {birthDayOptions.map((d) => (
+                            <SelectItem key={d} value={String(d)}>{d}日</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
                     {customerBirthDate && customerBirthDate > todayJst && (
                       <p className="text-xs text-destructive">生年月日が未来の日付になっています</p>
                     )}
                   </div>
                   <div className="space-y-2">
                     <Label>職業 <span className="text-destructive">*</span></Label>
-                    <Input
-                      value={customerOccupation}
-                      onChange={(e) => setCustomerOccupation(e.target.value)}
-                      placeholder="会社員"
-                      required
-                    />
+                    <Select
+                      value={occupationSelectValue}
+                      onValueChange={(v) => setCustomerOccupation(v === 'その他' ? '' : v)}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="選択してください" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {OCCUPATIONS.map((o) => (
+                          <SelectItem key={o} value={o}>{o}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {occupationSelectValue === 'その他' && (
+                      <Input
+                        value={customerOccupation}
+                        onChange={(e) => setCustomerOccupation(e.target.value)}
+                        placeholder="職業を入力してください"
+                        required
+                      />
+                    )}
                   </div>
                   <div className="space-y-2">
                     <Label>電話番号</Label>
                     <Input
                       value={customerPhone}
                       onChange={(e) => setCustomerPhone(e.target.value)}
+                      inputMode="tel"
                       placeholder="090-1234-5678"
                     />
                   </div>
