@@ -378,6 +378,8 @@ export function AppraiseScreen({
                     <ul className="divide-y">
                       {results.map((p) => {
                         const { name, code } = splitProductCode(p)
+                        // シングルカードとPSA10が同じ名前で紛らわしいので、見た目で一瞬で区別できるようにする（2026-12-04 追加）
+                        const isPsa10 = p.name.includes('PSA10')
                         return (
                           <li key={p.id}>
                             <button
@@ -387,7 +389,12 @@ export function AppraiseScreen({
                               className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50"
                             >
                               <div className="flex-1">
-                                <div className="font-medium leading-tight">{name}</div>
+                                <div className="font-medium leading-tight">
+                                  {isPsa10 ? (
+                                    <span className="mr-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800 align-middle">PSA10</span>
+                                  ) : null}
+                                  {name}
+                                </div>
                                 <div className="text-xs text-muted-foreground">
                                   {code}
                                   {p.kind === 'store' ? ' ・ 店舗で追加した商品' : ` ・ 通販 ${formatYen(p.online_price)}`}

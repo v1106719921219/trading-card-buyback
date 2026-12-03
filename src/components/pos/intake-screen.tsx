@@ -372,7 +372,12 @@ export function IntakeScreen({
                       <li key={`${p.kind}:${p.id}`}>
                         <button type="button" onClick={() => addDraftFromHit(p)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50">
                           <div className="flex-1">
-                            <div className="font-medium leading-tight">{p.name}</div>
+                            <div className="font-medium leading-tight">
+                              {p.name.includes('PSA10') ? (
+                                <span className="mr-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800 align-middle">PSA10</span>
+                              ) : null}
+                              {p.name}
+                            </div>
                             <div className="text-xs text-muted-foreground">{p.model_number ?? ''}</div>
                           </div>
                           <span className="tabular-nums text-sm">{formatYen(p.price)}</span>
