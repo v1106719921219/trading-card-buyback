@@ -15,7 +15,7 @@ export default async function CheckinPage() {
   if (!tenant || !isStoreMode(tenant.mode)) {
     return <CheckinUnavailable message="このページは利用できません" />
   }
-  if (!tenant.line_liff_id || !tenant.line_channel_id) {
+  if (!tenant.line_liff_id || !tenant.line_channel_id || !tenant.line_login_channel_id) {
     return <CheckinUnavailable message="LINEチェックインは準備中です。受付はスタッフにお声がけください" />
   }
   const storeName = resolveReceiptHeader(tenant).store_name

@@ -53,7 +53,7 @@ export function SettingsScreen({
   bands: PriceBand[]
   pricing: StorePricing
   priceSourceName: string | null
-  lineChannel: { line_channel_id: string; line_channel_secret: string; line_liff_id: string }
+  lineChannel: { line_channel_id: string; line_channel_secret: string; line_liff_id: string; line_login_channel_id: string }
   checkinUrl: string
   adminLineLinked: boolean
 }) {
@@ -86,7 +86,7 @@ function LineChannelSection({
   checkinUrl,
 }: {
   canEdit: boolean
-  initial: { line_channel_id: string; line_channel_secret: string; line_liff_id: string }
+  initial: { line_channel_id: string; line_channel_secret: string; line_liff_id: string; line_login_channel_id: string }
   checkinUrl: string
 }) {
   const [pending, startTransition] = useTransition()
@@ -118,18 +118,22 @@ function LineChannelSection({
         )}
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        店舗専用の公式LINE（LINE Developers コンソールで作成した Messaging API チャンネルと LIFF アプリ）の接続先。
+        店舗専用の公式LINE（LINE Developers コンソールで作成した Messaging API チャンネル）の接続先と、
+        LIFF 用に別途作成した LINE Login チャンネルの情報（2026-12-03〜、Messaging API チャンネルには LIFF を追加できなくなったため）。
         店頭の QR コードから開く受付ページは <code className="rounded bg-muted px-1 py-0.5">{checkinUrl}</code> で、
         LIFF アプリのエンドポイント URL にこの URL を設定してください。
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <Field label="チャンネル ID">
+        <Field label="Messaging API チャンネル ID">
           <Input value={form.line_channel_id} onChange={set('line_channel_id')} placeholder="1234567890" disabled={!canEdit} className="h-11" />
         </Field>
         <Field label="チャンネルシークレット">
           <Input value={form.line_channel_secret} onChange={set('line_channel_secret')} placeholder="32桁の16進文字列" disabled={!canEdit} className="h-11" type="password" />
         </Field>
-        <Field label="LIFF ID" className="sm:col-span-2">
+        <Field label="LINE Login チャンネル ID（LIFF用）">
+          <Input value={form.line_login_channel_id} onChange={set('line_login_channel_id')} placeholder="1234567890" disabled={!canEdit} className="h-11" />
+        </Field>
+        <Field label="LIFF ID">
           <Input value={form.line_liff_id} onChange={set('line_liff_id')} placeholder="1234567890-abcdWXYZ" disabled={!canEdit} className="h-11" />
         </Field>
       </div>

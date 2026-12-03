@@ -96,6 +96,7 @@ const lineChannelSchema = z.object({
   line_channel_id: z.string().max(30),
   line_channel_secret: z.string().max(80),
   line_liff_id: z.string().max(40),
+  line_login_channel_id: z.string().max(30),
 })
 
 export async function saveLineChannel(input: LineChannelInput): Promise<ActionResult> {
@@ -110,7 +111,12 @@ export async function saveLineChannel(input: LineChannelInput): Promise<ActionRe
   const admin = createAdminClient()
   const { error: updErr } = await admin
     .from('tenants')
-    .update({ line_channel_id: v.line_channel_id, line_channel_secret: v.line_channel_secret, line_liff_id: v.line_liff_id })
+    .update({
+      line_channel_id: v.line_channel_id,
+      line_channel_secret: v.line_channel_secret,
+      line_liff_id: v.line_liff_id,
+      line_login_channel_id: v.line_login_channel_id,
+    })
     .eq('id', tenant.id)
     .eq('mode', 'store')
   if (updErr) return { error: sanitizeError(updErr) }

@@ -34,6 +34,8 @@ export interface Tenant {
   line_channel_id?: string | null
   line_channel_secret?: string | null
   line_liff_id?: string | null
+  // LIFFのIDトークンの検証先（LINE Loginチャンネル。Messaging APIチャンネルとは別。2026-12-03〜の仕様）
+  line_login_channel_id?: string | null
   // 高額承認の通知先（管理者個人のLINE userId）
   line_admin_user_id?: string | null
 }

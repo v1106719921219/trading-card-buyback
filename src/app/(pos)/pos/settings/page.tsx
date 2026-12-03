@@ -45,6 +45,7 @@ export default async function PosSettingsPage() {
         line_channel_id: tenant.line_channel_id ?? '',
         line_channel_secret: tenant.line_channel_secret ?? '',
         line_liff_id: tenant.line_liff_id ?? '',
+        line_login_channel_id: tenant.line_login_channel_id ?? '',
       }}
       checkinUrl={`https://${tenant.slug}.kaitorisquare.com/checkin`}
       adminLineLinked={!!tenant.line_admin_user_id}

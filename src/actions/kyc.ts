@@ -49,8 +49,8 @@ export async function createKycRequest(input: KycSubmitInput) {
   const supabase = createAdminClient()
   const { customer_email, customer_name, id_document_type, order_number, line_id_token, consented_at } = parsed.data
 
-  // 店舗テナントは店舗専用の公式LINE（通販のBotとは別チャンネル）で検証する。通販は従来どおりenvの既定チャンネル
-  const lineChannelId = tenant.mode === 'store' ? (tenant.line_channel_id ?? undefined) : undefined
+  // 店舗テナントは店舗専用のLINE Loginチャンネル（通販のBotとは別チャンネル。LIFFのIDトークンのaud）で検証する。通販は従来どおりenvの既定チャンネル
+  const lineChannelId = tenant.mode === 'store' ? (tenant.line_login_channel_id ?? undefined) : undefined
 
   // LINE本人（line_user_id）を復元。以降のeKYC照合はメールではなくこれで行う
   let lineUserId: string | null = null

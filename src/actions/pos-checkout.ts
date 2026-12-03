@@ -454,8 +454,8 @@ export async function getLineSigningInfo(orderNumber: string, idToken: string): 
 }>> {
   const tenant = await getTenant()
   if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗では利用できません' }
-  if (!tenant.line_channel_id) return { error: '準備中です' }
-  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
+  if (!tenant.line_login_channel_id) return { error: '準備中です' }
+  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_login_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
 
   const { order, items } = await loadLineSigningOrder(tenant.id, orderNumber)
   if (!order) return { error: '受付が見つかりません' }
@@ -478,8 +478,8 @@ export async function getLineSigningInfo(orderNumber: string, idToken: string): 
 export async function signAgreementFromLine(orderNumber: string, idToken: string, signatureDataUrl: string): Promise<ActionResult<{ agreementId: string }>> {
   const tenant = await getTenant()
   if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗では利用できません' }
-  if (!tenant.line_channel_id) return { error: '準備中です' }
-  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
+  if (!tenant.line_login_channel_id) return { error: '準備中です' }
+  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_login_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
 
   const { order, items } = await loadLineSigningOrder(tenant.id, orderNumber)
   if (!order) return { error: '受付が見つかりません' }

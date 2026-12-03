@@ -15,7 +15,7 @@ export default async function SignPage({ searchParams }: { searchParams: Promise
   if (!tenant || !isStoreMode(tenant.mode)) {
     return <SignUnavailable message="このページは利用できません" />
   }
-  if (!tenant.line_liff_id || !tenant.line_channel_id) {
+  if (!tenant.line_liff_id || !tenant.line_channel_id || !tenant.line_login_channel_id) {
     return <SignUnavailable message="準備中です。店頭のスタッフにお伝えください" />
   }
   if (!orderNumber) {

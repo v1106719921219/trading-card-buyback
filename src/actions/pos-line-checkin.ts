@@ -31,13 +31,13 @@ export type CheckinFromLineInput = z.input<typeof checkinSchema>
 export async function checkinFromLine(input: CheckinFromLineInput): Promise<ActionResult<{ orderNumber: string; intakeNumber: string }>> {
   const tenant = await getTenant()
   if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗ではチェックインを利用できません' }
-  if (!tenant.line_channel_id) return { error: 'LINEチェックインは準備中です' }
+  if (!tenant.line_login_channel_id) return { error: 'LINEチェックインは準備中です' }
 
   const parsed = checkinSchema.safeParse(input)
   if (!parsed.success) return { error: '入力内容を確認してください' }
   const v = parsed.data
 
-  const verified = await verifyLiffIdToken(v.idToken, tenant.line_channel_id)
+  const verified = await verifyLiffIdToken(v.idToken, tenant.line_login_channel_id)
   if (!verified) return { error: 'LINEの認証を確認できませんでした。もう一度開き直してください' }
 
   const admin = createAdminClient()

@@ -105,22 +105,35 @@ export interface LineChannelInput {
   line_channel_id: string
   line_channel_secret: string
   line_liff_id: string
+  // LIFFのIDトークンの検証先（LINE Loginチャンネル）。Messaging APIチャンネルにはLIFFを追加できなくなったため別チャンネルになる
+  line_login_channel_id: string
 }
 
 export interface LineChannelValue {
   line_channel_id: string | null
   line_channel_secret: string | null
   line_liff_id: string | null
+  line_login_channel_id: string | null
 }
 
 export function validateLineChannel(input: LineChannelInput): Validation<LineChannelValue> {
   const line_channel_id = clean(input.line_channel_id)
   const line_channel_secret = clean(input.line_channel_secret)
   const line_liff_id = clean(input.line_liff_id)
+  const line_login_channel_id = clean(input.line_login_channel_id)
   if (line_channel_id && !/^\d{5,20}$/.test(line_channel_id)) return { ok: false, error: 'チャンネルIDは数字で入力してください' }
   if (line_channel_secret && !/^[a-f0-9]{20,64}$/i.test(line_channel_secret)) return { ok: false, error: 'チャンネルシークレットの形式を確認してください' }
   if (line_liff_id && !/^\d{10}-[a-zA-Z0-9]{8,12}$/.test(line_liff_id)) return { ok: false, error: 'LIFF ID の形式を確認してください（例: 1234567890-abcdWXYZ）' }
-  return { ok: true, value: { line_channel_id: line_channel_id || null, line_channel_secret: line_channel_secret || null, line_liff_id: line_liff_id || null } }
+  if (line_login_channel_id && !/^\d{5,20}$/.test(line_login_channel_id)) return { ok: false, error: 'LINE Loginチャンネル ID は数字で入力してください' }
+  return {
+    ok: true,
+    value: {
+      line_channel_id: line_channel_id || null,
+      line_channel_secret: line_channel_secret || null,
+      line_liff_id: line_liff_id || null,
+      line_login_channel_id: line_login_channel_id || null,
+    },
+  }
 }
 
 // ---------------------------------------------------------------------------
