@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
-import { updateMarketPrices, repricePsa10Products } from '@/lib/market-price'
+import { updateMarketPrices } from '@/lib/market-price'
 import { updateCardrushPromoPrices } from '@/lib/cardrush-price'
 
 export const maxDuration = 300
@@ -36,7 +36,6 @@ export async function POST(request: Request) {
   }
 
   const result = await updateMarketPrices()
-  const holds = await repricePsa10Products({ holdOnly: true })
   const cardrush = await updateCardrushPromoPrices()
-  return NextResponse.json({ success: true, ...result, holds, cardrush })
+  return NextResponse.json({ success: true, ...result, cardrush })
 }

@@ -1,4 +1,4 @@
-import { calculatePsa10BuybackPrice, isPsa10BoostProduct } from '@/lib/psa10-price'
+import { calculatePsa10BuybackPrice } from '@/lib/psa10-price'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 /**
@@ -109,14 +109,12 @@ export async function updateMarketPrices(options: { productIds?: string[] } = {}
 }
 
 // PSA10シングルは2万円未満90%、2万円以上87%に自動追従（2026-10-08）。
-// 相場4万円以上は買取対象外（受付停止・価格据え置き）。
 // 対象はPSA10サブカテゴリで既に価格が付いている（公開運用中の）商品のみ。
 // BOX等の他カテゴリや、価格0円の旧ラインナップには触らない。
-const PSA10_MAX_MARKET_PRICE = 40000
-
-export async function repricePsa10Products(options: { holdOnly?: boolean } = {}): Promise<{
+// 2026-12-03: 出品数・相場鮮度・価格帯による自動受付停止は廃止（ユーザー指示）。
+// 受付の停止/再開は常に管理画面からの手動操作のみで行う。
+export async function repricePsa10Products(): Promise<{
   repriced: number
-  held?: { id: string; reason: string }[]
   errors: string[]
 }> {
   const supabase = createAdminClient()
@@ -130,7 +128,7 @@ export async function repricePsa10Products(options: { holdOnly?: boolean } = {})
 
   const { data: products, error } = await supabase
     .from('products')
-    .select('id, price, market_price, market_listing_count, market_price_updated_at, show_in_price_list, auto_closed_at')
+    .select('id, price, market_price')
     .in('subcategory_id', subIds)
     .eq('is_active', true)
     .gt('price', 0)
@@ -138,29 +136,8 @@ export async function repricePsa10Products(options: { holdOnly?: boolean } = {})
 
   let repriced = 0
   const errors: string[] = []
-  const held: { id: string; reason: string }[] = []
   for (const p of products ?? []) {
-    // 少数出品の希望価格をそのまま買取価格へ反映しない。
-    if (!Number.isInteger(p.market_listing_count) || p.market_listing_count < 3) {
-      held.push({ id: p.id, reason: 'PSA10出品3件未満または件数不明：要確認' })
-      continue
-    }
-    const updatedAt = Date.parse(p.market_price_updated_at ?? '')
-    const age = Date.now() - updatedAt
-    if (!Number.isFinite(updatedAt) || age < 0 || age > 24 * 60 * 60 * 1000) {
-      held.push({ id: p.id, reason: '相場の取得日時が不明または24時間超：要確認' })
-      continue
-    }
-    if (!Number.isFinite(p.market_price) || p.market_price <= 0) {
-      held.push({ id: p.id, reason: '相場価格が不正：要確認' })
-      continue
-    }
-    // 高額帯は買取対象外（相場4万円以上）。価格は据え置いたまま受付を止める
-    if (p.market_price >= PSA10_MAX_MARKET_PRICE && !isPsa10BoostProduct(p.id)) {
-      held.push({ id: p.id, reason: '相場4万円以上のため買取対象外' })
-      continue
-    }
-    if (options.holdOnly) continue
+    if (!Number.isFinite(p.market_price) || p.market_price == null || p.market_price <= 0) continue
     const newPrice = calculatePsa10BuybackPrice(p.market_price, p.id)
     if (newPrice <= 0 || newPrice === p.price) continue
     const { error: updateError } = await supabase
@@ -170,20 +147,7 @@ export async function repricePsa10Products(options: { holdOnly?: boolean } = {})
     if (updateError) errors.push(`${p.id}: ${updateError.message}`)
     else repriced++
   }
-  // 相場保留は新規受付も停止。一括公開で復活させず、確認後の個別再開のみ許可する。
-  for (const item of held) {
-    const product = products?.find((p) => p.id === item.id)
-    if (!product || (!product.show_in_price_list && product.auto_closed_at)) continue
-    const { error: holdError } = await supabase
-      .from('products')
-      .update({
-        show_in_price_list: false,
-        auto_closed_at: product.auto_closed_at ?? new Date().toISOString(),
-      })
-      .eq('id', item.id)
-    if (holdError) errors.push(`${item.id}: 受付停止に失敗: ${holdError.message}`)
-  }
-  return { repriced, held, errors }
+  return { repriced, errors }
 }
 
 // 30thシングルカードは相場と同額（100円未満切り捨て）で自動追従させる（ユーザー決定 2026-09-21）。

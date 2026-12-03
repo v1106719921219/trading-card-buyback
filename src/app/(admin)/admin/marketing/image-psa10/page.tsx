@@ -546,7 +546,7 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
     if (r > 4) continue
     const ch = Math.floor((gridH - gap * (r - 1)) / r)
     const cw = Math.floor((gridW - gap * (c - 1)) / c)
-    const ih = ch - Math.max(Math.min(Math.floor(ch * 0.14), 44), 20) - Math.max(Math.min(Math.floor(ch * 0.14), 44), 28) - 24 - 4
+    const ih = ch - Math.max(Math.min(Math.floor(ch * 0.14), 44), 20) - 24 - 4
     const cardW = Math.min(cw, Math.floor(ih * CARD_ASPECT))
     if (cardW > bestCard) { bestCard = cardW; cols = c }
   }
@@ -554,11 +554,10 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
 
   const cellH = Math.floor((gridH - gap * (rows - 1)) / rows)
 
-  // Card inner layout
+  // Card inner layout（商品名は表示せず型番のみにして写真を大きくする）
   const priceBarH = Math.max(Math.min(Math.floor(cellH * 0.14), 44), 20)
-  const nameH = Math.max(Math.min(Math.floor(cellH * 0.14), 44), 28)
   const modelH = 24
-  const imgH = cellH - priceBarH - nameH - modelH - 4
+  const imgH = cellH - priceBarH - modelH - 4
 
   // 横幅を全面に使う。写真は縦横比を維持し、商品情報欄も広く確保する。
   const cellW = Math.floor((gridW - gap * (cols - 1)) / cols)
@@ -617,9 +616,7 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
           : 0
         const x = gridOffsetX + rowOffset + col * (cellW + gap)
         const y = gridTop + row * (cellH + gap)
-        const cardName = product.name.replace(/\s*\[[^\]]+\]/g, '').replace(/\s*PSA10\s*$/i, '').trim()
         const setCode = product.set_number?.trim() || product.name.match(/\[([^\]]+)\]/)?.[1] || ''
-        const nameFontSize = Math.max(8, Math.min(18, Math.floor((nameH - 4) / 2.3), Math.floor((cellW - 12) * 2 / Math.max(cardName.length, 1))))
         const modelCode = product.model_number?.trim() || ''
         const cardCode = [setCode, ...(modelCode && !setCode.includes(modelCode) ? [modelCode] : [])].filter(Boolean).join(' / ')
         const priceLabel = `¥${product.price.toLocaleString('ja-JP')}`
@@ -653,10 +650,7 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
               )}
 
             </div>
-            {/* Keep the card number on a dedicated line, separate from the product name. */}
-            <div style={{ height: nameH, padding: '2px 4px', boxSizing: 'border-box', background: '#111', color: '#fff', fontSize: nameFontSize, fontWeight: 900, textAlign: 'center', lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-              {cardName}
-            </div>
+            {/* 商品名は表示せず、型番のみ表示して写真を大きくする */}
             <div data-card-code={cardCode} style={{ height: modelH, background: '#111', color: '#fff', fontFamily: "'Inter', sans-serif", fontSize: codeFontSize, fontWeight: 800, textAlign: 'center', lineHeight: modelH + 'px', whiteSpace: 'nowrap' }}>
               {cardCode || '型番未登録'}
             </div>
