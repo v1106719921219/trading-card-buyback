@@ -115,12 +115,6 @@ export function IntakeScreen({
     setDraftItems((prev) => prev.filter((d) => d.key !== key))
   }
 
-  // LINEチェックインは画面に出てくるだけでよい（2026-12-03 決定）。新着に気づけるよう軽く定期更新する
-  useEffect(() => {
-    const t = setInterval(() => router.refresh(), 20000)
-    return () => clearInterval(t)
-  }, [router])
-
   const [printingId, setPrintingId] = useState<string | null>(null)
   async function printTicket(o: OpenIntake) {
     if (!printerAddress) return

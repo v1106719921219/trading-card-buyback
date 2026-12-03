@@ -41,10 +41,10 @@ export function PayScreen({
   const approvalStatus = order.high_value_approval_status ?? null
   const approved = approvalStatus === 'approved'
 
-  // 管理者がLINEで承認するまで待つ画面なので、軽く定期更新して気づけるようにする
+  // 管理者がLINEで承認するまで待つ画面なので、軽く定期更新して気づけるようにする（高額待ちの間だけ。頻度を上げすぎるとサーバー負荷になるため30秒間隔）
   useEffect(() => {
     if (!highValue || approved) return
-    const t = setInterval(() => router.refresh(), 10000)
+    const t = setInterval(() => router.refresh(), 30000)
     return () => clearInterval(t)
   }, [highValue, approved, router])
 
