@@ -56,6 +56,22 @@ export async function lookupStoreCustomerByLiff(
   }
 }
 
+/** 郵便番号から都道府県・市区町村・町域を引く（2026-12-03 追加。住所入力を楽にする）。zipcloudの公開API（無料・キー不要） */
+export async function lookupAddressByZipcode(zipcode: string): Promise<{ address: string } | null> {
+  const digits = zipcode.replace(/[^\d]/g, '')
+  if (!/^\d{7}$/.test(digits)) return null
+  try {
+    const res = await fetch(`https://zipcloud.ibsnet.co.jp/api/search?zipcode=${digits}`, { signal: AbortSignal.timeout(4000) })
+    if (!res.ok) return null
+    const json = (await res.json()) as { results: { address1: string; address2: string; address3: string }[] | null }
+    const r = json.results?.[0]
+    if (!r) return null
+    return { address: `${r.address1}${r.address2}${r.address3}` }
+  } catch {
+    return null
+  }
+}
+
 export async function checkinFromLine(input: CheckinFromLineInput): Promise<ActionResult<{ orderNumber: string; intakeNumber: string }>> {
   const tenant = await getTenant()
   if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗ではチェックインを利用できません' }

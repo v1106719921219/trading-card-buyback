@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Script from 'next/script'
-import { checkPriorEkyc, checkinFromLine, lookupStoreCustomerByLiff, reuseEkycForOrder } from '@/actions/pos-line-checkin'
+import { checkPriorEkyc, checkinFromLine, lookupAddressByZipcode, lookupStoreCustomerByLiff, reuseEkycForOrder } from '@/actions/pos-line-checkin'
 import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
 
 declare global {
@@ -28,18 +28,65 @@ type Stage = 'loading' | 'ready' | 'submitting' | 'kyc' | 'done' | 'error'
  * 持込商品は受付でスタッフが入力するので、ここでは聞かない（2026-12-03 決定）。
  * 受付番号の控え（紙）はスタッフ側のPOSで印刷するので、ここでは番号の案内だけ出す。
  */
+const currentYear = new Date().getFullYear()
+// 18歳未満はLINE事前チェックイン不可なので、選べる年もそこに合わせて絞る（入力ミスも防げる）
+const BIRTH_YEARS = Array.from({ length: 83 }, (_, i) => currentYear - 18 - i)
+const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1)
+function daysInMonth(year: number, month: number) {
+  return new Date(year, month, 0).getDate()
+}
+
 export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: string }) {
   const [stage, setStage] = useState<Stage>('loading')
   const [error, setError] = useState('')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [occupation, setOccupation] = useState('')
-  const [address, setAddress] = useState('')
-  const [birthDate, setBirthDate] = useState('')
+  // 住所は「郵便番号→自動補完される都道府県〜町域」と「番地・建物名」の2段に分ける（住所入力を楽にする。2026-12-03 追加）
+  const [zipcode, setZipcode] = useState('')
+  const [addressPrefix, setAddressPrefix] = useState('')
+  const [addressDetail, setAddressDetail] = useState('')
+  const [zipLookup, setZipLookup] = useState<'idle' | 'loading' | 'done' | 'notfound'>('idle')
+  // 生年月日はLINEアプリ内の日付ホイール（今日の日付からの大量スクロールが必要）を避け、年/月/日の選択式にする
+  const [birthYear, setBirthYear] = useState('')
+  const [birthMonth, setBirthMonth] = useState('')
+  const [birthDay, setBirthDay] = useState('')
   const [idToken, setIdToken] = useState<string | null>(null)
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
   const [intakeNumber, setIntakeNumber] = useState<string | null>(null)
   const [sdkLoaded, setSdkLoaded] = useState(false)
+
+  const address = `${addressPrefix}${addressDetail}`.trim()
+  const birthDate = birthYear && birthMonth && birthDay
+    ? `${birthYear}-${birthMonth.padStart(2, '0')}-${birthDay.padStart(2, '0')}`
+    : ''
+  const dayOptions = birthYear && birthMonth
+    ? Array.from({ length: daysInMonth(Number(birthYear), Number(birthMonth)) }, (_, i) => i + 1)
+    : Array.from({ length: 31 }, (_, i) => i + 1)
+
+  useEffect(() => {
+    // 郵便番号が7桁になったら自動で住所を引く
+    const digits = zipcode.replace(/[^\d]/g, '')
+    if (digits.length !== 7) {
+      setZipLookup('idle')
+      return
+    }
+    let cancelled = false
+    setZipLookup('loading')
+    ;(async () => {
+      const result = await lookupAddressByZipcode(digits)
+      if (cancelled) return
+      if (result) {
+        setAddressPrefix(result.address)
+        setZipLookup('done')
+      } else {
+        setZipLookup('notfound')
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [zipcode])
 
   useEffect(() => {
     if (!sdkLoaded) return
@@ -67,8 +114,16 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
             if (prior.name) setName(prior.name)
             if (prior.phone) setPhone(prior.phone)
             if (prior.occupation) setOccupation(prior.occupation)
-            if (prior.address) setAddress(prior.address)
-            if (prior.birthDate) setBirthDate(prior.birthDate)
+            // 前回の住所は郵便番号と番地が分かれていないので、そのまま番地欄に入れておく（本人が確認・修正できる）
+            if (prior.address) setAddressDetail(prior.address)
+            if (prior.birthDate) {
+              const [y, m, d] = prior.birthDate.split('-')
+              if (y && m && d) {
+                setBirthYear(y)
+                setBirthMonth(String(Number(m)))
+                setBirthDay(String(Number(d)))
+              }
+            }
           }
         }
         if (!cancelled) setStage('ready')
@@ -154,23 +209,82 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
                 placeholder="会社員 / 学生 / 自営業 など"
               />
             </label>
-            <label className="block text-sm">
+            <div className="space-y-2 text-sm">
               <span className="text-muted-foreground">住所</span>
-              <input
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                className="mt-1 h-11 w-full rounded-lg border px-3"
-                placeholder="山口県山口市〇〇1-2-3"
-              />
-            </label>
+              <label className="block">
+                <span className="text-xs text-muted-foreground">郵便番号（半角数字7桁）</span>
+                <input
+                  value={zipcode}
+                  onChange={(e) => setZipcode(e.target.value)}
+                  inputMode="numeric"
+                  maxLength={8}
+                  className="mt-1 h-11 w-full rounded-lg border px-3"
+                  placeholder="7540000"
+                />
+                {zipLookup === 'loading' ? <p className="mt-1 text-xs text-muted-foreground">住所を検索中…</p> : null}
+                {zipLookup === 'notfound' ? (
+                  <p className="mt-1 text-xs text-muted-foreground">郵便番号から住所が見つかりませんでした。下に直接入力してください</p>
+                ) : null}
+              </label>
+              <label className="block">
+                <span className="text-xs text-muted-foreground">都道府県・市区町村</span>
+                <input
+                  value={addressPrefix}
+                  onChange={(e) => setAddressPrefix(e.target.value)}
+                  className="mt-1 h-11 w-full rounded-lg border px-3"
+                  placeholder="山口県山口市〇〇"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs text-muted-foreground">番地・建物名</span>
+                <input
+                  value={addressDetail}
+                  onChange={(e) => setAddressDetail(e.target.value)}
+                  className="mt-1 h-11 w-full rounded-lg border px-3"
+                  placeholder="1-2-3 〇〇マンション101"
+                />
+              </label>
+            </div>
             <label className="block text-sm">
               <span className="text-muted-foreground">生年月日</span>
-              <input
-                type="date"
-                value={birthDate}
-                onChange={(e) => setBirthDate(e.target.value)}
-                className="mt-1 h-11 w-full rounded-lg border px-3"
-              />
+              <div className="mt-1 grid grid-cols-3 gap-2">
+                <select
+                  value={birthYear}
+                  onChange={(e) => setBirthYear(e.target.value)}
+                  className="h-11 w-full rounded-lg border px-2"
+                >
+                  <option value="">年</option>
+                  {BIRTH_YEARS.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={birthMonth}
+                  onChange={(e) => setBirthMonth(e.target.value)}
+                  className="h-11 w-full rounded-lg border px-2"
+                >
+                  <option value="">月</option>
+                  {MONTHS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={birthDay}
+                  onChange={(e) => setBirthDay(e.target.value)}
+                  className="h-11 w-full rounded-lg border px-2"
+                >
+                  <option value="">日</option>
+                  {dayOptions.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </label>
             <p className="text-xs text-muted-foreground">古物営業法に基づく本人確認のため、住所・職業・生年月日の入力をお願いしています。</p>
             <button
