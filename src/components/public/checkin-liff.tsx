@@ -21,8 +21,9 @@ type Stage = 'loading' | 'ready' | 'submitting' | 'kyc' | 'done' | 'error'
 
 /**
  * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節、2026-12-03 本人確認の事前eKYC追加）。
- * QR から開くと LINE ログイン → 氏名・電話番号・職業を入れて送信 → そのまま
+ * QR から開くと LINE ログイン → 氏名・電話番号・職業・住所・生年月日を入れて送信 → そのまま
  * 本人確認（eKYC。通販と同じ画面・仕組みを店舗専用チャンネルで流用）まで一続きで済ませる。
+ * 住所・生年月日はOCRに頼らず、ここで直接入力してもらう（2026-12-03 決定。eKYCは書類との照合だけに使う）。
  * 同じLINEアカウント・同じ氏名で過去に承認済みのeKYCがあれば、書類の再撮影なしで引き継ぐ。
  * 持込商品は受付でスタッフが入力するので、ここでは聞かない（2026-12-03 決定）。
  * 受付番号の控え（紙）はスタッフ側のPOSで印刷するので、ここでは番号の案内だけ出す。
@@ -33,6 +34,8 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [occupation, setOccupation] = useState('')
+  const [address, setAddress] = useState('')
+  const [birthDate, setBirthDate] = useState('')
   const [idToken, setIdToken] = useState<string | null>(null)
   const [orderNumber, setOrderNumber] = useState<string | null>(null)
   const [intakeNumber, setIntakeNumber] = useState<string | null>(null)
@@ -64,6 +67,8 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
             if (prior.name) setName(prior.name)
             if (prior.phone) setPhone(prior.phone)
             if (prior.occupation) setOccupation(prior.occupation)
+            if (prior.address) setAddress(prior.address)
+            if (prior.birthDate) setBirthDate(prior.birthDate)
           }
         }
         if (!cancelled) setStage('ready')
@@ -82,13 +87,13 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
   async function submit() {
     if (!window.liff) return
     const token = window.liff.getIDToken()
-    if (!token || !name.trim()) {
-      setError(!token ? 'LINEのログイン状態を確認できませんでした' : 'お名前を入力してください')
+    if (!token || !name.trim() || !address.trim() || !occupation.trim() || !birthDate) {
+      setError(!token ? 'LINEのログイン状態を確認できませんでした' : 'お名前・住所・職業・生年月日を入力してください')
       setStage('error')
       return
     }
     setStage('submitting')
-    const res = await checkinFromLine({ idToken: token, name, phone, occupation })
+    const res = await checkinFromLine({ idToken: token, name, phone, occupation, address, birthDate })
     if (res.error || !res.intakeNumber || !res.orderNumber) {
       setError(res.error ?? 'チェックインできませんでした')
       setStage('error')
@@ -149,6 +154,25 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
                 placeholder="会社員 / 学生 / 自営業 など"
               />
             </label>
+            <label className="block text-sm">
+              <span className="text-muted-foreground">住所</span>
+              <input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                className="mt-1 h-11 w-full rounded-lg border px-3"
+                placeholder="山口県山口市〇〇1-2-3"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="text-muted-foreground">生年月日</span>
+              <input
+                type="date"
+                value={birthDate}
+                onChange={(e) => setBirthDate(e.target.value)}
+                className="mt-1 h-11 w-full rounded-lg border px-3"
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">古物営業法に基づく本人確認のため、住所・職業・生年月日の入力をお願いしています。</p>
             <button
               type="button"
               onClick={submit}

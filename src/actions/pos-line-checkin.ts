@@ -16,7 +16,7 @@ import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
 import { verifyLiffIdToken } from '@/lib/line-store'
 import { findApprovedKyc } from '@/lib/kyc/shared-approval'
-import { intakeNumberFromOrderNumber, normalizePhone } from '@/lib/pos-buyback'
+import { calcAge, intakeNumberFromOrderNumber, isMinor, normalizePhone } from '@/lib/pos-buyback'
 
 type ActionResult<T = { ok?: true }> = ({ error: string } & Partial<T>) | ({ error?: undefined } & T)
 
@@ -25,11 +25,16 @@ const checkinSchema = z.object({
   name: z.string().trim().max(100).optional().default(''),
   phone: z.string().trim().max(30).optional().default(''),
   occupation: z.string().trim().max(100).optional().default(''),
+  // 古物営業法15条・施行規則15条で必須。eKYC（OCR）に任せず、まずお客様に直接入力してもらう（2026-12-03 決定）
+  address: z.string().trim().max(300),
+  birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '生年月日を入力してください'),
 })
 export type CheckinFromLineInput = z.input<typeof checkinSchema>
 
-/** 前回チェックインした客なら、名前・電話番号・職業を呼び出して画面にあらかじめ入れておく（2026-12-03 追加） */
-export async function lookupStoreCustomerByLiff(idToken: string): Promise<{ name: string; phone: string; occupation: string } | null> {
+/** 前回チェックインした客なら、名前・電話番号・職業・住所・生年月日を呼び出して画面にあらかじめ入れておく（2026-12-03 追加） */
+export async function lookupStoreCustomerByLiff(
+  idToken: string
+): Promise<{ name: string; phone: string; occupation: string; address: string; birthDate: string } | null> {
   const tenant = await getTenant()
   if (!tenant || !isStoreMode(tenant.mode) || !tenant.line_login_channel_id) return null
   const verified = await verifyLiffIdToken(idToken, tenant.line_login_channel_id)
@@ -37,12 +42,18 @@ export async function lookupStoreCustomerByLiff(idToken: string): Promise<{ name
   const admin = createAdminClient()
   const { data } = await admin
     .from('store_customers')
-    .select('name, phone, occupation')
+    .select('name, phone, occupation, address, birth_date')
     .eq('tenant_id', tenant.id)
     .eq('line_user_id', verified.userId)
     .maybeSingle()
   if (!data) return null
-  return { name: data.name ?? '', phone: data.phone ?? '', occupation: data.occupation ?? '' }
+  return {
+    name: data.name ?? '',
+    phone: data.phone ?? '',
+    occupation: data.occupation ?? '',
+    address: data.address ?? '',
+    birthDate: data.birth_date ?? '',
+  }
 }
 
 export async function checkinFromLine(input: CheckinFromLineInput): Promise<ActionResult<{ orderNumber: string; intakeNumber: string }>> {
@@ -57,38 +68,37 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
   const verified = await verifyLiffIdToken(v.idToken, tenant.line_login_channel_id)
   if (!verified) return { error: 'LINEの認証を確認できませんでした。もう一度開き直してください' }
 
-  const admin = createAdminClient()
   const name = (v.name || verified.name || '').normalize('NFKC').trim()
   const phone = v.phone ? v.phone.normalize('NFKC').trim() : ''
-  const occupation = v.occupation ? v.occupation.normalize('NFKC').trim() : ''
+  const occupation = v.occupation.normalize('NFKC').trim()
+  const address = v.address.normalize('NFKC').trim()
+  if (!name) return { error: 'お名前を入力してください' }
+  if (!address) return { error: '住所を入力してください' }
+  if (!occupation) return { error: '職業を入力してください' }
+  const age = calcAge(v.birthDate)
+  if (age === null) return { error: '生年月日を確認してください' }
+  // LINE事前チェックインは18歳以上のみ（山口県青少年健全育成条例。未成年は保護者同席の上で来店時に対応）
+  if (isMinor(age)) return { error: '18歳未満の方はLINEでの事前チェックインをご利用いただけません。ご来店時にスタッフへお声がけください' }
+
+  const admin = createAdminClient()
 
   // 同じ LINE アカウントの前回の客を探す。無ければ新規に作る
   const { data: existing } = await admin
     .from('store_customers')
-    .select('id, name, phone, occupation')
+    .select('id')
     .eq('tenant_id', tenant.id)
     .eq('line_user_id', verified.userId)
     .maybeSingle()
 
   let customerId: string
+  const customerFields = { name, phone: phone ? normalizePhone(phone) : null, occupation, address, birth_date: v.birthDate }
   if (existing) {
     customerId = existing.id
-    // 今回入れていれば、空だった項目だけ補う
-    const patch: Record<string, string> = {}
-    if (name && !existing.name) patch.name = name
-    if (phone && !existing.phone) patch.phone = phone
-    if (occupation && !existing.occupation) patch.occupation = occupation
-    if (Object.keys(patch).length > 0) await admin.from('store_customers').update(patch).eq('tenant_id', tenant.id).eq('id', customerId)
+    await admin.from('store_customers').update(customerFields).eq('tenant_id', tenant.id).eq('id', customerId)
   } else {
     const { data: created, error: insertError } = await admin
       .from('store_customers')
-      .insert({
-        tenant_id: tenant.id,
-        name: name || 'LINEのお客様',
-        phone: phone ? normalizePhone(phone) : null,
-        occupation: occupation || null,
-        line_user_id: verified.userId,
-      })
+      .insert({ tenant_id: tenant.id, line_user_id: verified.userId, ...customerFields })
       .select('id')
       .single()
     if (insertError || !created) return { error: '受付を作れませんでした。もう一度お試しください' }
@@ -101,10 +111,13 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
       tenant_id: tenant.id,
       channel: 'store',
       status: '申込',
-      customer_name: name || 'LINEのお客様',
+      customer_name: name,
       customer_phone: phone || null,
       customer_email: null,
       customer_id: null,
+      customer_address: address,
+      customer_birth_date: v.birthDate,
+      customer_occupation: occupation,
       store_customer_id: customerId,
       intake_count: null,
       intake_kind: null,
@@ -158,11 +171,9 @@ export async function reuseEkycForOrder(orderNumber: string, idToken: string, na
   const { data: order } = await admin.from('orders').select('id').eq('tenant_id', tenant.id).eq('order_number', orderNumber).eq('channel', 'store').maybeSingle()
   if (!order) return { error: '受付が見つかりません' }
 
-  const { data: full } = await admin
-    .from('kyc_requests')
-    .select('kyc_method, id_document_type, ocr_extracted_name, ocr_extracted_address, ocr_extracted_birth_date, reviewed_by')
-    .eq('id', prior.id)
-    .single()
+  // 住所・生年月日はお客様がチェックインで直接入力した store_customers の内容を使う（OCRには頼らない。2026-12-03 決定）。
+  // ここでの kyc_requests は「本人確認済み」の記録だけを引き継ぐ（身分証の種類・承認者）
+  const { data: full } = await admin.from('kyc_requests').select('kyc_method, id_document_type, reviewed_by').eq('id', prior.id).single()
   if (!full) return { error: '本人確認の記録を読み込めませんでした' }
 
   const { error: insErr } = await admin.from('kyc_requests').insert({
@@ -174,9 +185,6 @@ export async function reuseEkycForOrder(orderNumber: string, idToken: string, na
     status: 'approved',
     kyc_method: full.kyc_method,
     id_document_type: full.id_document_type,
-    ocr_extracted_name: full.ocr_extracted_name,
-    ocr_extracted_address: full.ocr_extracted_address,
-    ocr_extracted_birth_date: full.ocr_extracted_birth_date,
     reviewed_by: full.reviewed_by,
     reviewed_at: new Date().toISOString(),
     ocr_result: { reused_from: prior.id },

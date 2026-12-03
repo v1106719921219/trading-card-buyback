@@ -145,9 +145,10 @@ function parseSignaturePng(dataUrl: string | null | undefined): string | null {
  */
 /**
  * LINEで事前に済ませたeKYC（通販と同じ仕組みを店舗専用チャンネルで利用。src/actions/kyc.ts）が承認済みなら、
- * その内容で店頭の本人確認（store_identity_checks）を自動的に作る。18歳未満（または生年月日が
- * 読み取れない）ときは安全側に倒して対面の確認に回す（2026-12-03 決定: LINE事前確認は18歳以上のみ）。
- * 必要項目（住所など）がOCRで取れていなければ何もしない（false を返すだけ。エラーにはしない）。
+ * その内容で店頭の本人確認（store_identity_checks）を自動的に作る。
+ * 住所・生年月日・氏名・職業はOCRではなく、チェックインでお客様が直接入力した store_customers の内容を使う
+ * （2026-12-03 決定: OCRの読み取り精度に頼らない。eKYCの役割は書類と本人の照合だけ）。
+ * 18歳未満（または生年月日が未入力）のときは安全側に倒して対面の確認に回す。
  */
 export async function syncIdentityFromLineKyc(orderId: string): Promise<ActionResult<{ synced: boolean }>> {
   const { user, error } = await requirePosUser()
@@ -160,7 +161,7 @@ export async function syncIdentityFromLineKyc(orderId: string): Promise<ActionRe
   const admin = createAdminClient()
   const { data: kyc } = await admin
     .from('kyc_requests')
-    .select('id, status, id_document_type, customer_name, ocr_extracted_name, ocr_extracted_address, ocr_extracted_birth_date, reviewed_by')
+    .select('id, status, id_document_type, reviewed_by')
     .eq('tenant_id', user.tenant_id)
     .eq('order_id', orderId)
     .eq('status', 'approved')
@@ -168,17 +169,22 @@ export async function syncIdentityFromLineKyc(orderId: string): Promise<ActionRe
     .limit(1)
     .maybeSingle()
   if (!kyc) return { synced: false }
+  if (!order.store_customer_id) return { synced: false }
 
-  const name = (kyc.ocr_extracted_name || kyc.customer_name || '').trim()
-  const address = (kyc.ocr_extracted_address || '').trim()
-  const birthDate = kyc.ocr_extracted_birth_date
-  if (!name || !address || !birthDate) return { synced: false }
+  const { data: customer } = await admin
+    .from('store_customers')
+    .select('name, address, birth_date, occupation')
+    .eq('tenant_id', user.tenant_id)
+    .eq('id', order.store_customer_id)
+    .maybeSingle()
+  if (!customer) return { synced: false }
+  const name = (customer.name || '').trim()
+  const address = (customer.address || '').trim()
+  const birthDate = customer.birth_date
+  const occupation = (customer.occupation || '').trim()
+  if (!name || !address || !birthDate || !occupation) return { synced: false }
   const age = calcAge(birthDate)
   if (age === null || isMinor(age)) return { synced: false }
-
-  // 職業はLINEチェックインで先に聞いている（store_customers.occupation）
-  const occupation = (order.store_customer_id ? (await admin.from('store_customers').select('occupation').eq('tenant_id', user.tenant_id).eq('id', order.store_customer_id).maybeSingle()).data?.occupation : null) ?? ''
-  if (!occupation.trim()) return { synced: false }
 
   const { error: insertError } = await admin.from('store_identity_checks').insert({
     tenant_id: user.tenant_id,
