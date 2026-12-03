@@ -11,6 +11,7 @@ import { BuySteps } from '@/components/pos/buy-steps'
 import {
   addAppraisalItem,
   createStoreIntake,
+  markTicketPrinted,
   searchStoreCustomers,
   searchStoreProducts,
   type OpenIntake,
@@ -128,9 +129,50 @@ export function IntakeScreen({
       createdAt: new Date(o.created_at),
     })
     setPrintingId(null)
-    if (!res.ok) toast.error(`受付票を印刷できませんでした: ${res.error}`)
-    else toast.success('受付票を印刷しました')
+    if (!res.ok) {
+      toast.error(`受付票を印刷できませんでした: ${res.error}`)
+      return
+    }
+    toast.success('受付票を印刷しました')
+    await markTicketPrinted(o.id)
+    router.refresh()
   }
+
+  // LINEチェックインの受付は、お客様に入力させず受付票を自動で印刷する（本人確認とチェックインを分離した方針。2026-12-03 決定）。
+  // このiPadが受付画面を開いている間、新しいLINEチェックインを見つけ次第プリンタへ送る。送信中に同じものを二重送信しないよう、
+  // 一度送った受付idはこの画面を開いている間ずっと覚えておく（印刷に失敗した時だけ再送できるよう外す）
+  const autoPrintedRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    if (!printerAddress) return
+    for (const o of intakes) {
+      if (!o.line_checkin || o.ticket_printed_at || autoPrintedRef.current.has(o.id)) continue
+      autoPrintedRef.current.add(o.id)
+      void (async () => {
+        const res = await sendIntakeTicket(printerAddress, {
+          storeName,
+          orderNumber: o.order_number,
+          intakeNumber: intakeNumberFromOrderNumber(o.order_number),
+          customerName: o.customer_name,
+          itemNames: [],
+          createdAt: new Date(o.created_at),
+        })
+        if (!res.ok) {
+          toast.error(`${o.customer_name}様の受付票を自動印刷できませんでした: ${res.error}`)
+          autoPrintedRef.current.delete(o.id)
+          return
+        }
+        toast.success(`${o.customer_name}様の受付票を自動で印刷しました`)
+        await markTicketPrinted(o.id)
+        router.refresh()
+      })()
+    }
+  }, [intakes, printerAddress, storeName, router])
+
+  // 受付画面を開いたままのiPadで、他の端末から届くLINEチェックインにも気づけるよう、一覧を定期的に読み直す
+  useEffect(() => {
+    const t = setInterval(() => router.refresh(), 10000)
+    return () => clearInterval(t)
+  }, [router])
 
   function search() {
     const q = query.trim()
@@ -388,6 +430,11 @@ export function IntakeScreen({
                     <span className="flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">
                       <MessageCircle className="h-3 w-3" />
                       LINE
+                    </span>
+                  ) : null}
+                  {o.line_checkin && printerAddress ? (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      {o.ticket_printed_at ? '受付票 印刷済み' : '受付票 印刷中…'}
                     </span>
                   ) : null}
                   <div className="flex-1 text-sm">
