@@ -15,6 +15,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
 import { verifyLiffIdToken } from '@/lib/line-store'
+import { findApprovedKyc } from '@/lib/kyc/shared-approval'
 import { intakeNumberFromOrderNumber, normalizePhone } from '@/lib/pos-buyback'
 
 type ActionResult<T = { ok?: true }> = ({ error: string } & Partial<T>) | ({ error?: undefined } & T)
@@ -105,4 +106,64 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
 
   for (const p of ['/pos/buy', '/pos/standby', '/pos/status']) revalidatePath(p)
   return { orderNumber: order.order_number, intakeNumber: intakeNumberFromOrderNumber(order.order_number) }
+}
+
+// ---------------------------------------------------------------------------
+// 過去のeKYC承認の再利用（2026-12-03 追加）
+// 同じLINEアカウント・同じ氏名で過去に承認済みのeKYCがあれば、書類の再撮影なしで今回の受付に引き継ぐ。
+// 通販側が既に持つ再照合の仕組み（src/lib/kyc/shared-approval.ts）をそのまま使う。
+// ---------------------------------------------------------------------------
+
+/** チェックイン直後に呼ぶ。過去の承認済みeKYCがあるか（あれば書類撮影の画面を飛ばせる）だけを返す */
+export async function checkPriorEkyc(idToken: string, name: string): Promise<{ verified: boolean }> {
+  const tenant = await getTenant()
+  if (!tenant || !isStoreMode(tenant.mode) || !tenant.line_login_channel_id) return { verified: false }
+  const { verifyLineIdToken } = await import('@/lib/line-verify')
+  const verified = await verifyLineIdToken(idToken, tenant.line_login_channel_id)
+  if (!verified?.userId || !name.trim()) return { verified: false }
+  const admin = createAdminClient()
+  const prior = await findApprovedKyc(admin, tenant.id, verified.userId, name)
+  return { verified: !!prior }
+}
+
+/** 過去の承認済みeKYCの内容を、今回の受付（order）に紐づく新しいkyc_requests行として複製する */
+export async function reuseEkycForOrder(orderNumber: string, idToken: string, name: string): Promise<ActionResult<{ reused: boolean }>> {
+  const tenant = await getTenant()
+  if (!tenant || !isStoreMode(tenant.mode) || !tenant.line_login_channel_id) return { error: '準備中です' }
+  const { verifyLineIdToken } = await import('@/lib/line-verify')
+  const verified = await verifyLineIdToken(idToken, tenant.line_login_channel_id)
+  if (!verified?.userId) return { error: '本人確認ができませんでした' }
+
+  const admin = createAdminClient()
+  const prior = await findApprovedKyc(admin, tenant.id, verified.userId, name)
+  if (!prior) return { error: '過去の本人確認が見つかりませんでした' }
+
+  const { data: order } = await admin.from('orders').select('id').eq('tenant_id', tenant.id).eq('order_number', orderNumber).eq('channel', 'store').maybeSingle()
+  if (!order) return { error: '受付が見つかりません' }
+
+  const { data: full } = await admin
+    .from('kyc_requests')
+    .select('kyc_method, id_document_type, ocr_extracted_name, ocr_extracted_address, ocr_extracted_birth_date, reviewed_by')
+    .eq('id', prior.id)
+    .single()
+  if (!full) return { error: '本人確認の記録を読み込めませんでした' }
+
+  const { error: insErr } = await admin.from('kyc_requests').insert({
+    tenant_id: tenant.id,
+    order_id: order.id,
+    line_user_id: verified.userId,
+    customer_name: name,
+    customer_email: null,
+    status: 'approved',
+    kyc_method: full.kyc_method,
+    id_document_type: full.id_document_type,
+    ocr_extracted_name: full.ocr_extracted_name,
+    ocr_extracted_address: full.ocr_extracted_address,
+    ocr_extracted_birth_date: full.ocr_extracted_birth_date,
+    reviewed_by: full.reviewed_by,
+    reviewed_at: new Date().toISOString(),
+    ocr_result: { reused_from: prior.id },
+  })
+  if (insErr) return { error: '本人確認の引き継ぎに失敗しました' }
+  return { reused: true }
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Script from 'next/script'
-import { checkinFromLine } from '@/actions/pos-line-checkin'
+import { checkPriorEkyc, checkinFromLine, reuseEkycForOrder } from '@/actions/pos-line-checkin'
 import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
 
 declare global {
@@ -23,6 +23,7 @@ type Stage = 'loading' | 'ready' | 'submitting' | 'kyc' | 'done' | 'error'
  * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節、2026-12-03 本人確認の事前eKYC追加）。
  * QR から開くと LINE ログイン → 氏名・電話番号・職業を入れて送信 → そのまま
  * 本人確認（eKYC。通販と同じ画面・仕組みを店舗専用チャンネルで流用）まで一続きで済ませる。
+ * 同じLINEアカウント・同じ氏名で過去に承認済みのeKYCがあれば、書類の再撮影なしで引き継ぐ。
  * 持込商品は受付でスタッフが入力するので、ここでは聞かない（2026-12-03 決定）。
  * 受付番号の控え（紙）はスタッフ側のPOSで印刷するので、ここでは番号の案内だけ出す。
  */
@@ -86,6 +87,16 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
     setIdToken(token)
     setOrderNumber(res.orderNumber)
     setIntakeNumber(res.intakeNumber)
+
+    // 過去に承認済みのeKYCがあれば、書類の再撮影なしでそのまま引き継ぐ
+    const prior = await checkPriorEkyc(token, name)
+    if (prior.verified) {
+      const reused = await reuseEkycForOrder(res.orderNumber, token, name)
+      if (reused.reused) {
+        setStage('done')
+        return
+      }
+    }
     setStage('kyc')
   }
 
