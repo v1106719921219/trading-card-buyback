@@ -22,10 +22,7 @@ import { getInspectorOptions } from '@/actions/inspection'
 import { sanitizeImage } from '@/lib/safe-image'
 import { jstToday } from '@/lib/payment-display'
 import { generateAgreementPdf, generateReceiptPdf } from '@/lib/pos-pdf'
-import { pushApprovalRequest, pushStoreMessage } from '@/lib/line-store'
-import { getTenant } from '@/lib/tenant'
-import { isStoreMode } from '@/lib/store-mode'
-import { hasOrderAccess } from '@/lib/order-access'
+import { pushApprovalRequest } from '@/lib/line-store'
 import {
   IDENTITY_DOCUMENT_TYPES,
   buildAgreementSnapshot,
@@ -145,7 +142,7 @@ function parseSignaturePng(dataUrl: string | null | undefined): string | null {
  * 再入力したときは前の記録を取消にして新しい行を足す。
  */
 export async function saveIdentityCheck(orderId: string, input: IdentityInput): Promise<ActionResult<{ minor?: boolean; age?: number }>> {
-  const { user, tenant, error } = await requirePosUser()
+  const { user, error } = await requirePosUser()
   if (error || !user) return { error }
   const parsed = identitySchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? '入力内容を確認してください' }
@@ -277,15 +274,6 @@ export async function saveIdentityCheck(orderId: string, input: IdentityInput): 
     if (uploaded.length) await admin.storage.from(BUCKET).remove(uploaded).catch(() => {})
     return { error: e instanceof Error ? e.message : '本人確認を保存できませんでした' }
   }
-  // 本人確認が終わって初めて署名リンクを送る（査定確定の時点ではまだ内容を確認できないため。2026-12-04 修正）
-  if (order.line_push_user_id) {
-    const signUrl = `https://${tenant.slug}.kaitorisquare.com/sign?order=${encodeURIComponent(order.order_number)}`
-    pushStoreMessage(
-      tenant,
-      order.line_push_user_id,
-      `本人確認ありがとうございました。内容のご確認・署名はこちらからお願いします。\n${signUrl}`
-    ).catch(() => {})
-  }
   for (const p of posPaths(orderId)) revalidatePath(p)
   return { age }
 }
@@ -357,133 +345,6 @@ export async function signAgreement(orderId: string, signatureDataUrl: string): 
     return { error: sanitizeError(insErr ?? new Error('insert failed')) }
   }
   for (const p of posPaths(orderId)) revalidatePath(p)
-  return { agreementId: data.id }
-}
-
-// ---------------------------------------------------------------------------
-// LINEでの署名同意（2026-12-03 決定: 査定確定後に通知してLINEで署名）
-// 呼び出し元はスタッフではなく客（LIFF 経由）。hasOrderAccess で注文の持ち主であることを確かめる。
-// ---------------------------------------------------------------------------
-
-async function loadLineSigningOrder(tenantId: string, orderNumber: string) {
-  const admin = createAdminClient()
-  const { data: order } = await admin
-    .from('orders')
-    .select('id, order_number, status')
-    .eq('tenant_id', tenantId)
-    .eq('order_number', orderNumber)
-    .eq('channel', 'store')
-    .maybeSingle()
-  if (!order) return { order: null, items: [] as OrderItem[] }
-  const { data: items } = await admin.from('order_items').select('*').eq('tenant_id', tenantId).eq('order_id', order.id)
-  return { order, items: (items ?? []) as OrderItem[] }
-}
-
-export async function getLineSigningInfo(orderNumber: string, idToken: string): Promise<ActionResult<{
-  storeName: string
-  intakeNumber: string
-  customerName: string
-  items: { product_name: string; quantity: number; unit_price: number }[]
-  total: number
-  alreadySigned: boolean
-}>> {
-  const tenant = await getTenant()
-  if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗では利用できません' }
-  if (!tenant.line_login_channel_id) return { error: '準備中です' }
-  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_login_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
-
-  const { order, items } = await loadLineSigningOrder(tenant.id, orderNumber)
-  if (!order) return { error: '受付が見つかりません' }
-  if (order.status !== '検品完了') return { error: 'まだ査定が確定していません。しばらくしてからもう一度お試しください' }
-  const identity = await loadActiveIdentity(tenant.id, order.id)
-  if (!identity) return { error: '先に本人確認が必要です。スタッフにお伝えください' }
-  const existing = await loadActiveAgreement(tenant.id, order.id)
-  const { total } = sumAppraisal(items)
-
-  return {
-    storeName: resolveReceiptHeader(tenant).store_name,
-    intakeNumber: intakeNumberFromOrderNumber(order.order_number),
-    customerName: identity.name,
-    items: items.map((i) => ({ product_name: i.product_name, quantity: i.quantity, unit_price: i.unit_price })),
-    total,
-    alreadySigned: !!existing,
-  }
-}
-
-export async function signAgreementFromLine(orderNumber: string, idToken: string, signatureDataUrl: string): Promise<ActionResult<{ agreementId: string }>> {
-  const tenant = await getTenant()
-  if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗では利用できません' }
-  if (!tenant.line_login_channel_id) return { error: '準備中です' }
-  if (!(await hasOrderAccess(tenant.id, orderNumber, idToken, tenant.line_login_channel_id))) return { error: '本人確認ができませんでした。もう一度LINEから開き直してください' }
-
-  const { order, items } = await loadLineSigningOrder(tenant.id, orderNumber)
-  if (!order) return { error: '受付が見つかりません' }
-  if (order.status !== '検品完了') return { error: 'まだ査定が確定していません' }
-  if (items.length === 0) return { error: '明細がありません' }
-  const identity = await loadActiveIdentity(tenant.id, order.id)
-  if (!identity) return { error: '先に本人確認が必要です。スタッフにお伝えください' }
-  const existing = await loadActiveAgreement(tenant.id, order.id)
-  if (existing) return { agreementId: existing.id }
-
-  const prefix = 'data:image/png;base64,'
-  if (typeof signatureDataUrl !== 'string' || !signatureDataUrl.startsWith(prefix)) return { error: '署名が必要です' }
-  const base64 = signatureDataUrl.slice(prefix.length)
-  if (base64.length < 500 || base64.length > 700_000 || !/^[A-Za-z0-9+/=]+$/.test(base64)) return { error: '署名画像を読み取れませんでした。書き直してください' }
-
-  const snapshot: AgreementSnapshot = buildAgreementSnapshot({
-    orderNumber: order.order_number,
-    store: resolveReceiptHeader(tenant),
-    identity,
-    items,
-    // 対面の立会ではないので、誰が店頭で確認したかではなく経路を記録する
-    witnessedByName: 'LINE（お客様ご自身の署名。立会スタッフなし）',
-  })
-  const signedAt = new Date().toISOString()
-  const admin = createAdminClient()
-  const stamp = randomUUID()
-  const sigPath = `${tenant.id}/${order.id}/signature-${stamp}.png`
-  const pdfPath = `${tenant.id}/${order.id}/agreement-${stamp}.pdf`
-  const sigUpload = await admin.storage.from(BUCKET).upload(sigPath, Buffer.from(base64, 'base64'), { contentType: 'image/png', upsert: false })
-  if (sigUpload.error) return { error: '署名の保存に失敗しました。通信環境を確認して再度お試しください' }
-  let pdfSaved = false
-  try {
-    let guardianSignature: string | null = null
-    if (identity.guardian_signature_path) {
-      const g = await admin.storage.from(BUCKET).download(identity.guardian_signature_path)
-      if (!g.error && g.data) guardianSignature = Buffer.from(await g.data.arrayBuffer()).toString('base64')
-    }
-    const pdf = await generateAgreementPdf(snapshot, base64, signedAt, guardianSignature)
-    const pdfUpload = await admin.storage.from(BUCKET).upload(pdfPath, pdf, { contentType: 'application/pdf', upsert: false })
-    pdfSaved = !pdfUpload.error
-  } catch {
-    pdfSaved = false
-  }
-  const { data, error: insErr } = await admin
-    .from('store_agreements')
-    .insert({
-      tenant_id: tenant.id,
-      order_id: order.id,
-      template_version: snapshot.template_version,
-      content_snapshot: snapshot,
-      signature_path: sigPath,
-      pdf_path: pdfSaved ? pdfPath : null,
-      signed_at: signedAt,
-      witnessed_by: null,
-    })
-    .select('id')
-    .single()
-  if (insErr || !data) {
-    await admin.storage.from(BUCKET).remove([sigPath, pdfPath]).catch(() => {})
-    return { error: sanitizeError(insErr ?? new Error('insert failed')) }
-  }
-  await admin.from('security_audit_events').insert({
-    tenant_id: tenant.id,
-    actor_id: null,
-    action: 'line_agreement_signed',
-    record_id: order.id,
-    details: { source: 'line' },
-  })
-  for (const p of posPaths(order.id)) revalidatePath(p)
   return { agreementId: data.id }
 }
 

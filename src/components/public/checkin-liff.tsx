@@ -186,7 +186,7 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
           <div className="w-full space-y-4 rounded-2xl border bg-card p-5 text-left">
             <h2 className="text-center font-bold">買取のチェックイン</h2>
             <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-              本人確認済みです。前回の内容でチェックインできます。
+              前回の内容でチェックインできます。住所や職業が変わった場合は下の「情報を修正する」からご変更ください。
             </div>
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between gap-3">
@@ -220,7 +220,7 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
               disabled={submitting}
               className="w-full text-center text-sm text-muted-foreground underline disabled:opacity-60"
             >
-              情報を変更する
+              住所・職業・生年月日などを修正する
             </button>
           </div>
         ) : null}
