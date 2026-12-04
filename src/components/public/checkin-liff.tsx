@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Script from 'next/script'
-import { checkPriorEkyc, checkinFromLine, lookupAddressByZipcode, lookupStoreCustomerByLiff, reuseEkycForOrder } from '@/actions/pos-line-checkin'
-import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
+import { checkinFromLine, lookupAddressByZipcode, lookupStoreCustomerByLiff } from '@/actions/pos-line-checkin'
 import { OCCUPATIONS } from '@/lib/constants'
 
 const OCCUPATION_PRESETS = OCCUPATIONS.slice(0, -1)
@@ -20,15 +19,15 @@ declare global {
   }
 }
 
-// 'quick': 本人確認済みのリピーターは、前回の内容を見せて1タップでチェックインできる（2026-12-03 追加）
-type Stage = 'loading' | 'ready' | 'quick' | 'kyc' | 'done' | 'error'
+// 'quick': 前回の内容が揃っているリピーターは、入力させず1タップでチェックインできる（2026-12-03 追加）
+type Stage = 'loading' | 'ready' | 'quick' | 'done' | 'error'
 
 /**
- * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節、2026-12-03 本人確認の事前eKYC追加）。
- * QR から開くと LINE ログイン → 氏名・電話番号・職業・住所・生年月日を入れて送信 → そのまま
- * 本人確認（eKYC。通販と同じ画面・仕組みを店舗専用チャンネルで流用）まで一続きで済ませる。
- * 住所・生年月日はOCRに頼らず、ここで直接入力してもらう（2026-12-03 決定。eKYCは書類との照合だけに使う）。
- * 同じLINEアカウント・同じ氏名で過去に承認済みのeKYCがあれば、書類の再撮影なしで引き継ぐ。
+ * 店舗専用 LINE の LIFF チェックイン画面（docs/pos/design.md 6.3 節）。
+ * QR から開くと LINE ログイン → 氏名・電話番号・職業・住所・生年月日を入れて送信するとチェックインが完了する。
+ * 本人確認は来店時にスタッフが実物の書類を目視確認する（対面取引のため）。LINEでの事前eKYCは行わない
+ * （2026-12-04 決定。対面取引の本人確認としての役割は無いため、撮影・審査の仕組みごと廃止した）。
+ * 同じLINEアカウントで前回の内容が揃っていれば、次回以降は入力させず1タップでチェックインできる。
  * 持込商品は受付でスタッフが入力するので、ここでは聞かない（2026-12-03 決定）。
  * 受付番号の控え（紙）はスタッフ側のPOSで印刷するので、ここでは番号の案内だけ出す。
  */
@@ -55,8 +54,6 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
   const [birthYear, setBirthYear] = useState('')
   const [birthMonth, setBirthMonth] = useState('')
   const [birthDay, setBirthDay] = useState('')
-  const [idToken, setIdToken] = useState<string | null>(null)
-  const [orderNumber, setOrderNumber] = useState<string | null>(null)
   const [intakeNumber, setIntakeNumber] = useState<string | null>(null)
   const [sdkLoaded, setSdkLoaded] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -136,14 +133,11 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
             }
             priorComplete = !!(prior.name && prior.occupation && prior.address && prior.birthDate)
           }
-          // 本人確認とチェックインは別の処理（2026-12-03 決定）。必要項目が前回の内容で揃っていて、かつ
-          // 過去に承認済みのeKYCがあるリピーターは、入力フォームを出さず1タップでチェックインできるようにする
-          if (!cancelled && priorComplete && prior?.name) {
-            const ekyc = await checkPriorEkyc(token, prior.name)
-            if (!cancelled && ekyc.verified) {
-              setStage('quick')
-              return
-            }
+          // 必要項目が前回の内容で揃っているリピーターは、入力フォームを出さず1タップでチェックインできるようにする
+          // （本人確認は来店時にスタッフが対面で行うので、ここでの確認は不要。2026-12-04 決定）
+          if (!cancelled && priorComplete) {
+            setStage('quick')
+            return
           }
         }
         if (!cancelled) setStage('ready')
@@ -175,22 +169,9 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
       setStage('error')
       return
     }
-    setIdToken(token)
-    setOrderNumber(res.orderNumber)
     setIntakeNumber(res.intakeNumber)
-
-    // 過去に承認済みのeKYCがあれば、書類の再撮影なしでそのまま引き継ぐ
-    const prior = await checkPriorEkyc(token, name)
-    if (prior.verified) {
-      const reused = await reuseEkycForOrder(res.orderNumber, token, name)
-      if (reused.reused) {
-        setSubmitting(false)
-        setStage('done')
-        return
-      }
-    }
     setSubmitting(false)
-    setStage('kyc')
+    setStage('done')
   }
 
   return (
@@ -373,17 +354,8 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
               disabled={submitting}
               className="h-12 w-full rounded-xl bg-primary text-base font-bold text-primary-foreground disabled:opacity-60"
             >
-              {submitting ? '送信中…' : 'チェックインして本人確認へ進む'}
+              {submitting ? '送信中…' : 'チェックインする'}
             </button>
-          </div>
-        ) : null}
-
-        {stage === 'kyc' && orderNumber && idToken ? (
-          <div className="w-full">
-            <div className="mb-4 rounded-xl border bg-muted/30 p-3 text-sm">
-              受付番号 <span className="font-bold tabular-nums">{intakeNumber}</span> を発行しました。続けて本人確認をお願いします。
-            </div>
-            <KycFlow orderNumber={orderNumber} initialName={name} lineIdToken={idToken} onComplete={() => setStage('done')} />
           </div>
         ) : null}
 
@@ -391,7 +363,7 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
           <div className="w-full rounded-2xl border bg-card p-6">
             <p className="text-sm text-muted-foreground">受付番号</p>
             <p className="mt-1 text-4xl font-bold tabular-nums">{intakeNumber}</p>
-            <p className="mt-4 text-sm">本人確認を受け付けました。商品とこの画面をスタッフにお見せください。順番にご案内します。</p>
+            <p className="mt-4 text-sm">チェックインが完了しました。商品とこの画面をスタッフにお見せください。順番にご案内します。</p>
           </div>
         ) : null}
 

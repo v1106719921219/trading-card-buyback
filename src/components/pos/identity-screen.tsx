@@ -74,7 +74,8 @@ export function IdentityScreen({
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const src = existing ?? customer
-  const [method, setMethod] = useState<IdentityMethod>(existing?.method ?? 'id_document')
+  // 本人確認書類の提示のみに統一（2026-12-04 決定）。既存の手書き記録を開いたときだけ、その内容で表示を保つ
+  const [method] = useState<IdentityMethod>(existing?.method ?? 'id_document')
   const [docType, setDocType] = useState<string>(existing?.document_type ?? 'drivers_license')
   const [name, setName] = useState(src?.name ?? (order.customer_name !== '店頭のお客様' ? order.customer_name : ''))
   const [address, setAddress] = useState(src?.address ?? '')
@@ -206,10 +207,6 @@ export function IdentityScreen({
 
           <section className="rounded-2xl border bg-card p-4">
             <h2 className="mb-3 font-bold">確認方法</h2>
-            <div className="flex flex-wrap gap-2">
-              <Chip active={method === 'id_document'} onClick={() => setMethod('id_document')} label="本人確認書類の提示" />
-              <Chip active={method === 'handwritten'} onClick={() => setMethod('handwritten')} label="書類なし（面前で手書き）" />
-            </div>
             {method === 'id_document' ? (
               <>
                 <div className="mt-4 flex flex-wrap gap-2">

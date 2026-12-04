@@ -13,7 +13,6 @@ import {
   LogOut,
   Package,
   Settings,
-  ShieldCheck,
   ShoppingCart,
   Tags,
   Users,
@@ -51,7 +50,6 @@ const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/history', label: '履歴', icon: History },
   { href: '/pos/analytics', label: '分析', icon: BarChart3, figures: true },
   { href: '/pos/ledger', label: '台帳', icon: BookOpen },
-  { href: '/pos/ekyc', label: '本人確認', icon: ShieldCheck },
   { href: '/pos/staff', label: 'スタッフ', icon: Users, adminOnly: true },
   { href: '/pos/settings', label: '設定', icon: Settings },
 ]

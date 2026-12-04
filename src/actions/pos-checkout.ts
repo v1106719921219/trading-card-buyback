@@ -23,7 +23,6 @@ import { sanitizeImage } from '@/lib/safe-image'
 import { jstToday } from '@/lib/payment-display'
 import { generateAgreementPdf, generateReceiptPdf } from '@/lib/pos-pdf'
 import { pushApprovalRequest, pushStoreMessage } from '@/lib/line-store'
-import { ID_DOCUMENT_TYPE_LABELS } from '@/types/kyc'
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
 import { hasOrderAccess } from '@/lib/order-access'
@@ -140,90 +139,11 @@ function parseSignaturePng(dataUrl: string | null | undefined): string | null {
 }
 
 /**
- * 本人確認を保存する。18 歳未満は保護者（親権者）の同席と同意署名がなければ保存できない（山口県青少年健全育成条例 10 条）。
+ * 本人確認を保存する。対面取引のため、スタッフが実物の書類をその場で目視確認して記録する
+ * （2026-12-04 決定: LINEでの事前eKYCからの自動引き継ぎは廃止。対面確認のみ）。
+ * 18 歳未満は保護者（親権者）の同席と同意署名がなければ保存できない（山口県青少年健全育成条例 10 条）。
  * 再入力したときは前の記録を取消にして新しい行を足す。
  */
-/**
- * LINEで事前に済ませたeKYC（通販と同じ仕組みを店舗専用チャンネルで利用。src/actions/kyc.ts）が承認済みなら、
- * その内容で店頭の本人確認（store_identity_checks）を自動的に作る。
- * 住所・生年月日・氏名・職業はOCRではなく、チェックインでお客様が直接入力した store_customers の内容を使う
- * （2026-12-03 決定: OCRの読み取り精度に頼らない。eKYCの役割は書類と本人の照合だけ）。
- * 18歳未満（または生年月日が未入力）のときは安全側に倒して対面の確認に回す。
- */
-export async function syncIdentityFromLineKyc(orderId: string): Promise<ActionResult<{ synced: boolean }>> {
-  const { user, error } = await requirePosUser()
-  if (error || !user) return { error }
-  const { order, error: orderError } = await loadStoreOrder(user.tenant_id, orderId)
-  if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
-  const existingIdentity = await loadActiveIdentity(user.tenant_id, orderId)
-  if (existingIdentity) return { synced: false }
-
-  const admin = createAdminClient()
-  const { data: kyc } = await admin
-    .from('kyc_requests')
-    .select('id, status, id_document_type, reviewed_by')
-    .eq('tenant_id', user.tenant_id)
-    .eq('order_id', orderId)
-    .eq('status', 'approved')
-    .order('reviewed_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (!kyc) return { synced: false }
-  if (!order.store_customer_id) return { synced: false }
-
-  const { data: customer } = await admin
-    .from('store_customers')
-    .select('name, address, birth_date, occupation')
-    .eq('tenant_id', user.tenant_id)
-    .eq('id', order.store_customer_id)
-    .maybeSingle()
-  if (!customer) return { synced: false }
-  const name = (customer.name || '').trim()
-  const address = (customer.address || '').trim()
-  const birthDate = customer.birth_date
-  const occupation = (customer.occupation || '').trim()
-  if (!name || !address || !birthDate || !occupation) return { synced: false }
-  const age = calcAge(birthDate)
-  if (age === null || isMinor(age)) return { synced: false }
-
-  const { error: insertError } = await admin.from('store_identity_checks').insert({
-    tenant_id: user.tenant_id,
-    order_id: orderId,
-    customer_id: order.store_customer_id,
-    method: 'id_document',
-    document_type: kyc.id_document_type,
-    name,
-    address,
-    birth_date: birthDate,
-    occupation: occupation.trim(),
-    age_at_check: age,
-    verified_by: kyc.reviewed_by,
-  })
-  if (insertError) return { error: sanitizeError(insertError) }
-
-  await admin
-    .from('orders')
-    .update({
-      customer_name: name,
-      customer_address: address,
-      customer_birth_date: birthDate,
-      customer_occupation: occupation.trim(),
-      customer_identity_method: `LINE事前確認（${ID_DOCUMENT_TYPE_LABELS[kyc.id_document_type as keyof typeof ID_DOCUMENT_TYPE_LABELS] ?? kyc.id_document_type}）`,
-      identity_verified_at: new Date().toISOString(),
-    })
-    .eq('tenant_id', user.tenant_id)
-    .eq('id', orderId)
-  await admin.from('security_audit_events').insert({
-    tenant_id: user.tenant_id,
-    actor_id: user.id,
-    action: 'store_identity_checked',
-    record_id: orderId,
-    details: { method: 'id_document', document_type: kyc.id_document_type, age, source: 'line_kyc', kyc_request_id: kyc.id },
-  })
-  for (const p of posPaths(orderId)) revalidatePath(p)
-  return { synced: true }
-}
-
 export async function saveIdentityCheck(orderId: string, input: IdentityInput): Promise<ActionResult<{ minor?: boolean; age?: number }>> {
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }

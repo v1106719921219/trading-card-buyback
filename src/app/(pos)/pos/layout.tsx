@@ -68,14 +68,12 @@ export default async function PosLayout({ children }: { children: React.ReactNod
   const operatorName = await getCurrentOperatorName(tenant.id)
   // 名前確認待ちの在庫（支払い済みの買取から出た、確認前の追加申請）の件数を、左メニューの「在庫」に出す（承認できる admin / manager にだけ）
   const heldRequests = ['admin', 'manager'].includes(profile.role) ? await countHeldRequests(tenant.id) : 0
-  // LINEで事前eKYCが提出され、まだ承認・否認されていない件数（審査中）。staff も承認できるので全員に出す
-  const { count: pendingEkyc } = await supabase.from('kyc_requests').select('id', { count: 'exact', head: true }).eq('status', 'processing')
   return (
     <PosShell
       profile={profile as Profile}
       tenantName={tenant.name}
       operatorName={operatorName}
-      badges={{ '/pos/stock': heldRequests, '/pos/ekyc': pendingEkyc ?? 0 }}
+      badges={{ '/pos/stock': heldRequests }}
     >
       {children}
     </PosShell>
