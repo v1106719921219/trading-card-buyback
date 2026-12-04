@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   }
 
   const result = await updateMarketPrices()
-  // PSA10シングルは取得した最新相場の2万円未満90%・2万円以上87%に買取価格を自動追従させる
+  // PSA10シングルは取得した最新相場の93%に買取価格を自動追従させる（boost対象は受付停止中で0円）
   const reprice = await repricePsa10Products()
   // 通常シングル（30th含む）は毎日候補を自動計算して保存するが、買取価格(price)は書き換えない。
   // 管理画面「シングル相場・価格更新」で確認し、反映ボタンを押した時のみ更新される。
