@@ -15,6 +15,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
 import { verifyLiffIdToken } from '@/lib/line-store'
+import { grantOrderAccess } from '@/lib/order-access'
 import { calcAge, intakeNumberFromOrderNumber, isMinor, normalizePhone } from '@/lib/pos-buyback'
 
 type ActionResult<T = { ok?: true }> = ({ error: string } & Partial<T>) | ({ error?: undefined } & T)
@@ -148,6 +149,11 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
     .select('id, order_number')
     .single()
   if (orderError || !order) return { error: '受付を作れませんでした。スタッフにお声がけください' }
+
+  // この受付へのアクセスを、今検証済みのLINEユーザーのブラウザに紐づくCookieとして許可しておく。
+  // 査定確定〜本人確認を終えるまでに時間が経つとLIFFのIDトークンが期限切れになることがあるため、
+  // 後で署名リンク（/sign）を開くときにIDトークンへ頼らず済むようにする（2026-12-04 追加）
+  await grantOrderAccess(tenant.id, order.order_number)
 
   for (const p of ['/pos/buy', '/pos/standby', '/pos/status']) revalidatePath(p)
   return { orderNumber: order.order_number, intakeNumber: intakeNumberFromOrderNumber(order.order_number) }
