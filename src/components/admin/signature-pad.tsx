@@ -8,6 +8,8 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)
   const dirty = useRef(false)
+  // 直前の点を覚えておき、中点を使って曲線でつなぐ（指で描いたときのカクカクしたガタつきを防ぐ）
+  const last = useRef<{ x: number; y: number } | null>(null)
   const [hasInk, setHasInk] = useState(false)
 
   useEffect(() => {
@@ -19,7 +21,8 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
     canvas.height = rect.height * ratio
     const ctx = canvas.getContext('2d')!
     ctx.scale(ratio, ratio)
-    ctx.lineWidth = 2.5
+    // 指は細い線だと書きづらい（かすれて見える）ので、太め・滑らかな線にする
+    ctx.lineWidth = 3.5
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
     ctx.strokeStyle = '#1a1a1a'
@@ -37,8 +40,13 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
     drawing.current = true
     const ctx = canvasRef.current!.getContext('2d')!
     const { x, y } = pos(e)
+    last.current = { x, y }
     ctx.beginPath()
     ctx.moveTo(x, y)
+    // 1点だけ（タップしただけ）でも点が残るように、ごく短い線を描いておく
+    ctx.lineTo(x + 0.1, y + 0.1)
+    ctx.stroke()
+    dirty.current = true
   }
 
   function move(e: React.PointerEvent<HTMLCanvasElement>) {
@@ -46,14 +54,19 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
     e.preventDefault()
     const ctx = canvasRef.current!.getContext('2d')!
     const { x, y } = pos(e)
-    ctx.lineTo(x, y)
+    const prev = last.current ?? { x, y }
+    // 直前の点と今の点の中点まで、前の点を制御点にした曲線で結ぶ（指の動きが粗くても滑らかな線になる）
+    const mid = { x: (prev.x + x) / 2, y: (prev.y + y) / 2 }
+    ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y)
     ctx.stroke()
+    last.current = { x, y }
     dirty.current = true
   }
 
   function end() {
     if (!drawing.current) return
     drawing.current = false
+    last.current = null
     if (dirty.current) {
       setHasInk(true)
       onChange(canvasRef.current!.toDataURL('image/png'))
@@ -69,6 +82,7 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.restore()
     dirty.current = false
+    last.current = null
     setHasInk(false)
     onChange(null)
   }
@@ -77,7 +91,8 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
     <div className="space-y-2">
       <canvas
         ref={canvasRef}
-        className="h-40 w-full touch-none rounded-md border-2 border-dashed border-gray-400 bg-white"
+        // 指で名前を書くには縦の余白が要るので、以前より高くしてある（h-40 → h-56）
+        className="h-56 w-full touch-none rounded-md border-2 border-dashed border-gray-400 bg-white"
         onPointerDown={start}
         onPointerMove={move}
         onPointerUp={end}
