@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ArrowLeft, Banknote, MessageCircle, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import { recordStoreCashPayment, requestHighValueApproval } from '@/actions/pos-checkout'
@@ -32,7 +31,6 @@ export function PayScreen({
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [requesting, setRequesting] = useState(false)
-  const [counted, setCounted] = useState(false)
   const { count, total } = sumAppraisal(items)
   const amount = (order.inspected_total_amount ?? total) - (order.inspection_discount ?? 0)
   // 同じ内容での再送は同じ ID を使い、二重登録を防ぐ（record_order_payment は同じ ID なら重複登録しない）
@@ -120,15 +118,6 @@ export function PayScreen({
             </section>
           ) : null}
 
-          <section className="rounded-2xl border bg-card p-4">
-            <label className="flex items-start gap-3 text-sm">
-              <Checkbox checked={counted} onCheckedChange={(v) => setCounted(v === true)} className="mt-0.5" />
-              <span>
-                現金 {formatYen(amount)} を数えてお客様にお渡しし、受け取りを確認しました。
-                <span className="block text-xs text-muted-foreground">受領の署名は申込書の署名を兼ねます。</span>
-              </span>
-            </label>
-          </section>
         </div>
         <div className="min-h-[280px]">
           <SummaryPane items={items} customerLabel={`受付 ${intakeNumberFromOrderNumber(order.order_number)} ・ ${order.customer_name} 様`} />
@@ -142,7 +131,7 @@ export function PayScreen({
             署名に戻る
           </Link>
         </Button>
-        <Button type="button" onClick={submit} disabled={pending || !counted || (highValue && !approved)} className="h-12 px-6 text-base">
+        <Button type="button" onClick={submit} disabled={pending || (highValue && !approved)} className="h-12 px-6 text-base">
           <Banknote className="h-4 w-4" />
           支払いを記録して完了
         </Button>
