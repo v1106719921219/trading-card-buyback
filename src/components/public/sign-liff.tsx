@@ -18,6 +18,16 @@ declare global {
   }
 }
 
+/** IDトークンの有効期限が切れていないか見る（査定確定から時間が経って開かれた場合、LIFFが古いトークンを返すことがある） */
+function isExpired(idToken: string): boolean {
+  try {
+    const payload = JSON.parse(atob(idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    return typeof payload.exp !== 'number' || payload.exp * 1000 <= Date.now()
+  } catch {
+    return true
+  }
+}
+
 type Stage = 'loading' | 'ready' | 'submitting' | 'done' | 'error'
 
 interface SigningInfo {
@@ -52,6 +62,17 @@ export function SignLiff({ liffId, orderNumber }: { liffId: string; orderNumber:
         }
         const token = window.liff.getIDToken()
         if (!token) throw new Error('no-token')
+        // 査定確定から時間が経ってから開かれた場合、LIFFが保持している古いIDトークンが期限切れのことがある。
+        // 1回だけ画面を再読み込みしてliff.initをやり直し、新しいトークンを取り直す（2026-12-04 追加）
+        if (isExpired(token)) {
+          const key = `sign-liff-reloaded-${orderNumber}`
+          if (!sessionStorage.getItem(key)) {
+            sessionStorage.setItem(key, '1')
+            window.location.reload()
+            return
+          }
+          throw new Error('token-expired')
+        }
         const res = await getLineSigningInfo(orderNumber, token)
         if (cancelled) return
         if (res.error || !res.storeName) {
@@ -62,9 +83,13 @@ export function SignLiff({ liffId, orderNumber }: { liffId: string; orderNumber:
         setIdToken(token)
         setInfo(res as SigningInfo)
         setStage(res.alreadySigned ? 'done' : 'ready')
-      } catch {
+      } catch (e) {
         if (!cancelled) {
-          setError('LINEの初期化に失敗しました。もう一度リンクを開き直してください')
+          setError(
+            e instanceof Error && e.message === 'token-expired'
+              ? 'LINEのトーク画面に戻り、署名リンクをもう一度タップし直してください'
+              : 'LINEの初期化に失敗しました。もう一度リンクを開き直してください'
+          )
           setStage('error')
         }
       }
