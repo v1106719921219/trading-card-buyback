@@ -1,4 +1,4 @@
-import { calculatePsa10BuybackPrice, isPsa10BoostProduct } from '@/lib/psa10-price'
+import { calculatePsa10BuybackPrice } from '@/lib/psa10-price'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 /**
@@ -108,7 +108,7 @@ export async function updateMarketPrices(options: { productIds?: string[] } = {}
   return { updated, errors }
 }
 
-// PSA10シングルは相場の93%に自動追従（2026-12-04）。boost対象は受付停止中で0円固定。
+// PSA10シングルは相場の93%に自動追従（2026-12-04、boost特別枠は廃止し全品一律）。
 // 対象はPSA10サブカテゴリで既に価格が付いている（公開運用中の）商品のみ。
 // BOX等の他カテゴリや、価格0円の旧ラインナップには触らない。
 // 2026-12-03: 出品数・相場鮮度・価格帯による自動受付停止は廃止（ユーザー指示）。
@@ -137,13 +137,9 @@ export async function repricePsa10Products(): Promise<{
   let repriced = 0
   const errors: string[] = []
   for (const p of products ?? []) {
-    // boost対象は2026-12-04よりいったん受付停止（0円設定）。相場は見ない。
-    const newPrice = isPsa10BoostProduct(p.id)
-      ? 0
-      : (!Number.isFinite(p.market_price) || p.market_price == null || p.market_price <= 0)
-        ? null
-        : calculatePsa10BuybackPrice(p.market_price, p.id)
-    if (newPrice === null || newPrice === p.price) continue
+    if (!Number.isFinite(p.market_price) || p.market_price == null || p.market_price <= 0) continue
+    const newPrice = calculatePsa10BuybackPrice(p.market_price)
+    if (newPrice === p.price) continue
     const { error: updateError } = await supabase
       .from('products')
       .update({ price: newPrice, previous_price: p.price })
