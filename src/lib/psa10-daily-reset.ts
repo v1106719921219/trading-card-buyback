@@ -19,7 +19,7 @@ export function canResetPsa10Cutoff(p: ResetCandidate, now: number): boolean {
   const checked = Date.parse(p.market_price_updated_at ?? '')
   const closed = Date.parse(p.auto_closed_at ?? '')
   return p.is_active && p.price > 0 && market !== null && Number.isFinite(market)
-    && market > 0 && market < 40000
+    && market > 0
     && p.market_listing_count !== null && Number.isInteger(p.market_listing_count)
     && p.market_listing_count >= 3
     && Number.isFinite(checked) && checked <= now && now - checked <= 24 * 60 * 60 * 1000
