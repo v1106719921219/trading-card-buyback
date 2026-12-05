@@ -57,6 +57,25 @@ export const INSPECTION_STATUS_COLORS: Record<InspectionStatus, string> = {
 
 export const RETURN_STATUSES: ReturnStatus[] = ['返送待ち', '返送済']
 
+/** 検品の商品ごとの減額理由によく使う選択肢（複数選択可）。シングルとBOXで項目を分ける */
+export const INSPECTION_REDUCTION_REASONS_SINGLE: string[] = [
+  '凹み',
+  '白かけ',
+  '傷',
+  '折れ',
+  '汚れ',
+  '反り',
+  '状態相違（申告より状態が悪い）',
+]
+
+export const INSPECTION_REDUCTION_REASONS_BOX: string[] = [
+  '潰れ',
+  '穴あき',
+  'シュリンク切れ',
+  '汚れ',
+  '状態相違（申告より状態が悪い）',
+]
+
 export const RETURN_STATUS_COLORS: Record<ReturnStatus, string> = {
   '返送待ち': 'bg-orange-100 text-orange-800',
   '返送済': 'bg-green-100 text-green-800',

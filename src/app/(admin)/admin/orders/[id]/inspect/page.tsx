@@ -40,7 +40,7 @@ import { notifyReductionLine, getOrderLineDisplayName } from '@/actions/orders'
 import { reductionMessage } from '@/lib/line-messages'
 import type { Order, OrderItem, InspectionStatus } from '@/types/database'
 import { getPsaInspectionState } from '@/lib/psa-inspection-state'
-import { INSPECTION_STATUSES } from '@/lib/constants'
+import { INSPECTION_STATUSES, INSPECTION_REDUCTION_REASONS_SINGLE, INSPECTION_REDUCTION_REASONS_BOX } from '@/lib/constants'
 import { validateCostBands, itemSubtotal, bandsReduction, inspectionBaseSubtotal, inspectionNetTotal, type InspectionCostBand } from '@/lib/inspection-costs'
 
 interface InspectItem {
@@ -59,6 +59,15 @@ interface InspectItem {
   _psa?: boolean
   _addedAt?: string | null
   _costBands: InspectionCostBand[]
+  _isBox: boolean
+}
+
+const REDUCTION_REASON_SEPARATOR = '・'
+
+function toggleReductionReason(current: string, label: string): string {
+  const parts = current.split(REDUCTION_REASON_SEPARATOR).map((s) => s.trim()).filter(Boolean)
+  const next = parts.includes(label) ? parts.filter((p) => p !== label) : [...parts, label]
+  return next.join(REDUCTION_REASON_SEPARATOR)
 }
 
 export default function InspectPage() {
@@ -113,6 +122,7 @@ export default function InspectPage() {
       ((orderResult.data as Order).order_items || []).map((item) => ({
         _certs: (item.psa_cert_numbers ?? []).join("\n"),
         _psa: item.products?.subcategories?.name === "PSA10" || /PSA/i.test(item.product_name),
+        _isBox: /BOX|ボックス/i.test(item.products?.subcategories?.name ?? '') || /BOX|ボックス/i.test(item.product_name),
         id: item.id,
         product_id: item.product_id,
         product_name: item.product_name,
@@ -192,6 +202,7 @@ export default function InspectPage() {
       _isNew: true,
       _isCustom: false,
       _costBands: [],
+      _isBox: false,
     }])
   }
 
@@ -627,8 +638,26 @@ export default function InspectPage() {
                             onChange={(e) => setItems(items.map((i) => i.id === item.id ? { ...i, _costBands: i._costBands.map((b, n) => n === bandIndex ? { ...b, unit_price: Math.max(0, Number(e.target.value) || 0) } : b) } : i))} />
                         </div>
                         <div className="sm:col-span-2">
-                          <Label className="text-xs text-muted-foreground mb-1 block">減額理由</Label>
-                          <Input value={band.reason} onChange={(e) => setItems(items.map((i) => i.id === item.id ? { ...i, _costBands: i._costBands.map((b, n) => n === bandIndex ? { ...b, reason: e.target.value } : b) } : i))} />
+                          <Label className="text-xs text-muted-foreground mb-1 block">減額理由（複数選択可）</Label>
+                          <div className="flex flex-wrap gap-1 mb-1">
+                            {(item._isBox ? INSPECTION_REDUCTION_REASONS_BOX : INSPECTION_REDUCTION_REASONS_SINGLE).map((label) => {
+                              const selected = band.reason.split(REDUCTION_REASON_SEPARATOR).map((s) => s.trim()).includes(label)
+                              return (
+                                <Button
+                                  key={label}
+                                  type="button"
+                                  size="sm"
+                                  variant={selected ? 'default' : 'outline'}
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() => setItems(items.map((i) => i.id === item.id ? { ...i, _costBands: i._costBands.map((b, n) => n === bandIndex ? { ...b, reason: toggleReductionReason(b.reason, label) } : b) } : i))}
+                                >
+                                  {label}
+                                </Button>
+                              )
+                            })}
+                          </div>
+                          <Input value={band.reason} placeholder="自由入力・追加編集も可能"
+                            onChange={(e) => setItems(items.map((i) => i.id === item.id ? { ...i, _costBands: i._costBands.map((b, n) => n === bandIndex ? { ...b, reason: e.target.value } : b) } : i))} />
                         </div>
                         <div className="flex items-end">
                           <Button type="button" variant="ghost" size="sm" onClick={() => setItems(items.map((i) => i.id === item.id ? { ...i, _costBands: i._costBands.filter((_, n) => n !== bandIndex) } : i))}>
