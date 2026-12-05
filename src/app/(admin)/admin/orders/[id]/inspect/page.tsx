@@ -245,6 +245,17 @@ export default function InspectPage() {
 
   const psaState = getPsaInspectionState(items)
   const discount = itemCostBandsReduction
+
+  // 商品ごとの減額理由チップの選択内容を、LINE連絡文の「理由」に自動反映する
+  const itemReasonLines = items
+    .filter((i) => !i._isNew && i._costBands.some((b) => b.reason.trim()))
+    .map((i) => {
+      const reasons = Array.from(new Set(
+        i._costBands.flatMap((b) => b.reason.split(REDUCTION_REASON_SEPARATOR).map((s) => s.trim()).filter(Boolean))
+      ))
+      return `${i.product_name}: ${reasons.join(REDUCTION_REASON_SEPARATOR)}`
+    })
+  const lineReasonNote = [...itemReasonLines, inspectionNotes.trim()].filter(Boolean).join('\n')
   const inspectedTotal = inspectionNetTotal(inspectedSubtotal, discount)
   const difference = inspectedTotal - originalTotal
 
@@ -767,7 +778,7 @@ export default function InspectPage() {
                 size="sm"
                 onClick={async () => {
                   await navigator.clipboard.writeText(
-                    reductionMessage(order.order_number, originalTotal, inspectedTotal, inspectionNotes)
+                    reductionMessage(order.order_number, originalTotal, inspectedTotal, lineReasonNote)
                   )
                   toast.success('コピーしました')
                 }}
@@ -777,7 +788,7 @@ export default function InspectPage() {
             </div>
             <Textarea
               readOnly
-              value={reductionMessage(order.order_number, originalTotal, inspectedTotal, inspectionNotes)}
+              value={reductionMessage(order.order_number, originalTotal, inspectedTotal, lineReasonNote)}
               className="min-h-[160px] text-sm resize-none bg-muted/30"
             />
           </CardContent>
