@@ -109,6 +109,9 @@ export interface Order {
   inspected_total_amount: number | null
   inspection_discount: number
   inspection_notes: string | null
+  /** 減額があった注文で、お客様が選んだ対応。未選択はnull */
+  reduction_decision: 'accept_discount' | 'return_items' | null
+  reduction_decided_at: string | null
   inspected_by: string | null
   inspected_by_name: string | null
   kyc_request_id: string | null

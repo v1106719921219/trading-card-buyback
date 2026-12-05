@@ -628,7 +628,7 @@ export async function getMyOrdersByIdToken(idToken: string) {
   if (!userId) return []
 
   const cols =
-    'order_number, status, total_amount, inspected_total_amount, inspection_discount, tracking_number, office_id, created_at, paid_at, payment_method, payment_date, paid_amount, kyc_deferred, identity_verified_at, order_items(product_name, quantity, unit_price)'
+    'order_number, status, total_amount, inspected_total_amount, inspection_discount, reduction_decision, tracking_number, office_id, created_at, paid_at, payment_method, payment_date, paid_amount, kyc_deferred, identity_verified_at, order_items(product_name, quantity, unit_price)'
   const fetchFrom = async (
     client: ReturnType<typeof createAdminClient>,
     db: 'tokyo' | 'chiba'
@@ -751,6 +751,38 @@ export async function submitTrackingByIdToken(
         }
 
   const { error } = await supabase.from('orders').update(update).eq('id', order.id)
+  if (error) return { error: sanitizeError(error) }
+  return { success: true }
+}
+
+// 検品完了後に減額があった注文で、お客様が「減額されても買取」か「着払いで返送」かを選ぶ
+export async function submitReductionDecisionByIdToken(
+  idToken: string,
+  orderNumber: string,
+  decision: 'accept_discount' | 'return_items',
+  db?: string
+) {
+  const userId = await resolveLineUserId(idToken)
+  if (!userId) return { error: 'LINEの本人確認に失敗しました' }
+
+  const supabase = clientForDb(db)
+  const { data: order } = await supabase
+    .from('orders')
+    .select('id, status, inspection_discount, reduction_decision')
+    .eq('order_number', orderNumber)
+    .eq('line_user_id', userId)
+    .maybeSingle()
+
+  if (!order) return { error: '注文が見つかりません' }
+  if (order.status !== '検品完了') return { error: '検品完了後にお選びいただけます' }
+  if (!order.inspection_discount || order.inspection_discount <= 0) return { error: 'この注文に減額はありません' }
+  if (order.reduction_decision) return { error: 'すでに選択済みです' }
+
+  const { error } = await supabase
+    .from('orders')
+    .update({ reduction_decision: decision, reduction_decided_at: new Date().toISOString() })
+    .eq('id', order.id)
+    .is('reduction_decision', null)
   if (error) return { error: sanitizeError(error) }
   return { success: true }
 }

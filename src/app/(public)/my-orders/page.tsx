@@ -11,7 +11,7 @@ import { Package, FileDown, Plus, Minus, X, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { remainingPayment, paidAmount } from '@/lib/payment-display'
 import { initLiff, openExternalUrl } from '@/lib/liff-client'
-import { getMyOrdersByIdToken, submitTrackingByIdToken, createMyInspectionPdfLink, getMyOrderAddableProducts, addMyOrderItems } from '@/actions/orders'
+import { getMyOrdersByIdToken, submitTrackingByIdToken, createMyInspectionPdfLink, getMyOrderAddableProducts, addMyOrderItems, submitReductionDecisionByIdToken } from '@/actions/orders'
 
 // お客様自身で商品を追加できるステータス（検品が始まる前まで）
 const ADDABLE_STATUSES = ['承認待ち', '申込', '発送済']
@@ -52,6 +52,7 @@ interface MyOrder {
   order_items?: MyOrderItem[]
   inspected_total_amount: number | null
   inspection_discount: number | null
+  reduction_decision: 'accept_discount' | 'return_items' | null
   tracking_number: string | null
   office_id: string | null
   created_at: string
@@ -66,6 +67,7 @@ export default function MyOrdersPage() {
   const [idToken, setIdToken] = useState<string | null>(null)
   const [trackingInput, setTrackingInput] = useState<Record<string, string>>({})
   const [submittingTracking, setSubmittingTracking] = useState<string | null>(null)
+  const [submittingDecision, setSubmittingDecision] = useState<string | null>(null)
 
   async function loadOrders(token: string) {
     const data = await getMyOrdersByIdToken(token)
@@ -105,6 +107,19 @@ export default function MyOrdersPage() {
     }
     toast.success('追跡番号を登録しました')
     setTrackingInput((prev) => ({ ...prev, [orderNumber]: '' }))
+    await loadOrders(idToken)
+  }
+
+  async function handleReductionDecision(orderNumber: string, decision: 'accept_discount' | 'return_items', db?: string) {
+    if (!idToken) return
+    setSubmittingDecision(orderNumber)
+    const result = await submitReductionDecisionByIdToken(idToken, orderNumber, decision, db)
+    setSubmittingDecision(null)
+    if (result.error) {
+      toast.error(result.error)
+      return
+    }
+    toast.success(decision === 'accept_discount' ? '減額内容で買取することを承りました' : '返送のご希望を承りました')
     await loadOrders(idToken)
   }
 
@@ -309,6 +324,40 @@ export default function MyOrdersPage() {
                           ))}
                         </div>
                       </details>
+                    )}
+
+                    {/* 検品で減額があった注文は、買取継続か着払い返送かを選んでいただく */}
+                    {o.status === '検品完了' && (o.inspection_discount ?? 0) > 0 && (
+                      o.reduction_decision ? (
+                        <div className="rounded-md bg-muted/50 p-2 text-sm">
+                          {o.reduction_decision === 'accept_discount'
+                            ? '減額内容でのお買取りをご希望いただきました。ありがとうございます。'
+                            : '着払いでのご返送をご希望いただきました。発送準備が整い次第ご連絡します。'}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5 rounded-md border border-amber-300 bg-amber-50 p-2.5">
+                          <p className="text-sm font-medium">査定の結果、減額がございます。どちらをご希望ですか？</p>
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                            <Button
+                              size="sm"
+                              className="w-full"
+                              onClick={() => handleReductionDecision(o.order_number, 'accept_discount', o._db)}
+                              disabled={submittingDecision === o.order_number}
+                            >
+                              減額内容で買取を希望する
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="w-full"
+                              onClick={() => handleReductionDecision(o.order_number, 'return_items', o._db)}
+                              disabled={submittingDecision === o.order_number}
+                            >
+                              着払いで返送を希望する
+                            </Button>
+                          </div>
+                        </div>
+                      )
                     )}
 
                     {/* 検品完了以降は査定結果PDFをダウンロード可能 */}

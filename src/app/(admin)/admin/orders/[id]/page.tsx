@@ -661,6 +661,17 @@ export default function OrderDetailPage() {
                       </TableRow>
                     </>
                   )}
+                  {order.inspection_discount > 0 && (
+                    <TableRow>
+                      <TableCell colSpan={4 + (items.some((i) => i.inspected_quantity != null) ? 1 : 0) + (items.some((i) => (i.returned_quantity ?? 0) > 0) ? 1 : 0)} className="text-sm">
+                        お客様の選択: {
+                          order.reduction_decision === 'accept_discount' ? <span className="text-emerald-700 font-medium">減額内容で買取を希望</span>
+                          : order.reduction_decision === 'return_items' ? <span className="text-destructive font-medium">着払いで返送を希望</span>
+                          : <span className="text-muted-foreground">未回答（お客様のLINEにてご案内中）</span>
+                        }
+                      </TableCell>
+                    </TableRow>
+                  )}
                   {order.inspected_total_amount != null && order.inspected_total_amount !== order.total_amount && (
                     <TableRow>
                       <TableCell colSpan={3 + (items.some((i) => i.inspected_quantity != null) ? 1 : 0) + (items.some((i) => (i.returned_quantity ?? 0) > 0) ? 1 : 0)} className="text-right text-sm text-muted-foreground">
