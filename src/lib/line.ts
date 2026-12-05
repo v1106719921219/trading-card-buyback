@@ -107,6 +107,19 @@ export async function pushTextMessage(lineUserId: string, text: string): Promise
   return { success: true }
 }
 
+// 手動でLINEトークを探す際に使う表示名を取得（ブロック・未フレンドだと404で取得できない）
+export async function getLineProfile(lineUserId: string): Promise<{ displayName: string } | null> {
+  const channelAccessToken = await getChannelAccessToken()
+  if (!channelAccessToken) return null
+
+  const res = await fetch(`https://api.line.me/v2/bot/profile/${lineUserId}`, {
+    headers: { Authorization: `Bearer ${channelAccessToken}` },
+  })
+  if (!res.ok) return null
+  const body = (await res.json()) as { displayName?: string }
+  return body.displayName ? { displayName: body.displayName } : null
+}
+
 // LINE userIdをURLに安全に埋め込むための署名付きトークン
 // 用途・テナント・有効期限を署名対象に含める。
 export function signLineUserId(lineUserId: string, tenantId: string): string {

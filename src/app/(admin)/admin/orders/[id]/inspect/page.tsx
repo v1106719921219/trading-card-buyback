@@ -36,7 +36,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { notifyDiscordInspectionIssue } from '@/lib/discord'
 import { getInspectorOptions } from '@/actions/inspection'
-import { notifyReductionLine } from '@/actions/orders'
+import { notifyReductionLine, getOrderLineDisplayName } from '@/actions/orders'
 import { reductionMessage } from '@/lib/line-messages'
 import type { Order, OrderItem, InspectionStatus } from '@/types/database'
 import { getPsaInspectionState } from '@/lib/psa-inspection-state'
@@ -78,6 +78,8 @@ export default function InspectPage() {
   const [openProductSearch, setOpenProductSearch] = useState<string | null>(null)
   const [inspectors, setInspectors] = useState<string[]>([])
   const [inspectorName, setInspectorName] = useState('')
+  const [lineDisplayName, setLineDisplayName] = useState<string | null>(null)
+  const [lineDisplayNameLoaded, setLineDisplayNameLoaded] = useState(false)
 
   const isChiba = (process.env.NEXT_PUBLIC_SITE_URL ?? '').includes('chiba')
   const supabase = createClient()
@@ -234,6 +236,14 @@ export default function InspectPage() {
   const discount = itemCostBandsReduction
   const inspectedTotal = inspectionNetTotal(inspectedSubtotal, discount)
   const difference = inspectedTotal - originalTotal
+
+  useEffect(() => {
+    // LINE連絡文を使う場面だけ取得する（減額が発生して初めて必要になるため）
+    if (lineDisplayNameLoaded || !order || discount <= 0) return
+    setLineDisplayNameLoaded(true)
+    getOrderLineDisplayName(orderId).then(setLineDisplayName).catch(() => setLineDisplayName(null))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order, discount, lineDisplayNameLoaded])
 
   async function handleSave(): Promise<boolean> {
     // Validate: 既存商品の検品数量が全て入力済みか
@@ -712,8 +722,16 @@ export default function InspectPage() {
       {discount > 0 && order && (
         <Card>
           <CardContent className="pt-5 pb-4 space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-sm font-medium">お客様へのLINE連絡文（コピーしてトークに貼り付け）</Label>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <Label className="text-sm font-medium">お客様へのLINE連絡文（コピーしてトークに貼り付け）</Label>
+                {lineDisplayName && (
+                  <p className="text-xs text-muted-foreground mt-0.5">LINE名: <span className="font-medium text-foreground">{lineDisplayName}</span>（トーク一覧で検索）</p>
+                )}
+                {lineDisplayNameLoaded && !lineDisplayName && (
+                  <p className="text-xs text-muted-foreground mt-0.5">LINE名を取得できませんでした（未連携・ブロック中の可能性）</p>
+                )}
+              </div>
               <Button
                 type="button"
                 variant="outline"

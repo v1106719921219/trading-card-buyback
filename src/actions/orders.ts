@@ -589,6 +589,21 @@ export async function notifyReductionLine(_orderId: string) {
   return
 }
 
+// 手入力LINE連絡を素早く送れるよう、お客様のLINE表示名を返す（未連携・取得不可はnull）
+export async function getOrderLineDisplayName(orderId: string): Promise<string | null> {
+  const supabase = await createClient()
+  const { data: order } = await supabase
+    .from('orders')
+    .select('line_push_user_id')
+    .eq('id', orderId)
+    .single()
+  if (!order?.line_push_user_id) return null
+
+  const { getLineProfile } = await import('@/lib/line')
+  const profile = await getLineProfile(order.line_push_user_id)
+  return profile?.displayName ?? null
+}
+
 // 本人のLINE IDを特定する（自前の署名トークン u= か、LIFFのIDトークンのどちらでも可）
 async function resolveLineUserId(token: string): Promise<string | null> {
   const { verifyLineUserToken } = await import('@/lib/line')
