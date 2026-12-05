@@ -33,6 +33,7 @@ INSERT INTO profiles VALUES('${staff}','${A}','staff'),('${admin}','${A}','admin
 INSERT INTO orders(id,tenant_id,status,customer_name) VALUES('${individual}','${A}','検品完了','個人');`);
 
   await db.exec(fs.readFileSync('supabase/migrations/20261205000001_corporate_apply.sql', 'utf8'));
+  await db.exec(fs.readFileSync('supabase/migrations/20261206000001_corporate_ai_review.sql', 'utf8'));
   await db.exec('GRANT ALL ON public.orders TO authenticated,service_role');
 
   await session('service_role');
@@ -120,6 +121,42 @@ INSERT INTO orders(id,tenant_id,status,customer_name) VALUES('${individual}','${
     await db.query(`INSERT INTO orders(id,tenant_id,status,customer_name,applicant_type,corporate_registration_id,corporate_name,corporate_prefecture,corporate_address,corporate_applicant_role,corporate_verified_at)
       VALUES($1,$2,'検品完了','代表 太郎',${corporate},now())`, [id, A, reg]);
     await db.query('UPDATE orders SET paid_amount=300 WHERE id=$1', [id]);
+  });
+
+  await test('AI の自動チェック: 結果を残せる。操作者なしで確認済みにでき、状態は決められた値だけ', async () => {
+    const regAi = '55555555-5555-4555-8555-555555555553', orderAi = '44444444-4444-4444-8444-444444444451';
+    await session('service_role');
+    await db.query("INSERT INTO corporate_registrations(id,tenant_id,line_user_id,corporate_name,prefecture,address,status) VALUES($1,$2,'Uline','株式会社自動','東京都','港区1','pending')", [regAi, A]);
+    await db.query("INSERT INTO corporate_registration_files(tenant_id,registration_id,storage_path) VALUES($1,$2,'a/corporate/y/1.jpg')", [A, regAi]);
+    await db.query(`INSERT INTO orders(id,tenant_id,status,customer_name,applicant_type,corporate_registration_id,corporate_name,corporate_prefecture,corporate_address,corporate_applicant_role)
+      VALUES($1,$2,'検品完了','代表 次郎','corporate',$3,'株式会社自動','東京都','港区1','representative')`, [orderAi, A, regAi]);
+    await assert.rejects(() => db.query("UPDATE corporate_registrations SET ai_review_status='approved' WHERE id=$1", [regAi]), /ai_review_status/);
+    await db.query(`UPDATE corporate_registrations SET ai_review='{"verdict":"pass"}', ai_review_status='needs_review', ai_reviewed_at=now() WHERE id=$1`, [regAi]);
+    await assert.rejects(() => db.query('UPDATE orders SET paid_amount=500 WHERE id=$1', [orderAi]), /登記簿が未確認/);
+    await db.query('SELECT public.review_corporate_registration($1,$2,true,NULL,NULL)', [A, regAi]);
+    await db.query("UPDATE corporate_registrations SET ai_review_status='auto_approved' WHERE id=$1", [regAi]);
+    const r = (await q('SELECT status,reviewed_by,ai_review_status FROM corporate_registrations WHERE id=$1', [regAi]))[0];
+    assert.deepEqual([r.status, r.reviewed_by, r.ai_review_status], ['approved', null, 'auto_approved']);
+    await db.query('UPDATE orders SET paid_amount=500 WHERE id=$1', [orderAi]);
+    await session('authenticated', admin, 'aal2');
+    await assert.rejects(() => db.query("UPDATE corporate_registrations SET ai_review_status='auto_approved' WHERE id=$1", [reg]), /permission denied/);
+  });
+
+  await test('名刺: サーバーだけが保存でき、閲覧は自テナントのスタッフと二段階認証済みの管理者だけ。注文を消すと一緒に消える', async () => {
+    await session('service_role');
+    await db.query("INSERT INTO order_business_cards(tenant_id,order_id,storage_path) VALUES($1,$2,'a/corporate/cards/x/1.jpg')", [A, corp2]);
+    await session('authenticated', staff);
+    assert.equal((await q('SELECT id FROM order_business_cards')).length, 1);
+    await assert.rejects(() => db.query("INSERT INTO order_business_cards(tenant_id,order_id,storage_path) VALUES($1,$2,'a/2.jpg')", [A, corp2]), /permission denied/);
+    await session('authenticated', admin, 'aal1');
+    assert.equal((await q('SELECT id FROM order_business_cards')).length, 0);
+    await session('authenticated', admin, 'aal2');
+    assert.equal((await q('SELECT id FROM order_business_cards')).length, 1);
+    await session('authenticated', other);
+    assert.equal((await q('SELECT id FROM order_business_cards')).length, 0);
+    await session('service_role');
+    await db.query('DELETE FROM orders WHERE id=$1', [corp2]);
+    assert.equal((await q('SELECT id FROM order_business_cards')).length, 0);
   });
 
   console.log(`corporate-apply-db: ok (${count} tests)`);

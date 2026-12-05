@@ -32,7 +32,7 @@ import { Header } from '@/components/public/header'
 import { createOrder } from '@/actions/orders'
 import { getLinePrefillByIdToken } from '@/actions/customers'
 import { checkKycForApply, getEkycRolloutEnabled } from '@/actions/kyc'
-import { checkCorporateRegistration, getCorporateApplyEnabled, startCorporateRegistration, uploadCorporateRegistryFile } from '@/actions/corporate'
+import { checkCorporateRegistration, getCorporateApplyEnabled, startCorporateRegistration, uploadBusinessCard, uploadCorporateRegistryFile } from '@/actions/corporate'
 import { INVOICE_NUMBER_PATTERN } from '@/lib/validators/order'
 import { shrinkImageForUpload } from '@/lib/shrink-image'
 import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
@@ -87,6 +87,7 @@ interface PrefillCustomer {
 }
 
 const MAX_REGISTRY_FILES = 6
+const MAX_BUSINESS_CARD_FILES = 2
 const MAX_REGISTRY_FILE_BYTES = 10 * 1024 * 1024
 
 interface ApplyFormProps {
@@ -211,6 +212,8 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
   const [corporatePosition, setCorporatePosition] = useState(prefillCustomer?.corporate ? prefillCustomer.customer_occupation ?? '' : '')
   const [sameAsCorporateAddress, setSameAsCorporateAddress] = useState(false)
   const [registryFiles, setRegistryFiles] = useState<File[]>([])
+  // 従業員（担当者）の名刺。任意
+  const [businessCardFiles, setBusinessCardFiles] = useState<File[]>([])
   // 同じ法人の登記簿が確認済み（2 回目以降）か。確認済みならアップロードは不要
   const [registryApproved, setRegistryApproved] = useState(false)
   // 確認済みでも、変更があるので新しい登記簿を出す場合
@@ -227,6 +230,18 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
   const effectiveOccupation = isCorporate ? corporatePosition : customerOccupation
   const needsRegistryUpload = isCorporate && (!registryApproved || registryResubmit)
   const invoiceNumberValid = INVOICE_NUMBER_PATTERN.test(invoiceIssuerNumber.trim())
+
+  function addBusinessCardFiles(list: FileList | null) {
+    if (!list) return
+    const next = [...businessCardFiles]
+    for (const file of Array.from(list)) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { toast.error('名刺は写真（JPEG・PNG）でアップロードしてください'); continue }
+      if (file.size > MAX_REGISTRY_FILE_BYTES) { toast.error('写真は1枚10MB以下にしてください'); continue }
+      if (next.length >= MAX_BUSINESS_CARD_FILES) { toast.error(`名刺の写真は${MAX_BUSINESS_CARD_FILES}枚までです`); break }
+      next.push(file)
+    }
+    setBusinessCardFiles(next)
+  }
 
   function addRegistryFiles(list: FileList | null) {
     if (!list) return
@@ -766,6 +781,24 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         setSubmitError(result.error)
         toast.error(result.error)
         return
+      }
+
+      // 名刺（任意）。申込は確定済みなので、送れなくても申込はそのまま完了にする
+      if (isEmployee && businessCardFiles.length > 0) {
+        let cardFailed = false
+        for (const file of businessCardFiles) {
+          try {
+            const body = new FormData()
+            body.set('order_number', result.order_number ?? '')
+            if (liff?.inLiff && liff.idToken) body.set('line_id_token', liff.idToken)
+            body.set('file', await shrinkImageForUpload(file), 'card.jpg')
+            const uploaded = await uploadBusinessCard(body)
+            if (uploaded.error) cardFailed = true
+          } catch {
+            cardFailed = true
+          }
+        }
+        if (cardFailed) toast.warning('お申し込みは完了しましたが、名刺の写真を送信できませんでした。必要な場合は公式LINEからお送りください')
       }
 
       // 申込完了したら一時保存を消す
@@ -1427,6 +1460,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                     )}
                   </div>
                   {isCorporate ? (
+                  <>
                   <div className="space-y-2">
                     <Label>{isEmployee ? '部署・役職' : '役職'} <span className="text-destructive">*</span></Label>
                     <Input
@@ -1436,6 +1470,34 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                       maxLength={100}
                     />
                   </div>
+                  {isEmployee && (
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label>名刺の写真 <span className="text-xs font-normal text-muted-foreground">（任意）</span></Label>
+                    <Input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      multiple
+                      onChange={(e) => { addBusinessCardFiles(e.target.files); e.target.value = '' }}
+                    />
+                    {businessCardFiles.length > 0 && (
+                      <ul className="space-y-1 text-sm">
+                        {businessCardFiles.map((file, i) => (
+                          <li key={`${file.name}-${file.lastModified}-${i}`} className="flex items-center justify-between gap-2 rounded-md border px-3 py-1.5">
+                            <span className="min-w-0 truncate">{i + 1}枚目: {file.name}</span>
+                            <Button type="button" variant="ghost" size="sm" onClick={() => setBusinessCardFiles(businessCardFiles.filter((_, j) => j !== i))}>
+                              <Trash2 className="h-4 w-4" />
+                              <span className="sr-only">この写真を外す</span>
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      法人にお勤めであることの確認に使います。お持ちの方はアップロードしてください（{MAX_BUSINESS_CARD_FILES}枚まで。表・裏）
+                    </p>
+                  </div>
+                  )}
+                  </>
                   ) : (
                   <div className="space-y-2">
                     <Label>職業 <span className="text-destructive">*</span></Label>
@@ -1730,6 +1792,12 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                       <dd>{corporatePrefecture}{corporateAddress}</dd>
                       <dt className="text-muted-foreground">お申し込みされる方</dt>
                       <dd>{isEmployee ? '従業員（担当者）' : '代表者'}</dd>
+                      {isEmployee && businessCardFiles.length > 0 && (
+                        <>
+                          <dt className="text-muted-foreground">名刺</dt>
+                          <dd>写真 {businessCardFiles.length} 枚（申込の確定時に送信します）</dd>
+                        </>
+                      )}
                       <dt className="text-muted-foreground">登記簿</dt>
                       <dd>
                         {!needsRegistryUpload ? '前回のお申し込みで確認済み（今回は不要）'

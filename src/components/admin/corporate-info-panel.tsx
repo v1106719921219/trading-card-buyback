@@ -33,11 +33,13 @@ export function CorporateInfoPanel({ order, role, onSaved }: { order: Order; rol
 
   const isRepresentative = order.corporate_applicant_role !== 'employee'
   // 登記簿との照合項目。代表者の氏名は、代表者本人の申込のときだけ照合する（登記簿に載るのは代表者だけ）
+  // ai は AI の自動チェックの結果（参考表示）。AI が一致と判断していても、スタッフのチェックは自分で入れる
+  const aiReview = info?.ai?.review ?? null
   const checkItems = [
-    { label: '法人名が登記簿と同じ', compare: `申込: ${order.corporate_name ?? ''}` },
-    { label: '法人の住所が登記簿と同じ', compare: `申込: ${order.corporate_prefecture ?? ''}${order.corporate_address ?? ''}` },
-    ...(isRepresentative ? [{ label: '登記簿の代表者が申込者と同じ', compare: `申込者: ${order.customer_name}` }] : []),
-    { label: '口座名義が法人名と同じ', compare: `名義: ${order.bank_account_holder ?? ''}` },
+    { label: '法人名が登記簿と同じ', compare: `申込: ${order.corporate_name ?? ''}`, ai: aiReview?.corporate_name_match, read: aiReview?.extracted_corporate_name },
+    { label: '法人の住所が登記簿と同じ', compare: `申込: ${order.corporate_prefecture ?? ''}${order.corporate_address ?? ''}`, ai: aiReview?.address_match, read: aiReview?.extracted_address },
+    ...(isRepresentative ? [{ label: '登記簿の代表者が申込者と同じ', compare: `申込者: ${order.customer_name}`, ai: aiReview?.representative_match, read: aiReview?.extracted_representatives.join('、') }] : []),
+    { label: '口座名義が法人名と同じ', compare: `名義: ${order.bank_account_holder ?? ''}`, ai: aiReview?.account_holder_match, read: null },
   ]
 
   const load = useCallback(async () => {
@@ -138,9 +140,50 @@ export function CorporateInfoPanel({ order, role, onSaved }: { order: Order; rol
             )}
             {info.status === 'approved' && (
               <p className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-                {info.reused ? 'この法人の登記簿は以前の申込で確認済みです。照合の作業は不要です。' : '登記簿は確認済みです。'}
+                {info.reused ? 'この法人の登記簿は以前の申込で確認済みです。照合の作業は不要です。'
+                  : info.ai?.status === 'auto_approved' ? '登記簿は AI の自動チェックで確認済みになりました（申込内容とすべて一致）。照合の作業は不要です。'
+                  : '登記簿は確認済みです。'}
                 {info.reviewed_at && `（${new Date(info.reviewed_at).toLocaleDateString('ja-JP')}）`}
               </p>
+            )}
+
+            {info.business_cards.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">名刺（担当者・任意）</p>
+                <div className="flex flex-wrap gap-2">
+                  {info.business_cards.map((card, i) => (
+                    <a key={card.id} href={card.url} target="_blank" rel="noopener noreferrer" className="block">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={card.url} alt={`名刺 ${i + 1}枚目`} className="h-20 w-32 rounded border object-cover" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {info.ai && !info.reused && (
+              <div className={`space-y-2 rounded-md border p-3 text-sm ${info.ai.status === 'auto_approved' ? 'border-green-200 bg-green-50' : 'border-amber-200 bg-amber-50'}`}>
+                <p className="font-medium">
+                  AI の自動チェック: {info.ai.status === 'auto_approved' ? 'すべて一致（自動で確認済み）' : info.status === 'pending' ? 'スタッフの確認が必要' : '一致しない点あり'}
+                </p>
+                {info.ai.review.summary && <p>{info.ai.review.summary}</p>}
+                {info.ai.review.concerns.length > 0 && (
+                  <ul className="list-disc space-y-1 pl-5">
+                    {info.ai.review.concerns.map((concern, i) => <li key={i}>{concern}</li>)}
+                  </ul>
+                )}
+                <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1 text-xs">
+                  <dt className="text-muted-foreground">登記簿の商号</dt>
+                  <dd>{info.ai.review.extracted_corporate_name ?? '読み取れず'}</dd>
+                  <dt className="text-muted-foreground">登記簿の本店</dt>
+                  <dd>{info.ai.review.extracted_address ?? '読み取れず'}</dd>
+                  <dt className="text-muted-foreground">登記簿の代表者</dt>
+                  <dd>{info.ai.review.extracted_representatives.join('、') || '読み取れず'}</dd>
+                  <dt className="text-muted-foreground">発行日</dt>
+                  <dd>{info.ai.review.issue_date ?? '読み取れず'}</dd>
+                </dl>
+                <p className="text-xs text-muted-foreground">AI が画像から読み取った内容です。読み違いがあり得るので、確認済みにする前に画像で確かめてください。</p>
+              </div>
             )}
 
             {canReview && (
@@ -154,7 +197,15 @@ export function CorporateInfoPanel({ order, role, onSaved }: { order: Order; rol
                       checked={!!checks[i]}
                       onChange={(e) => setChecks((prev) => { const next = [...prev]; next[i] = e.target.checked; return next })}
                     />
-                    <span>{item.label}<span className="block text-xs text-muted-foreground break-all">{item.compare}</span></span>
+                    <span>
+                      {item.label}
+                      <span className="block text-xs text-muted-foreground break-all">{item.compare}</span>
+                      {item.ai != null && (
+                        <span className={`block text-xs break-all ${item.ai ? 'text-green-700' : 'text-red-700'}`}>
+                          AI: {item.ai ? '一致' : '一致しない'}{item.read ? `（登記簿: ${item.read}）` : ''}
+                        </span>
+                      )}
+                    </span>
                   </label>
                 ))}
                 {rejecting ? (
