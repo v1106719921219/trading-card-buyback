@@ -37,6 +37,7 @@ import { toast } from 'sonner'
 import { notifyDiscordInspectionIssue } from '@/lib/discord'
 import { getInspectorOptions } from '@/actions/inspection'
 import { notifyReductionLine } from '@/actions/orders'
+import { reductionMessage } from '@/lib/line-messages'
 import type { Order, OrderItem, InspectionStatus } from '@/types/database'
 import { getPsaInspectionState } from '@/lib/psa-inspection-state'
 import { INSPECTION_STATUSES } from '@/lib/constants'
@@ -707,6 +708,34 @@ export default function InspectPage() {
           </div>
         )}
       </div>
+
+      {discount > 0 && order && (
+        <Card>
+          <CardContent className="pt-5 pb-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-sm font-medium">お客様へのLINE連絡文（コピーしてトークに貼り付け）</Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(
+                    reductionMessage(order.order_number, originalTotal, inspectedTotal, inspectionNotes)
+                  )
+                  toast.success('コピーしました')
+                }}
+              >
+                <Copy className="mr-1 h-4 w-4" />コピー
+              </Button>
+            </div>
+            <Textarea
+              readOnly
+              value={reductionMessage(order.order_number, originalTotal, inspectedTotal, inspectionNotes)}
+              className="min-h-[160px] text-sm resize-none bg-muted/30"
+            />
+          </CardContent>
+        </Card>
+      )}
 
       {/* Summary */}
       <div className="grid gap-4 grid-cols-2 sm:grid-cols-4">
