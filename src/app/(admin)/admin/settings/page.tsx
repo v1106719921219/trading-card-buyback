@@ -54,11 +54,20 @@ export default function SettingsPage() {
     const values: Record<string, string> = {}
     data?.forEach((s) => (values[s.key] = s.value))
     setEditValues(values)
-    const arSetting = data?.find((s) => s.key === 'ar_quality_enabled')
-    setArQualityEnabled(arSetting?.value === 'true')
-    const ekycSetting = data?.find((s) => s.key === 'ekyc_rollout_enabled')
-    setEkycRollout(ekycSetting?.value === 'true')
-    setCorporateApply(data?.find((s) => s.key === 'corporate_apply_enabled')?.value === 'true')
+    // スイッチの状態は、キーを指定して別に読む。app_settings には他社価格の比較データなどが大量に入っていて、
+    // 上の一覧（先頭 1,000 行まで）には ekyc_rollout_enabled や corporate_apply_enabled が入らないことがある
+    const { data: toggles, error: toggleError } = await supabase
+      .from('app_settings')
+      .select('key, value')
+      .in('key', ['ar_quality_enabled', 'ekyc_rollout_enabled', 'corporate_apply_enabled'])
+    if (toggleError) {
+      toast.error('設定の取得に失敗しました')
+      return
+    }
+    const enabled = (key: string) => toggles?.find((s) => s.key === key)?.value === 'true'
+    setArQualityEnabled(enabled('ar_quality_enabled'))
+    setEkycRollout(enabled('ekyc_rollout_enabled'))
+    setCorporateApply(enabled('corporate_apply_enabled'))
   }
 
   async function fetchOffices() {
