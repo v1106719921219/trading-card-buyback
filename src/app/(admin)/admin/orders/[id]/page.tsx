@@ -43,6 +43,8 @@ import { addTrackingNumber, deleteOrder, updateOrderItemQuantities, updateBuybac
 import { getOrderKycInfo } from '@/actions/kyc'
 import { downloadInspectionPdf } from '@/actions/payments'
 import { PaperKycPanel } from '@/components/admin/paper-kyc-panel'
+import { CorporateInfoPanel } from '@/components/admin/corporate-info-panel'
+import { corporateRoleLabel, isCorporateOrder } from '@/lib/corporate-display'
 import { CashPaymentCard } from '@/components/admin/cash-payment-card'
 import { createClient } from '@/lib/supabase/client'
 import { normalizeTrackingNumber, trackingBadgeClass } from '@/lib/yamato-status'
@@ -767,12 +769,18 @@ export default function OrderDetailPage() {
           {/* Customer info */}
           <Card>
             <CardHeader>
-              <CardTitle>お客様情報</CardTitle>
+              <CardTitle>{isCorporateOrder(order) ? 'お客様情報（申込者）' : 'お客様情報'}</CardTitle>
             </CardHeader>
             <CardContent>
               <dl className="grid grid-cols-[120px_1fr] gap-3 text-sm">
                 <dt className="text-muted-foreground">お名前</dt>
                 <dd>{order.customer_name}</dd>
+                {isCorporateOrder(order) && (
+                  <>
+                    <dt className="text-muted-foreground">申込者の立場</dt>
+                    <dd>{order.corporate_name}の{corporateRoleLabel(order.corporate_applicant_role)}</dd>
+                  </>
+                )}
                 {order.customer_line_name && (
                   <>
                     <dt className="text-muted-foreground">LINE登録名</dt>
@@ -808,7 +816,7 @@ export default function OrderDetailPage() {
                 )}
                 {order.customer_occupation && (
                   <>
-                    <dt className="text-muted-foreground">職業</dt>
+                    <dt className="text-muted-foreground">{isCorporateOrder(order) ? '役職' : '職業'}</dt>
                     <dd>{order.customer_occupation}</dd>
                   </>
                 )}
@@ -847,6 +855,9 @@ export default function OrderDetailPage() {
               </dl>
             </CardContent>
           </Card>
+
+          {/* 法人申込: 法人情報と登記簿の確認（個人の申込では表示されない） */}
+          <CorporateInfoPanel order={order} role={userRole} onSaved={fetchOrder} />
 
           {/* Bank info */}
           <Card>

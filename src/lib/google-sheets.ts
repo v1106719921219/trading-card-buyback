@@ -16,6 +16,8 @@ export async function appendOrderToSheet(order: {
   bank_account_type: string
   bank_account_number: string
   bank_account_holder: string
+  // 法人申込のときだけ。行の末尾に法人名・法人番号・申込者の立場を足す（個人の行は今までと同じ列数）
+  corporate?: { name: string; number: string | null; role: 'representative' | 'employee' } | null
   total_amount: number
   office_name: string
   shipped_date: string | null
@@ -56,6 +58,7 @@ export async function appendOrderToSheet(order: {
     order.shipped_date || '',
     itemsText,
     order.total_amount,
+    ...(order.corporate ? [order.corporate.name, order.corporate.number || '', order.corporate.role === 'representative' ? '代表者' : '従業員'] : []),
   ]
 
   const res = await fetch(APPS_SCRIPT_URL, {

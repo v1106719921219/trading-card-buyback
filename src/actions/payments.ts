@@ -1,5 +1,6 @@
 'use server'
 
+import { corporateUnverified, orderPartyName } from '@/lib/corporate-display'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -168,6 +169,6 @@ export async function getTransferCsvRows(requestedIds: string[]) {
   const db = await createClient()
   const result = await db.from('orders').select('*').eq('tenant_id', user.tenant_id).eq('status', '検品完了').in('id', requestedIds)
   if (result.error || result.data?.length !== requestedIds.length) return { error: '振込対象が変わりました。再読み込みしてください' }
-  if (result.data.some(o => !isBankTransferOrder(o) || remainingPayment(o) <= 0 || (o.kyc_deferred && !o.identity_verified_at) || !o.bank_verified)) return { error: '現金予定・本人確認待ち・口座未確認など、振込できない注文が含まれています' }
-  return { data: result.data.map(o => ({ order_number: o.order_number, customer_name: o.customer_name, bank_name: o.bank_name, bank_branch: o.bank_branch, bank_account_type: o.bank_account_type, bank_account_number: o.bank_account_number, bank_account_holder: o.bank_account_holder, amount: remainingPayment(o) })) }
+  if (result.data.some(o => !isBankTransferOrder(o) || remainingPayment(o) <= 0 || (o.kyc_deferred && !o.identity_verified_at) || corporateUnverified(o) || !o.bank_verified)) return { error: '現金予定・本人確認待ち・登記簿未確認・口座未確認など、振込できない注文が含まれています' }
+  return { data: result.data.map(o => ({ order_number: o.order_number, customer_name: orderPartyName(o), bank_name: o.bank_name, bank_branch: o.bank_branch, bank_account_type: o.bank_account_type, bank_account_number: o.bank_account_number, bank_account_holder: o.bank_account_holder, amount: remainingPayment(o) })) }
 }

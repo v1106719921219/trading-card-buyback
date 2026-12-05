@@ -47,5 +47,7 @@ export async function getLinePrefillByIdToken(idToken: string) {
 
   if (!kyc) return null // 未eKYCなら自動入力しない
 
-  return customer
+  // 直近の注文が法人申込なら、法人情報も一緒に自動入力する
+  const { lookupCorporatePrefill } = await import('@/lib/corporate')
+  return { ...customer, corporate: await lookupCorporatePrefill(supabase, tenantId, verified.userId) }
 }

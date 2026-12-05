@@ -1,5 +1,6 @@
 'use client'
 
+import { corporateRoleLabel, corporateUnverified, isCorporateOrder } from '@/lib/corporate-display'
 import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { AdminHeader } from '@/components/admin/header'
@@ -602,6 +603,7 @@ export default function OrdersPage() {
                             {paymentStatusLabel(order)}
                           </Badge>
                           {order.kyc_deferred && !order.identity_verified_at && <Badge className="bg-amber-100 text-amber-900">本人確認待ち（仮受付）</Badge>}
+                          {corporateUnverified(order) && <Badge className="bg-amber-100 text-amber-900">登記簿 未確認</Badge>}
                           {order.inspection_status && (
                             <Badge className={INSPECTION_STATUS_COLORS[order.inspection_status as InspectionStatus]}>
                               {order.inspection_status}
@@ -614,7 +616,14 @@ export default function OrdersPage() {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell>{order.customer_name}</TableCell>
+                      <TableCell>
+                        {isCorporateOrder(order) ? (
+                          <>
+                            <Badge className="mr-1.5 bg-primary text-primary-foreground">法人</Badge>{order.corporate_name}
+                            <div className="text-xs text-muted-foreground">申込者: {order.customer_name}（{corporateRoleLabel(order.corporate_applicant_role)}）</div>
+                          </>
+                        ) : order.customer_name}
+                      </TableCell>
                       <TableCell className="text-right">
                         {order.inspected_total_amount != null ? (
                           <div>

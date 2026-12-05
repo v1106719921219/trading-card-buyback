@@ -139,6 +139,16 @@ export interface Order {
   invoice_issuer_number: string | null
   customer_identity_method: string | null
   customer_id: string | null
+  // 法人申込（通販買取）。個人の申込・未対応の DB では undefined / 'individual'
+  applicant_type?: 'individual' | 'corporate'
+  corporate_registration_id?: string | null
+  corporate_name?: string | null
+  corporate_number?: string | null
+  corporate_prefecture?: string | null
+  corporate_address?: string | null
+  corporate_applicant_role?: 'representative' | 'employee' | null
+  // 登記簿を確認済みにした日時。法人申込はこれが入るまで支払えない
+  corporate_verified_at?: string | null
   office_id: string | null
   return_status: ReturnStatus | null
   return_tracking_number: string | null

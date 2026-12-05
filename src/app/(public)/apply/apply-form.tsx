@@ -32,6 +32,9 @@ import { Header } from '@/components/public/header'
 import { createOrder } from '@/actions/orders'
 import { getLinePrefillByIdToken } from '@/actions/customers'
 import { checkKycForApply, getEkycRolloutEnabled } from '@/actions/kyc'
+import { checkCorporateRegistration, getCorporateApplyEnabled, startCorporateRegistration, uploadCorporateRegistryFile } from '@/actions/corporate'
+import { INVOICE_NUMBER_PATTERN } from '@/lib/validators/order'
+import { shrinkImageForUpload } from '@/lib/shrink-image'
 import { KycFlow } from '@/app/(public)/kyc/kyc-flow'
 import { initLiff, type LiffState } from '@/lib/liff-client'
 import { parseOrderText } from '@/actions/ai-parse-order'
@@ -73,7 +76,18 @@ interface PrefillCustomer {
   bank_account_type: string | null
   bank_account_number: string | null
   bank_account_holder: string | null
+  // 直近の注文が法人申込だった場合の法人情報（自動入力用）
+  corporate?: {
+    corporate_name: string
+    corporate_number: string | null
+    corporate_prefecture: string
+    corporate_address: string
+    corporate_applicant_role: 'representative' | 'employee'
+  } | null
 }
+
+const MAX_REGISTRY_FILES = 6
+const MAX_REGISTRY_FILE_BYTES = 10 * 1024 * 1024
 
 interface ApplyFormProps {
   quoteToken: string
@@ -149,7 +163,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
   const [postalLookingUp, setPostalLookingUp] = useState(false)
 
   // 郵便番号（7桁）から都道府県・住所を自動入力（zipcloud）
-  async function lookupAddressByPostal(raw: string) {
+  async function lookupAddressByPostal(raw: string, target: 'customer' | 'corporate' = 'customer') {
     const zip = raw.replace(/[^0-9]/g, '')
     if (zip.length !== 7) return
     setPostalLookingUp(true)
@@ -157,7 +171,10 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
       const res = await fetch(`https://zipcloud.ibsnet.co.jp/api/search?zipcode=${zip}`)
       const json = await res.json()
       const r = json?.results?.[0]
-      if (r) {
+      if (r && target === 'corporate') {
+        setCorporatePrefecture(r.address1 || '')
+        setCorporateAddress(`${r.address2 || ''}${r.address3 || ''}`)
+      } else if (r) {
         setCustomerPrefecture(r.address1 || '')
         // 市区町村＋町域を住所欄へ。番地以降はお客様が続けて入力
         setCustomerAddress(`${r.address2 || ''}${r.address3 || ''}`)
@@ -177,6 +194,51 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
   const [bankAccountType, setBankAccountType] = useState<'普通' | '当座'>((prefillCustomer?.bank_account_type as '普通' | '当座') ?? '普通')
   const [bankAccountNumber, setBankAccountNumber] = useState(prefillCustomer?.bank_account_number ?? '')
   const [bankAccountHolder, setBankAccountHolder] = useState(prefillCustomer?.bank_account_holder ?? '')
+
+  // --- 法人申込 ---
+  // 申込者本人（代表者または従業員）の情報は上の「お客様情報」に入れ、本人確認（eKYC）も本人の身分証で今までどおり行う。
+  // 法人の確認は登記簿（履歴事項全部証明書）の画像で行い、同じ法人の 2 回目以降はアップロードを省略できる。
+  const [corporateEnabled, setCorporateEnabled] = useState(false)
+  useEffect(() => { getCorporateApplyEnabled().then(setCorporateEnabled) }, [])
+  const [applicantType, setApplicantType] = useState<'individual' | 'corporate'>(prefillCustomer?.corporate ? 'corporate' : 'individual')
+  const [corporateRole, setCorporateRole] = useState<'representative' | 'employee'>(prefillCustomer?.corporate?.corporate_applicant_role ?? 'representative')
+  const [corporateName, setCorporateName] = useState(prefillCustomer?.corporate?.corporate_name ?? '')
+  const [corporateNumber, setCorporateNumber] = useState(prefillCustomer?.corporate?.corporate_number ?? '')
+  const [corporatePostalCode, setCorporatePostalCode] = useState('')
+  const [corporatePrefecture, setCorporatePrefecture] = useState(prefillCustomer?.corporate?.corporate_prefecture ?? '')
+  const [corporateAddress, setCorporateAddress] = useState(prefillCustomer?.corporate?.corporate_address ?? '')
+  // 法人申込では職業の代わりに役職（従業員は部署・役職）を聞き、台帳の職業として記録する
+  const [corporatePosition, setCorporatePosition] = useState(prefillCustomer?.corporate ? prefillCustomer.customer_occupation ?? '' : '')
+  const [sameAsCorporateAddress, setSameAsCorporateAddress] = useState(false)
+  const [registryFiles, setRegistryFiles] = useState<File[]>([])
+  // 同じ法人の登記簿が確認済み（2 回目以降）か。確認済みならアップロードは不要
+  const [registryApproved, setRegistryApproved] = useState(false)
+  // 確認済みでも、変更があるので新しい登記簿を出す場合
+  const [registryResubmit, setRegistryResubmit] = useState(false)
+  // 送信済みの登記簿の登録（申込の確定に失敗してやり直すとき、同じ内容なら送り直さない）
+  const uploadedRegistry = useRef<{ key: string; id: string } | null>(null)
+
+  const isCorporate = corporateEnabled && applicantType === 'corporate'
+  const isEmployee = isCorporate && corporateRole === 'employee'
+  const applicantLabel = isEmployee ? '担当者' : '代表者'
+  const useCorporateAddress = isCorporate && !isEmployee && sameAsCorporateAddress
+  const effectivePrefecture = useCorporateAddress ? corporatePrefecture : customerPrefecture
+  const effectiveAddress = useCorporateAddress ? corporateAddress : customerAddress
+  const effectiveOccupation = isCorporate ? corporatePosition : customerOccupation
+  const needsRegistryUpload = isCorporate && (!registryApproved || registryResubmit)
+  const invoiceNumberValid = INVOICE_NUMBER_PATTERN.test(invoiceIssuerNumber.trim())
+
+  function addRegistryFiles(list: FileList | null) {
+    if (!list) return
+    const next = [...registryFiles]
+    for (const file of Array.from(list)) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { toast.error('登記簿は写真（JPEG・PNG）でアップロードしてください'); continue }
+      if (file.size > MAX_REGISTRY_FILE_BYTES) { toast.error('写真は1枚10MB以下にしてください'); continue }
+      if (next.length >= MAX_REGISTRY_FILES) { toast.error(`登記簿の写真は${MAX_REGISTRY_FILES}枚までです`); break }
+      next.push(file)
+    }
+    setRegistryFiles(next)
+  }
 
   // --- 入力途中の一時保存（端末内のみ・LINE本人単位で保存し、別の人の端末では復元しない） ---
   // ※共有端末で前の人の口座情報が復元されないよう、必ずLINE本人ID(idTokenのsub)でキーを分ける
@@ -210,6 +272,15 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         if (d.bankAccountType) setBankAccountType(d.bankAccountType)
         if (d.bankAccountNumber) setBankAccountNumber(d.bankAccountNumber)
         if (d.bankAccountHolder) setBankAccountHolder(d.bankAccountHolder)
+        // 法人申込の入力（登記簿の写真は端末に保存しないので、復元後に選び直してもらう）
+        if (d.applicantType === 'corporate' || d.applicantType === 'individual') setApplicantType(d.applicantType)
+        if (d.corporateRole === 'representative' || d.corporateRole === 'employee') setCorporateRole(d.corporateRole)
+        if (d.corporateName) setCorporateName(d.corporateName)
+        if (d.corporateNumber) setCorporateNumber(d.corporateNumber)
+        if (d.corporatePrefecture) setCorporatePrefecture(d.corporatePrefecture)
+        if (d.corporateAddress) setCorporateAddress(d.corporateAddress)
+        if (d.corporatePosition) setCorporatePosition(d.corporatePosition)
+        if (typeof d.sameAsCorporateAddress === 'boolean') setSameAsCorporateAddress(d.sameAsCorporateAddress)
       }
       // カート・進行位置の復元。Botリンクで商品が渡されている場合はそちらを優先して上書きしない。
       // 価格は下書き時点でなく現在の商品リストから引き直す（毎日の価格更新・受付停止に追従）
@@ -251,6 +322,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
           customerOccupation, customerPrefecture, customerAddress, customerPostalCode,
           customerNotInvoiceIssuer, invoiceIssuerNumber,
           bankName, bankBranch, bankAccountType, bankAccountNumber, bankAccountHolder,
+          applicantType, corporateRole, corporateName, corporateNumber, corporatePrefecture, corporateAddress, corporatePosition, sameAsCorporateAddress,
           // カート（価格は保存せず復元時に引き直す）・進行位置・発送先/発送日
           cartItems: cart.map((c) => ({ product_id: c.product_id, quantity: c.quantity })),
           step, selectedOfficeId, shippedDate,
@@ -259,7 +331,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
       } catch {}
     }, 500)
     return () => clearTimeout(t)
-  }, [draftUserId, customerName, customerLineName, customerPhone, customerBirthDate, customerOccupation, customerPrefecture, customerAddress, customerPostalCode, customerNotInvoiceIssuer, invoiceIssuerNumber, bankName, bankBranch, bankAccountType, bankAccountNumber, bankAccountHolder, cart, step, selectedOfficeId, shippedDate])
+  }, [draftUserId, customerName, customerLineName, customerPhone, customerBirthDate, customerOccupation, customerPrefecture, customerAddress, customerPostalCode, customerNotInvoiceIssuer, invoiceIssuerNumber, bankName, bankBranch, bankAccountType, bankAccountNumber, bankAccountHolder, applicantType, corporateRole, corporateName, corporateNumber, corporatePrefecture, corporateAddress, corporatePosition, sameAsCorporateAddress, cart, step, selectedOfficeId, shippedDate])
 
   const categories = initialCategories
   const products = initialProducts
@@ -283,6 +355,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
     bank_account_type?: string | null
     bank_account_number?: string | null
     bank_account_holder?: string | null
+    corporate?: PrefillCustomer['corporate']
   }
 
   function fillCustomerFields(data: CustomerData) {
@@ -301,6 +374,15 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
     setBankAccountType((data.bank_account_type as '普通' | '当座') || '普通')
     setBankAccountNumber(data.bank_account_number || '')
     setBankAccountHolder(data.bank_account_holder || '')
+    if (data.corporate) {
+      setApplicantType('corporate')
+      setCorporateRole(data.corporate.corporate_applicant_role)
+      setCorporateName(data.corporate.corporate_name)
+      setCorporateNumber(data.corporate.corporate_number || '')
+      setCorporatePrefecture(data.corporate.corporate_prefecture)
+      setCorporateAddress(data.corporate.corporate_address)
+      setCorporatePosition(data.customer_occupation || '')
+    }
     setCustomerLoaded(true)
   }
 
@@ -456,9 +538,18 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         customerLineName.trim() &&
         customerBirthDate &&
         customerBirthDate <= todayJst &&
-        customerOccupation.trim() &&
-        customerPrefecture &&
-        customerAddress.trim() &&
+        effectiveOccupation.trim() &&
+        effectivePrefecture &&
+        effectiveAddress.trim() &&
+        // 適格請求書発行事業者「はい」のときは登録番号（T + 13桁）が必須
+        (customerNotInvoiceIssuer || invoiceNumberValid) &&
+        (!isCorporate || (
+          corporateName.trim() &&
+          corporatePrefecture &&
+          corporateAddress.trim() &&
+          (!corporateNumber.trim() || /^[0-9]{13}$/.test(corporateNumber.trim())) &&
+          (!needsRegistryUpload || registryFiles.length > 0)
+        )) &&
         // 電話番号は任意だが、入れる場合は形式を満たすこと（確定時のエラーを事前に防ぐ）
         (!customerPhone.trim() || /^[0-9-]{10,15}$/.test(customerPhone.trim())) &&
         bankName.trim() &&
@@ -509,6 +600,23 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
   useEffect(() => {
     getEkycRolloutEnabled().then(setEkycRollout)
   }, [])
+
+  // 法人申込: 同じ LINE 本人・同じ法人名・同じ住所の登記簿が確認済みなら、今回のアップロードを省略できる
+  useEffect(() => {
+    const token = liff?.idToken
+    if (!isCorporate || !token || !corporateName.trim() || !corporatePrefecture || !corporateAddress.trim()) {
+      setRegistryApproved(false)
+      return
+    }
+    let cancelled = false
+    const t = setTimeout(() => {
+      checkCorporateRegistration(token, { corporate_name: corporateName, corporate_prefecture: corporatePrefecture, corporate_address: corporateAddress })
+        .then((approved) => { if (!cancelled) setRegistryApproved(approved) })
+        .catch(() => { if (!cancelled) setRegistryApproved(false) })
+    }, 600)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [isCorporate, liff?.idToken, corporateName, corporatePrefecture, corporateAddress])
+  useEffect(() => { if (!registryApproved) setRegistryResubmit(false) }, [registryApproved])
 
   // 本人確認方法はフォームでは選ばせず、撮影(eKYC)の中で選ぶ。展開フラグONなら常にeKYC必須
   const needsKyc = ekycRollout
@@ -576,6 +684,38 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
     setSubmitError(null)
 
     try {
+      // 法人申込: 先に登記簿の写真を送り、その登録IDを申込に付ける（確認済みの 2 回目以降は送らない）
+      let registrationId: string | undefined
+      if (isCorporate && needsRegistryUpload) {
+        const fail = (message: string) => {
+          setLoading(false)
+          submittingRef.current = false
+          setSubmitError(message)
+          toast.error(message)
+        }
+        if (registryFiles.length === 0) return fail('登記簿（履歴事項全部証明書）の写真をアップロードしてください')
+        const key = JSON.stringify([corporateName, corporateNumber, corporatePrefecture, corporateAddress, registryFiles.map((f) => [f.name, f.size, f.lastModified])])
+        if (uploadedRegistry.current?.key === key) {
+          registrationId = uploadedRegistry.current.id
+        } else {
+          const started = await startCorporateRegistration({
+            corporate_name: corporateName, corporate_number: corporateNumber.trim(),
+            corporate_prefecture: corporatePrefecture, corporate_address: corporateAddress,
+            line_id_token: liff?.inLiff ? liff.idToken || undefined : undefined,
+          })
+          if ('error' in started) return fail(started.error ?? '登記簿の登録を開始できませんでした')
+          for (const file of registryFiles) {
+            const body = new FormData()
+            body.set('registration_id', started.id)
+            body.set('file', await shrinkImageForUpload(file), 'registry.jpg')
+            const uploaded = await uploadCorporateRegistryFile(body)
+            if (uploaded.error) return fail(uploaded.error)
+          }
+          uploadedRegistry.current = { key, id: started.id }
+          registrationId = started.id
+        }
+      }
+
       const result = await createOrder({
         quote_token: quoteToken,
         items: cart.map(({ product_id, product_name, unit_price, quantity }) => ({
@@ -589,17 +729,25 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
           customer_line_name: customerLineName,
           customer_phone: customerPhone || '',
           customer_birth_date: customerBirthDate,
-          customer_occupation: customerOccupation,
-          customer_prefecture: customerPrefecture as typeof PREFECTURES[number],
-          customer_address: customerAddress,
+          customer_occupation: effectiveOccupation,
+          customer_prefecture: effectivePrefecture as typeof PREFECTURES[number],
+          customer_address: effectiveAddress,
           customer_not_invoice_issuer: customerNotInvoiceIssuer,
-          invoice_issuer_number: customerNotInvoiceIssuer ? '' : invoiceIssuerNumber,
+          invoice_issuer_number: customerNotInvoiceIssuer ? '' : invoiceIssuerNumber.trim(),
           bank_name: bankName,
           bank_branch: bankBranch,
           bank_account_type: bankAccountType,
           bank_account_number: bankAccountNumber,
           bank_account_holder: bankAccountHolder,
         },
+        corporate: isCorporate ? {
+          corporate_name: corporateName,
+          corporate_number: corporateNumber.trim(),
+          corporate_prefecture: corporatePrefecture as typeof PREFECTURES[number],
+          corporate_address: corporateAddress,
+          applicant_role: corporateRole,
+          registration_id: registrationId,
+        } : undefined,
         office_id: selectedOfficeId,
         shipped_date: shippedDate || undefined,
         price_date: priceDate || undefined,
@@ -1078,17 +1226,164 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                 </div>
               )}
 
+              {corporateEnabled && (
+                <div className="space-y-3">
+                  <h3 className="font-medium">お申し込みの区分 <span className="text-destructive">*</span></h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className={`block cursor-pointer rounded-lg border-2 px-3.5 py-3 ${applicantType === 'individual' ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                      <input type="radio" name="applicant-type" className="sr-only" checked={applicantType === 'individual'} onChange={() => setApplicantType('individual')} />
+                      <span className="block font-semibold">個人</span>
+                      <span className="block text-xs text-muted-foreground">個人名義の口座へお振込み</span>
+                    </label>
+                    <label className={`block cursor-pointer rounded-lg border-2 px-3.5 py-3 ${applicantType === 'corporate' ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                      <input type="radio" name="applicant-type" className="sr-only" checked={applicantType === 'corporate'} onChange={() => setApplicantType('corporate')} />
+                      <span className="block font-semibold">法人</span>
+                      <span className="block text-xs text-muted-foreground">法人名義の口座へお振込み</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {isCorporate && (
+                <>
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    <p className="font-semibold">法人でのお申し込みについて</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                      <li>代表者の方、または従業員（担当者）の方がお申し込みいただけます。</li>
+                      <li>本人確認は、お申し込みされるご本人の身分証で行います。</li>
+                      <li>お振込み先は、法人名義の口座に限ります。</li>
+                      <li>登記簿（履歴事項全部証明書）の写真のアップロードが必要です。</li>
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="font-medium">お申し込みされる方 <span className="text-destructive">*</span></h3>
+                    <div className="grid grid-cols-2 gap-3">
+                    <label className={`block cursor-pointer rounded-lg border-2 px-3.5 py-3 ${corporateRole === 'representative' ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                      <input type="radio" name="corporate-role" className="sr-only" checked={corporateRole === 'representative'} onChange={() => setCorporateRole('representative')} />
+                      <span className="block font-semibold">代表者</span>
+                      <span className="block text-xs text-muted-foreground">登記されている代表者ご本人</span>
+                    </label>
+                    <label className={`block cursor-pointer rounded-lg border-2 px-3.5 py-3 ${corporateRole === 'employee' ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                      <input type="radio" name="corporate-role" className="sr-only" checked={corporateRole === 'employee'} onChange={() => setCorporateRole('employee')} />
+                      <span className="block font-semibold">従業員（担当者）</span>
+                      <span className="block text-xs text-muted-foreground">法人に所属する担当の方</span>
+                    </label>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    <h3 className="font-medium">法人情報</h3>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2 sm:col-span-2">
+                        <Label>法人名 <span className="text-destructive">*</span></Label>
+                        <Input value={corporateName} onChange={(e) => setCorporateName(e.target.value)} placeholder="株式会社山田商事" maxLength={200} />
+                        <p className="text-xs text-muted-foreground">登記されている正式な名称でご入力ください</p>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>法人番号</Label>
+                        <Input value={corporateNumber} onChange={(e) => setCorporateNumber(e.target.value)} placeholder="1234567890123" inputMode="numeric" maxLength={13} />
+                        {corporateNumber.trim() && !/^[0-9]{13}$/.test(corporateNumber.trim())
+                          ? <p className="text-xs text-destructive">法人番号は13桁の数字で入力してください</p>
+                          : <p className="text-xs text-muted-foreground">13桁の数字（分かる場合のみ）</p>}
+                      </div>
+                      <div className="space-y-2">
+                        <Label>法人の郵便番号</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            value={corporatePostalCode}
+                            onChange={(e) => {
+                              const v = e.target.value
+                              setCorporatePostalCode(v)
+                              if (v.replace(/[^0-9]/g, '').length === 7) lookupAddressByPostal(v, 'corporate')
+                            }}
+                            placeholder="1500041"
+                            inputMode="numeric"
+                            maxLength={8}
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => lookupAddressByPostal(corporatePostalCode, 'corporate')}
+                            disabled={postalLookingUp || corporatePostalCode.replace(/[^0-9]/g, '').length !== 7}
+                          >
+                            {postalLookingUp ? '検索中...' : '住所検索'}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>法人の都道府県 <span className="text-destructive">*</span></Label>
+                        <Select value={corporatePrefecture} onValueChange={setCorporatePrefecture}>
+                          <SelectTrigger><SelectValue placeholder="選択してください" /></SelectTrigger>
+                          <SelectContent>
+                            {PREFECTURES.map((pref) => (
+                              <SelectItem key={pref} value={pref}>{pref}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>法人の住所 <span className="text-destructive">*</span></Label>
+                        <Input value={corporateAddress} onChange={(e) => setCorporateAddress(e.target.value)} placeholder="渋谷区..." maxLength={500} />
+                        <p className="text-xs text-muted-foreground">登記されている住所をご入力ください</p>
+                      </div>
+                      <div className="space-y-2 sm:col-span-2">
+                        <Label>登記簿（履歴事項全部証明書） <span className="text-destructive">*</span></Label>
+                        {registryApproved && (
+                          <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+                            <p><CheckCircle className="mr-1 inline h-4 w-4" />前回のお申し込みで確認済みのため、今回のアップロードは不要です。</p>
+                            <label className="mt-2 flex items-start gap-2">
+                              <input type="checkbox" className="mt-1" checked={registryResubmit} onChange={(e) => setRegistryResubmit(e.target.checked)} />
+                              <span>法人名・住所・代表者に変更があるため、新しい登記簿を提出する</span>
+                            </label>
+                          </div>
+                        )}
+                        {needsRegistryUpload && (
+                          <>
+                            <Input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              multiple
+                              onChange={(e) => { addRegistryFiles(e.target.files); e.target.value = '' }}
+                            />
+                            {registryFiles.length > 0 && (
+                              <ul className="space-y-1 text-sm">
+                                {registryFiles.map((file, i) => (
+                                  <li key={`${file.name}-${file.lastModified}-${i}`} className="flex items-center justify-between gap-2 rounded-md border px-3 py-1.5">
+                                    <span className="min-w-0 truncate">{i + 1}枚目: {file.name}</span>
+                                    <Button type="button" variant="ghost" size="sm" onClick={() => setRegistryFiles(registryFiles.filter((_, j) => j !== i))}>
+                                      <Trash2 className="h-4 w-4" />
+                                      <span className="sr-only">この写真を外す</span>
+                                    </Button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            <p className="text-xs text-muted-foreground">
+                              全ページの写真をアップロードしてください（{MAX_REGISTRY_FILES}枚まで・PDFは不可）。2回目以降のお申し込みでは省略できます
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <Separator />
+                </>
+              )}
+
               <div className="space-y-4">
-                <h3 className="font-medium">基本情報</h3>
+                <h3 className="font-medium">{isCorporate ? (isEmployee ? '担当者（お申し込みされる方）の情報' : '代表者の情報') : '基本情報'}</h3>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <Label>お名前 <span className="text-destructive">*</span></Label>
+                    <Label>{isCorporate ? `${applicantLabel}のお名前` : 'お名前'} <span className="text-destructive">*</span></Label>
                     <Input
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       placeholder="山田 太郎"
                       required
                     />
+                    {isCorporate && <p className="text-xs text-muted-foreground">身分証と同じお名前でご入力ください</p>}
                   </div>
                   <div className="space-y-2">
                     <Label>LINE登録名 <span className="text-destructive">*</span></Label>
@@ -1131,6 +1426,17 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                       <p className="text-xs text-destructive">生年月日が未来の日付になっています</p>
                     )}
                   </div>
+                  {isCorporate ? (
+                  <div className="space-y-2">
+                    <Label>{isEmployee ? '部署・役職' : '役職'} <span className="text-destructive">*</span></Label>
+                    <Input
+                      value={corporatePosition}
+                      onChange={(e) => setCorporatePosition(e.target.value)}
+                      placeholder={isEmployee ? '営業部 主任' : '代表取締役'}
+                      maxLength={100}
+                    />
+                  </div>
+                  ) : (
                   <div className="space-y-2">
                     <Label>職業 <span className="text-destructive">*</span></Label>
                     <Select
@@ -1155,6 +1461,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                       />
                     )}
                   </div>
+                  )}
                   <div className="space-y-2">
                     <Label>電話番号</Label>
                     <Input
@@ -1164,6 +1471,13 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                       placeholder="090-1234-5678"
                     />
                   </div>
+                  {isCorporate && !isEmployee && (
+                    <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                      <input type="checkbox" checked={sameAsCorporateAddress} onChange={(e) => setSameAsCorporateAddress(e.target.checked)} />
+                      <span>代表者の住所は法人の住所と同じ</span>
+                    </label>
+                  )}
+                  {!useCorporateAddress && (<>
                   <div className="space-y-2">
                     <Label>郵便番号</Label>
                     <div className="flex gap-2">
@@ -1191,7 +1505,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                     <p className="text-xs text-muted-foreground">7桁を入力すると都道府県・住所が自動入力されます（番地以降は手入力）</p>
                   </div>
                   <div className="space-y-2">
-                    <Label>都道府県 <span className="text-destructive">*</span></Label>
+                    <Label>{isCorporate ? `${applicantLabel}の都道府県` : '都道府県'} <span className="text-destructive">*</span></Label>
                     <Select
                       value={customerPrefecture}
                       onValueChange={setCustomerPrefecture}
@@ -1207,14 +1521,16 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>住所 <span className="text-destructive">*</span></Label>
+                    <Label>{isCorporate ? `${applicantLabel}の住所` : '住所'} <span className="text-destructive">*</span></Label>
                     <Input
                       value={customerAddress}
                       onChange={(e) => setCustomerAddress(e.target.value)}
                       placeholder="渋谷区..."
                       required
                     />
+                    {isCorporate && <p className="text-xs text-muted-foreground">身分証に記載の住所をご入力ください</p>}
                   </div>
+                  </>)}
                   <div className="space-y-3 sm:col-span-2">
                     <Label>適格請求書発行事業者ですか？ <span className="text-destructive">*</span></Label>
                     <div className="flex gap-4">
@@ -1226,7 +1542,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                           onChange={() => { setCustomerNotInvoiceIssuer(true); setInvoiceIssuerNumber('') }}
                           className="accent-primary"
                         />
-                        <span>ない</span>
+                        <span>いいえ</span>
                       </label>
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
@@ -1236,19 +1552,25 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                           onChange={() => setCustomerNotInvoiceIssuer(false)}
                           className="accent-primary"
                         />
-                        <span>ある</span>
+                        <span>はい</span>
                       </label>
                     </div>
                     {!customerNotInvoiceIssuer && (
                       <div className="space-y-2">
-                        <Label>事業者番号</Label>
+                        <Label>登録番号（T番号） <span className="text-destructive">*</span></Label>
                         <Input
                           value={invoiceIssuerNumber}
-                          onChange={(e) => setInvoiceIssuerNumber(e.target.value)}
+                          onChange={(e) => setInvoiceIssuerNumber(e.target.value.toUpperCase())}
                           placeholder="T1234567890123"
                           maxLength={14}
+                          aria-invalid={!invoiceNumberValid}
                         />
                         <p className="text-xs text-muted-foreground">T + 13桁の数字で入力してください</p>
+                        {!invoiceNumberValid && (
+                          <p className="text-xs text-destructive">
+                            {invoiceIssuerNumber.trim() ? '形式が違います（T + 13桁の数字）' : '「はい」の場合は登録番号の入力が必要です'}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1316,9 +1638,10 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                     <Input
                       value={bankAccountHolder}
                       onChange={(e) => setBankAccountHolder(e.target.value)}
-                      placeholder="ヤマダ タロウ"
+                      placeholder={isCorporate ? 'カ）ヤマダシヨウジ' : 'ヤマダ タロウ'}
                       required
                     />
+                    {isCorporate && <p className="text-xs text-muted-foreground">法人名義の口座に限ります。{applicantLabel}個人の口座にはお振込みできません</p>}
                   </div>
                 </div>
               </div>
@@ -1390,8 +1713,37 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
 
               <Separator />
 
+              {isCorporate && (
+                <>
+                  <div>
+                    <h3 className="font-medium mb-3">法人情報</h3>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                      <dt className="text-muted-foreground">法人名</dt>
+                      <dd>{corporateName}</dd>
+                      {corporateNumber.trim() && (
+                        <>
+                          <dt className="text-muted-foreground">法人番号</dt>
+                          <dd>{corporateNumber.trim()}</dd>
+                        </>
+                      )}
+                      <dt className="text-muted-foreground">法人の住所</dt>
+                      <dd>{corporatePrefecture}{corporateAddress}</dd>
+                      <dt className="text-muted-foreground">お申し込みされる方</dt>
+                      <dd>{isEmployee ? '従業員（担当者）' : '代表者'}</dd>
+                      <dt className="text-muted-foreground">登記簿</dt>
+                      <dd>
+                        {!needsRegistryUpload ? '前回のお申し込みで確認済み（今回は不要）'
+                          : registryFiles.length > 0 ? `写真 ${registryFiles.length} 枚（申込の確定時に送信します）`
+                          : <span className="text-destructive">写真がまだ選ばれていません。前の画面に戻ってアップロードしてください</span>}
+                      </dd>
+                    </dl>
+                  </div>
+                  <Separator />
+                </>
+              )}
+
               <div>
-                <h3 className="font-medium mb-3">お客様情報</h3>
+                <h3 className="font-medium mb-3">{isCorporate ? `お客様情報（${applicantLabel}）` : 'お客様情報'}</h3>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
                   <dt className="text-muted-foreground">お名前</dt>
                   <dd>{customerName}</dd>
@@ -1399,25 +1751,25 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                   <dd>{customerLineName}</dd>
                   <dt className="text-muted-foreground">生年月日</dt>
                   <dd>{customerBirthDate}</dd>
-                  <dt className="text-muted-foreground">職業</dt>
-                  <dd>{customerOccupation}</dd>
+                  <dt className="text-muted-foreground">{isCorporate ? (isEmployee ? '部署・役職' : '役職') : '職業'}</dt>
+                  <dd>{effectiveOccupation}</dd>
                   {customerPhone && (
                     <>
                       <dt className="text-muted-foreground">電話番号</dt>
                       <dd>{customerPhone}</dd>
                     </>
                   )}
-                  {customerPrefecture && (
+                  {effectivePrefecture && (
                     <>
                       <dt className="text-muted-foreground">都道府県</dt>
-                      <dd>{customerPrefecture}</dd>
+                      <dd>{effectivePrefecture}</dd>
                     </>
                   )}
                   <dt className="text-muted-foreground">住所</dt>
-                  <dd>{customerAddress}</dd>
+                  <dd>{effectiveAddress}</dd>
                   <dt className="text-muted-foreground">適格請求書発行事業者</dt>
                   <dd>
-                    {customerNotInvoiceIssuer ? 'なし' : `あり (${invoiceIssuerNumber})`}
+                    {customerNotInvoiceIssuer ? 'いいえ' : `はい (${invoiceIssuerNumber})`}
                   </dd>
                 </dl>
               </div>
@@ -1507,7 +1859,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
           ) : (
             <Button
               onClick={handleSubmit}
-              disabled={loading || (needsKyc && !kycDone && !deferKyc)}
+              disabled={loading || (needsKyc && !kycDone && !deferKyc) || (needsRegistryUpload && registryFiles.length === 0) || (!customerNotInvoiceIssuer && !invoiceNumberValid)}
               size="lg"
               className="text-base px-8"
             >

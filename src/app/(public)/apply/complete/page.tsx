@@ -26,6 +26,7 @@ import {
 import { getActiveProducts } from '@/actions/products'
 import { getEkycRolloutEnabled } from '@/actions/kyc'
 import { initLiff } from '@/lib/liff-client'
+import { CorporateRegistryStatus } from '@/components/public/corporate-registry-status'
 import type { Office, Product } from '@/types/database'
 
 interface EditableItem {
@@ -495,6 +496,7 @@ function CompleteContent() {
               </div>
             )}
 
+            <CorporateRegistryStatus orderNumber={orderNumber} />
             {kycWaiting && (
               <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-left text-sm">
                 <p className="font-bold">本人確認待ちで仮受付しました</p>

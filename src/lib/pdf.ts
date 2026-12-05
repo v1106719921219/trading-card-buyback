@@ -79,10 +79,23 @@ export async function generateInspectionPdf(
   // ===== お客様情報（左側） =====
   let y = 48
   doc.setFontSize(10)
-  doc.text(`${order.customer_name}  様`, 14, y)
-  y += 6
-  if (order.customer_prefecture || order.customer_address) {
-    const address = `${order.customer_prefecture ?? ''}${order.customer_address ?? ''}`
+  if (order.applicant_type === 'corporate' && order.corporate_name) {
+    // 法人申込: 宛名は法人名。申込者（代表者・担当者）は 2 行目に添える
+    doc.text(`${order.corporate_name}  御中`, 14, y)
+    y += 5
+    doc.setFontSize(8)
+    doc.text(`ご担当: ${order.customer_name} 様`, 14, y)
+    doc.setFontSize(10)
+    y += 5
+  } else {
+    doc.text(`${order.customer_name}  様`, 14, y)
+    y += 6
+  }
+  const corporateAddressee = order.applicant_type === 'corporate' && !!order.corporate_name
+  if (corporateAddressee || order.customer_prefecture || order.customer_address) {
+    const address = corporateAddressee
+      ? `${order.corporate_prefecture ?? ''}${order.corporate_address ?? ''}`
+      : `${order.customer_prefecture ?? ''}${order.customer_address ?? ''}`
     // 長い住所は折り返し
     const lines = doc.splitTextToSize(address, 90)
     doc.setFontSize(8)
