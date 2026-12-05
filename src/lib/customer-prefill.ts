@@ -1,6 +1,7 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireTenantId } from '@/lib/tenant'
+import { lookupCorporatePrefill } from '@/lib/corporate'
 
 const CUSTOMER_COLUMNS = 'customer_name, customer_line_name, customer_email, customer_phone, customer_birth_date, customer_occupation, customer_prefecture, customer_address, customer_not_invoice_issuer, invoice_issuer_number, customer_identity_method, bank_name, bank_branch, bank_account_type, bank_account_number, bank_account_holder'
 
@@ -24,5 +25,5 @@ export async function lookupCustomerByLineUserId(lineUserId: string) {
     return null
   }
 
-  return data
+  return { ...data, corporate: await lookupCorporatePrefill(supabase, tenantId, lineUserId) }
 }

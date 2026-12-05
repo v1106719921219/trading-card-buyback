@@ -16,6 +16,8 @@ export const IDENTITY_METHODS = [
   'パスポート',
 ] as const
 
+export const INVOICE_NUMBER_PATTERN = /^T[0-9]{13}$/
+
 export const customerInfoSchema = z.object({
   customer_name: z.string().min(1, 'お名前を入力してください').max(100),
   customer_line_name: z.string().min(1, 'LINE登録名を入力してください').max(100),
@@ -27,7 +29,7 @@ export const customerInfoSchema = z.object({
   customer_prefecture: z.enum(PREFECTURES, { message: '都道府県を選択してください' }),
   customer_address: z.string().min(1, '住所を入力してください').max(500),
   customer_not_invoice_issuer: z.boolean(),
-  invoice_issuer_number: z.string().optional().or(z.literal('')).transform(v => v || null),
+  invoice_issuer_number: z.string().trim().optional().or(z.literal('')).transform(v => v || null),
   // 本人確認方法はフォームでは選ばせず、eKYC撮影で選んだ種類を注文に反映する（任意）
   customer_identity_method: z.enum(IDENTITY_METHODS).optional().or(z.literal('')),
   bank_name: z.string().min(1, '銀行名を入力してください').max(100),
@@ -35,12 +37,29 @@ export const customerInfoSchema = z.object({
   bank_account_type: z.enum(['普通', '当座']),
   bank_account_number: z.string().regex(/^[0-9]{7,8}$/, '口座番号は7桁または8桁の数字で入力してください'),
   bank_account_holder: z.string().min(1, '口座名義を入力してください').max(100),
+}).superRefine((v, ctx) => {
+  // 適格請求書発行事業者「はい」のときは登録番号（T + 13桁）が必須
+  if (!v.customer_not_invoice_issuer && !INVOICE_NUMBER_PATTERN.test(v.invoice_issuer_number ?? '')) {
+    ctx.addIssue({ code: 'custom', path: ['invoice_issuer_number'], message: '適格請求書発行事業者の登録番号（T + 13桁の数字）を入力してください' })
+  }
+})
+
+// 法人申込。申込者本人（代表者または従業員）の情報は customer_* に入り、ここは法人そのものの情報
+export const corporateInfoSchema = z.object({
+  corporate_name: z.string().trim().min(1, '法人名を入力してください').max(200),
+  corporate_number: z.string().trim().regex(/^[0-9]{13}$/, '法人番号は13桁の数字で入力してください').optional().or(z.literal('')),
+  corporate_prefecture: z.enum(PREFECTURES, { message: '法人の都道府県を選択してください' }),
+  corporate_address: z.string().trim().min(1, '法人の住所を入力してください').max(500),
+  applicant_role: z.enum(['representative', 'employee'], { message: 'お申し込みされる方を選択してください' }),
+  // 今回アップロードした登記簿の登録ID。無い場合は、同じ法人で確認済みの登録を使う（2回目以降）
+  registration_id: z.string().uuid().optional(),
 })
 
 export const createOrderSchema = z.object({
   items: z.array(orderItemSchema).min(1, '商品を1つ以上選択してください').max(500),
   quote_token: z.string().max(1_000_000),
   customer: customerInfoSchema,
+  corporate: corporateInfoSchema.optional(),
   customer_id: z.string().uuid().optional(),
   office_id: z.string().uuid('発送先事務所を選択してください'),
   shipped_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '発送日を入力してください').optional(),
@@ -58,3 +77,4 @@ export const createOrderSchema = z.object({
 export type CreateOrderInput = z.infer<typeof createOrderSchema>
 export type OrderItemInput = z.infer<typeof orderItemSchema>
 export type CustomerInfoInput = z.infer<typeof customerInfoSchema>
+export type CorporateInfoInput = z.infer<typeof corporateInfoSchema>

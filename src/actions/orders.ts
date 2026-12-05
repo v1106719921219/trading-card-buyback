@@ -20,6 +20,7 @@ import { verifyOrderQuote } from '@/lib/order-quote'
 import { hasKycAccess } from '@/lib/kyc/access'
 import { verifyLineIdToken } from '@/lib/line-verify'
 import { assertOrderAccessConfigured, grantOrderAccess, hasOrderAccess } from '@/lib/order-access'
+import { findApprovedCorporateRegistration, hasCorporateAccess, sameCorporate } from '@/lib/corporate'
 
 
 export async function createOrder(input: CreateOrderInput) {
@@ -238,6 +239,43 @@ export async function createOrder(input: CreateOrderInput) {
   // LINE経由でない（未連携＝Web直接や勝手な申込）は「承認待ち」にしてスタッフが承認する
   const isLineVerified = !!lineUserId
 
+  // 法人申込: 登記簿の登録を決める。今回アップロードした登録（draft）か、同じ LINE 本人・同じ法人で確認済みの登録を使う。
+  // 個人の申込では法人用の列を一切送らない（法人申込に未対応の DB でも個人の申込が今までどおり通るようにするため）
+  const corporate = parsed.data.corporate
+  let corporateFields: Record<string, string | null> = {}
+  let corporateDraftId: string | null = null
+  if (corporate) {
+    const identity = { corporate_name: corporate.corporate_name, prefecture: corporate.corporate_prefecture, address: corporate.corporate_address }
+    let registrationId: string
+    let verifiedAt: string | null = null
+    if (corporate.registration_id) {
+      if (!await hasCorporateAccess(tenantId, corporate.registration_id)) return { error: '登記簿の確認に失敗しました。登記簿をもう一度アップロードしてください' }
+      const { data: registration } = await supabase.from('corporate_registrations').select('id, status, corporate_name, prefecture, address')
+        .eq('id', corporate.registration_id).eq('tenant_id', tenantId).maybeSingle()
+      if (!registration || registration.status !== 'draft' || !sameCorporate(registration, identity)) return { error: '法人情報が変更されています。登記簿をもう一度アップロードしてください' }
+      const { count } = await supabase.from('corporate_registration_files').select('id', { count: 'exact', head: true })
+        .eq('tenant_id', tenantId).eq('registration_id', registration.id)
+      if (!count) return { error: '登記簿（履歴事項全部証明書）の画像をアップロードしてください' }
+      registrationId = registration.id
+      corporateDraftId = registration.id
+    } else {
+      const approved = lineUserId ? await findApprovedCorporateRegistration(supabase, tenantId, lineUserId, identity) : null
+      if (!approved) return { error: '登記簿（履歴事項全部証明書）の画像をアップロードしてください' }
+      registrationId = approved.id
+      verifiedAt = new Date().toISOString()
+    }
+    corporateFields = {
+      applicant_type: 'corporate',
+      corporate_registration_id: registrationId,
+      corporate_name: corporate.corporate_name,
+      corporate_number: corporate.corporate_number || null,
+      corporate_prefecture: corporate.corporate_prefecture,
+      corporate_address: corporate.corporate_address,
+      corporate_applicant_role: corporate.applicant_role,
+      ...(verifiedAt ? { corporate_verified_at: verifiedAt } : {}),
+    }
+  }
+
   // Create order
   const { data: order, error: orderError } = await supabase
     .from('orders')
@@ -275,6 +313,7 @@ export async function createOrder(input: CreateOrderInput) {
       buyback_type: buyback_type ?? 'minimum_guarantee',
       line_user_id: lineUserId,
       tenant_id: tenantId,
+      ...corporateFields,
     })
     .select('id, order_number')
     .single()
@@ -301,6 +340,14 @@ export async function createOrder(input: CreateOrderInput) {
     // Rollback order
     await supabase.from('orders').delete().eq('id', order.id)
     return { error: `注文明細の作成に失敗しました: ${itemsError.message}` }
+  }
+
+  // 今回アップロードされた登記簿を「確認待ち」にする（ここまでは draft で、注文に紐付いて初めて確認の対象になる）
+  if (corporateDraftId) {
+    const { error: registrationError } = await supabase.from('corporate_registrations')
+      .update({ status: 'pending', updated_at: new Date().toISOString(), ...(lineUserId ? { line_user_id: lineUserId } : {}) })
+      .eq('id', corporateDraftId).eq('tenant_id', tenantId).eq('status', 'draft')
+    if (registrationError) console.error('[createOrder] 登記簿を確認待ちにできませんでした:', registrationError)
   }
 
   // PSA10シングルは1枚でも申込が入ったら自動締切（価格表から外して以降の申込を止める）。
@@ -366,6 +413,7 @@ export async function createOrder(input: CreateOrderInput) {
       bank_account_number: customer.bank_account_number,
       bank_account_holder: customer.bank_account_holder,
       total_amount,
+      corporate: corporate ? { name: corporate.corporate_name, number: corporate.corporate_number || null, role: corporate.applicant_role } : null,
       office_name: office?.name || '',
       shipped_date: shipped_date || null,
       items: items.map((i) => ({

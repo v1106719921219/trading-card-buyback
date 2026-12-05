@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/switch'
 import { createClient } from '@/lib/supabase/client'
 import { updateOffice } from '@/actions/offices'
 import { getInspectorNameSettings, saveInspectorNameSettings } from '@/actions/inspection'
+import { setCorporateApplyEnabled } from '@/actions/corporate'
 import { toast } from 'sonner'
 import type { AppSetting, Office } from '@/types/database'
 
@@ -28,6 +29,8 @@ export default function SettingsPage() {
   const [savingArQuality, setSavingArQuality] = useState(false)
   const [ekycRollout, setEkycRollout] = useState(false)
   const [savingEkycRollout, setSavingEkycRollout] = useState(false)
+  const [corporateApply, setCorporateApply] = useState(false)
+  const [savingCorporateApply, setSavingCorporateApply] = useState(false)
 
   // 検品者リスト（検品入力の選択肢・東京のみ）
   const isChiba = (process.env.NEXT_PUBLIC_SITE_URL ?? '').includes('chiba')
@@ -55,6 +58,7 @@ export default function SettingsPage() {
     setArQualityEnabled(arSetting?.value === 'true')
     const ekycSetting = data?.find((s) => s.key === 'ekyc_rollout_enabled')
     setEkycRollout(ekycSetting?.value === 'true')
+    setCorporateApply(data?.find((s) => s.key === 'corporate_apply_enabled')?.value === 'true')
   }
 
   async function fetchOffices() {
@@ -162,6 +166,18 @@ export default function SettingsPage() {
     toast.success(checked ? '美品査定受付を有効にしました' : '美品査定受付を無効にしました')
   }
 
+  async function handleCorporateApplyToggle(checked: boolean) {
+    setSavingCorporateApply(true)
+    const result = await setCorporateApplyEnabled(checked)
+    setSavingCorporateApply(false)
+    if (result.error) {
+      toast.error(result.error)
+      return
+    }
+    setCorporateApply(checked)
+    toast.success(checked ? '法人申込の受付を有効にしました' : '法人申込の受付を無効にしました')
+  }
+
   async function handleEkycRolloutToggle(checked: boolean) {
     setSavingEkycRollout(true)
     const { error } = await supabase
@@ -219,6 +235,22 @@ export default function SettingsPage() {
                 checked={ekycRollout}
                 onCheckedChange={handleEkycRolloutToggle}
                 disabled={loading || savingEkycRollout}
+              />
+            </div>
+          )}
+          {!isChiba && (
+            <div className="flex items-center justify-between">
+              <div className="space-y-0.5">
+                <Label htmlFor="corporate_apply_toggle">法人申込の受付</Label>
+                <p className="text-sm text-muted-foreground">
+                  ONにすると申込フォームで「個人／法人」を選べるようになります（OFFの間は個人の申込だけ）
+                </p>
+              </div>
+              <Switch
+                id="corporate_apply_toggle"
+                checked={corporateApply}
+                onCheckedChange={handleCorporateApplyToggle}
+                disabled={loading || savingCorporateApply}
               />
             </div>
           )}
@@ -341,7 +373,7 @@ export default function SettingsPage() {
             <p className="text-muted-foreground">設定がありません</p>
           ) : (
             <>
-              {settings.filter((s) => !s.key.startsWith('inspector_names') && s.key !== 'ekyc_rollout_enabled').map((setting) => (
+              {settings.filter((s) => !s.key.startsWith('inspector_names') && s.key !== 'ekyc_rollout_enabled' && s.key !== 'corporate_apply_enabled').map((setting) => (
                 <div key={setting.key} className="space-y-1">
                   <Label htmlFor={setting.key}>{setting.key}</Label>
                   {setting.description && (

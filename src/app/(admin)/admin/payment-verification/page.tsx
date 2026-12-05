@@ -1,5 +1,6 @@
 'use client'
 
+import { OrderPartyName } from '@/components/admin/order-party-name'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { AdminHeader } from '@/components/admin/header'
@@ -350,7 +351,7 @@ export default function PaymentVerificationPage() {
                   </TableCell>
                   <TableCell>
                     <span className="flex items-center gap-1.5">
-                      {order.customer_name}
+                      <OrderPartyName order={order} />
                       <Badge
                         variant="secondary"
                         className={`cursor-pointer text-[10px] px-1.5 py-0 ${

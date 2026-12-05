@@ -1,5 +1,6 @@
 'use client'
 
+import { corporateUnverified } from '@/lib/corporate-display'
 import { useEffect, useRef, useState } from 'react'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -39,7 +40,9 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
   const [signature, setSignature] = useState<string | null>(null)
   const paid = ['振込済', '振込確認済'].includes(order.status)
   const kycWaiting = !!order.kyc_deferred && !order.identity_verified_at
-  const canRecord = !kycWaiting && ['admin', 'manager'].includes(role || '') && ['申込', '発送済', '検品完了'].includes(order.status) && remaining > 0
+  // 法人申込は、登記簿を確認済みにするまで支払えない（DB 側でも止めている）
+  const corporateWaiting = corporateUnverified(order)
+  const canRecord = !kycWaiting && !corporateWaiting && ['admin', 'manager'].includes(role || '') && ['申込', '発送済', '検品完了'].includes(order.status) && remaining > 0
   const numericAmount = Number(amount)
   const partialCash = effectiveMethod === 'cash' && Number.isSafeInteger(numericAmount) && numericAmount > 0 && numericAmount < remaining
   const valid = !(cashRoute && bankOnly) && /^\d+$/.test(amount) && Number.isSafeInteger(numericAmount) && numericAmount > 0 && numericAmount <= remaining && !!date && (!partialCash || plan !== null)
@@ -84,6 +87,7 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
     <CardContent className="space-y-4">
       {!paid && order.status !== 'キャンセル' && ['admin', 'manager'].includes(role || '') && <PaymentRouteControl key={`${order.id}:${order.updated_at}`} order={order} onSaved={onSaved} />}
       {cashRoute && <p className="rounded border border-orange-300 bg-orange-50 p-3 text-sm font-semibold">支払予定が「{plannedPaymentLabel(order.planned_payment_method)}」の注文です。振込一覧・振込CSV・一括振込の対象には入りません。{isUndecidedPaymentOrder(order) ? '残りの受け取り方法が決まったら、上の支払予定で選んでください。' : '残りを振込にする場合は、上の支払予定を銀行振込にしてください。'}</p>}
+      {corporateWaiting && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">法人申込の登記簿が未確認です。「法人情報」で確認済みにするまで、振込・現金払いは登録できません。</p>}
       {kycWaiting && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">本人確認待ちの仮受付です。承認完了まで、一部払いを含む振込・現金払いは登録できません。</p>}
       {bankOnly && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm">紙の本人確認承認済みです。確認した本人名義口座への銀行振込に限ります（現金不可）。</p>}
       <p className="font-semibold">{paidAmount(order) > 0 ? paymentStatusLabel(order) : '未払い'}</p>

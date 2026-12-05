@@ -1,5 +1,7 @@
 'use client'
 
+import { corporateUnverified } from '@/lib/corporate-display'
+import { OrderPartyName } from '@/components/admin/order-party-name'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { AdminHeader } from '@/components/admin/header'
@@ -91,7 +93,7 @@ export default function PaymentsPage() {
     const sorted = sortByOrderNumber((data || []).filter(isBankTransferOrder))
     setOrders(sorted)
     // DBに保存されたチェック状態を復元
-    const checked = sorted.filter((o) => o.payment_checked && (!o.kyc_deferred || o.identity_verified_at)).map((o) => o.id)
+    const checked = sorted.filter((o) => o.payment_checked && (!o.kyc_deferred || o.identity_verified_at) && !corporateUnverified(o)).map((o) => o.id)
     setSelectedIds(new Set(checked))
     setLoading(false)
     checkRepeatTransfers(sorted)
@@ -219,7 +221,7 @@ export default function PaymentsPage() {
   }, [])
 
   async function toggleSelect(id: string) {
-    if (!orders.some(o => o.id === id && isBankTransferOrder(o) && (!o.kyc_deferred || o.identity_verified_at))) return
+    if (!orders.some(o => o.id === id && isBankTransferOrder(o) && (!o.kyc_deferred || o.identity_verified_at) && !corporateUnverified(o))) return
     const next = new Set(selectedIds)
     const newChecked = !next.has(id)
     if (newChecked) next.add(id)
@@ -278,7 +280,7 @@ export default function PaymentsPage() {
 
   async function toggleAll() {
     const allSelected = selectedIds.size === orders.length
-    const ids = orders.filter(o => !o.kyc_deferred || o.identity_verified_at).map((o) => o.id)
+    const ids = orders.filter(o => (!o.kyc_deferred || o.identity_verified_at) && !corporateUnverified(o)).map((o) => o.id)
     if (!ids.length) return
 
     if (allSelected) {
@@ -473,7 +475,7 @@ export default function PaymentsPage() {
                     <TableRow key={order.id}>
                       <TableCell>
                         <Checkbox
-                          disabled={!!order.kyc_deferred && !order.identity_verified_at}
+                          disabled={(!!order.kyc_deferred && !order.identity_verified_at) || corporateUnverified(order)}
                           checked={selectedIds.has(order.id)}
                           onCheckedChange={() => toggleSelect(order.id)}
                         />
@@ -481,10 +483,11 @@ export default function PaymentsPage() {
                       <TableCell className="font-mono text-sm">
                         {order.order_number.replace(/^BB-\d{8}-/, 'BB-')}
                         {order.kyc_deferred && !order.identity_verified_at && <Badge className="ml-2 bg-amber-100 text-amber-900">本人確認待ち・支払不可</Badge>}
+                        {corporateUnverified(order) && <Badge className="ml-2 bg-amber-100 text-amber-900">登記簿 未確認・支払不可</Badge>}
                       </TableCell>
                       <TableCell>
                         <span className="flex items-center gap-1.5">
-                          {order.customer_name}
+                          <OrderPartyName order={order} />
                           <Badge
                             variant="secondary"
                             className={`cursor-pointer text-[10px] px-1.5 py-0 ${
@@ -616,7 +619,7 @@ export default function PaymentsPage() {
                       </TableCell>
                       <TableCell className="font-medium">
                         <span className="flex items-center gap-1.5">
-                          {order.customer_name}
+                          <OrderPartyName order={order} />
                           <Badge
                             variant="secondary"
                             className={`cursor-pointer text-[10px] px-1.5 py-0 ${
