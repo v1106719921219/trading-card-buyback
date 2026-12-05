@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { code128Bars } from '@/lib/code128'
 import { formatYen } from '@/lib/pos-buyback'
-import { LABEL_SIZE_PRESETS, labelFontSizes, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
+import { LABEL_SIZE_PRESETS, labelConditionText, labelFontSizes, labelNameText, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
 
 export interface LabelItem {
   id: string
@@ -127,18 +127,21 @@ export function LabelsScreen({ items, loadError, selected, q, max }: { items: La
   )
 }
 
+/**
+ * ラベル 1 枚。上から、バーコード → 番号と状態 → 商品名（型番） → 税込の売価（2026-12-05 に並びを変更）。
+ * バーコードを上端に置くのは、値札として貼ったときにレジで読み取りやすくするため。
+ */
 function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; showPrice: boolean }) {
   const code = code128Bars(item.barcode)
   const font = labelFontSizes(size)
-  const detail = [item.model_number, item.condition_rank ? `ランク ${item.condition_rank}` : null, item.psa_cert_number ? `PSA ${item.psa_cert_number}` : null].filter(Boolean).join(' ・ ')
+  const condition = labelConditionText(item.condition_rank)
+  const withPrice = showPrice && item.sale_price !== null
   return (
     <div
       className="pos-label flex flex-col overflow-hidden rounded border bg-white text-black shadow-sm"
       style={{ width: `${size.width}mm`, height: `${size.height}mm`, padding: `${font.padding}mm`, boxSizing: 'border-box', fontFamily: 'system-ui, -apple-system, "Hiragino Sans", sans-serif' }}
     >
-      <div style={{ fontSize: `${font.name}mm`, lineHeight: 1.15, fontWeight: 700, maxHeight: `${font.name * 1.15 * font.nameLines}mm`, overflow: 'hidden', wordBreak: 'break-all' }}>{item.name}</div>
-      {detail && font.showDetail ? <div style={{ fontSize: `${font.detail}mm`, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden' }}>{detail}</div> : null}
-      <div style={{ flex: '1 1 0', minHeight: 0, marginTop: '0.5mm', display: 'flex' }}>
+      <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex' }}>
         {code ? (
           // 余白（左右 10 モジュール）つき。棒は縦いっぱいに伸ばし、にじまないよう輪郭をくっきり出す
           <svg viewBox={`0 0 ${code.width} 10`} preserveAspectRatio="none" shapeRendering="crispEdges" style={{ width: '100%', height: '100%' }} role="img" aria-label={`バーコード ${item.barcode}`}>
@@ -148,10 +151,17 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
           </svg>
         ) : null}
       </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: '0.3mm' }}>
-        <span style={{ fontSize: `${font.detail}mm`, fontFamily: 'ui-monospace, Menlo, monospace', letterSpacing: '0.05em' }}>{item.barcode}</span>
-        {showPrice && item.sale_price !== null ? <span style={{ fontSize: `${font.price}mm`, fontWeight: 800, lineHeight: 1 }}>{formatYen(item.sale_price)}</span> : null}
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: '0.4mm', paddingBottom: '0.3mm', borderBottom: '0.2mm solid #000', fontSize: `${font.detail}mm`, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
+        <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', letterSpacing: '0.05em' }}>{item.barcode}</span>
+        {condition ? <span style={{ fontWeight: 700 }}>{condition}</span> : null}
       </div>
+      <div style={{ marginTop: '0.4mm', fontSize: `${font.name}mm`, lineHeight: 1.15, fontWeight: 700, maxHeight: `${font.name * 1.15 * font.nameLines}mm`, overflow: 'hidden', overflowWrap: 'anywhere' }}>{labelNameText(item, font.showDetail)}</div>
+      {withPrice ? (
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: '0.6mm', whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: `${font.name}mm`, fontWeight: 700 }}>税込</span>
+          <span style={{ fontSize: `${font.price}mm`, fontWeight: 800, lineHeight: 1 }}>{formatYen(item.sale_price!)}</span>
+        </div>
+      ) : null}
     </div>
   )
 }

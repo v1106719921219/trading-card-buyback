@@ -48,4 +48,13 @@ assert.ok(l.LABEL_SIZE_PRESETS.every((p) => l.parseLabelSize(p.key) && p.size.wi
 for (const p of l.LABEL_SIZE_PRESETS) assert.ok(l.barcodeModuleWidth(p.size, l.labelFontSizes(p.size).padding) >= 0.25, p.key);
 assert.equal(l.labelFontSizes({ width: 62, height: 20 }).showDetail, false);
 assert.equal(l.labelFontSizes({ width: 62, height: 29 }).nameLines, 2);
+// 商品名の行: 型番と PSA 番号をかっこで付ける。名前に型番があれば重ねない。小さいラベルは名前だけ
+assert.equal(l.labelNameText({ name: 'メガルカリオex', model_number: 'M1L 088/063 SAR', psa_cert_number: null }), 'メガルカリオex (M1L 088/063 SAR)');
+assert.equal(l.labelNameText({ name: 'メガルカリオex M1L 088/063 SAR', model_number: 'M1L 088/063 SAR', psa_cert_number: null }), 'メガルカリオex M1L 088/063 SAR');
+assert.equal(l.labelNameText({ name: 'リザードン PSA10', model_number: '006/165', psa_cert_number: '12345678' }), 'リザードン PSA10 (006/165 PSA 12345678)');
+assert.equal(l.labelNameText({ name: 'ノーマルまとめ', model_number: null, psa_cert_number: null }), 'ノーマルまとめ');
+assert.equal(l.labelNameText({ name: 'メガルカリオex', model_number: 'M1L 088/063 SAR', psa_cert_number: null }, false), 'メガルカリオex');
+// 状態: ランクがあれば「状態B」、無ければ出さない
+assert.equal(l.labelConditionText('B'), '状態B');
+for (const none of [null, undefined, '', ' ']) assert.equal(l.labelConditionText(none), null);
 console.log('pos-labels: ok');

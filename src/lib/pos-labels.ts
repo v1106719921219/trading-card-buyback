@@ -31,7 +31,7 @@ export function barcodeModuleWidth(size: LabelSize, padding: number, modules = 1
   return (size.width - padding * 2) / modules
 }
 
-/** ラベルの大きさに合わせた文字の大きさ（mm）。小さいラベルでは補足（型番・ランク）を省く */
+/** ラベルの大きさに合わせた文字の大きさ（mm）。小さいラベルでは商品名の後ろの補足（型番・PSA 番号）を省く */
 export function labelFontSizes(size: LabelSize): { padding: number; name: number; nameLines: number; detail: number; price: number; showDetail: boolean } {
   const small = size.height < 25
   const tall = size.height >= 35
@@ -43,4 +43,19 @@ export function labelFontSizes(size: LabelSize): { padding: number; name: number
     price: tall ? 5.5 : small ? 3.6 : 4.4,
     showDetail: !small,
   }
+}
+
+/** 商品名の行。型番と PSA 番号をかっこで後ろに付ける（「メガルカリオex (M1L 088/063 SAR)」）。名前に型番が入っていれば重ねない */
+export function labelNameText(item: { name: string; model_number: string | null; psa_cert_number: string | null }, withDetail = true): string {
+  const name = item.name.trim()
+  if (!withDetail) return name
+  const model = item.model_number?.trim()
+  const extra = [model && !name.includes(model) ? model : null, item.psa_cert_number ? `PSA ${item.psa_cert_number.trim()}` : null].filter(Boolean)
+  return extra.length > 0 ? `${name} (${extra.join(' ')})` : name
+}
+
+/** バーコードの番号の右に出す状態（「状態B」）。ランクが無い在庫（PSA 品・まとめ品など）は出さない */
+export function labelConditionText(conditionRank: string | null | undefined): string | null {
+  const rank = conditionRank?.trim()
+  return rank ? `状態${rank}` : null
 }
