@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { AdminHeader } from '@/components/admin/header'
 import { KycListTable } from '@/components/admin/kyc/KycListTable'
+import { CorporateRegistryQueue } from '@/components/admin/corporate-registry-queue'
 import { getKycRequests, getKycDeletable, getKycReregistrable } from '@/actions/kyc'
 import {
   Select,
@@ -70,6 +71,8 @@ export default function KycListPage() {
         title="本人確認（eKYC）"
         description={`全${total}件`}
       />
+
+      <CorporateRegistryQueue />
 
       <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
         <form onSubmit={handleSearch} className="relative flex-1 sm:max-w-sm">

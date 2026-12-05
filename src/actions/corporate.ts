@@ -330,3 +330,50 @@ export async function reviewCorporateRegistration(input: z.infer<typeof reviewSc
   revalidatePath(`/admin/orders/${v.orderId}`)
   return { success: true }
 }
+
+export type CorporateRegistryQueueItem = {
+  order_id: string
+  order_number: string
+  order_status: string
+  created_at: string
+  corporate_name: string
+  customer_name: string
+  applicant_role: 'representative' | 'employee'
+  // pending: スタッフの確認待ち / rejected: 差し戻し済みでお客様の再提出待ち
+  status: 'pending' | 'rejected'
+  ai_summary: string | null
+}
+
+/**
+ * 登記簿が未確認の法人申込（キャンセルを除く）。「本人確認」画面の確認待ち一覧と、左メニューの件数に使う。
+ * 法人申込に未対応の環境では空を返す。
+ */
+export async function getCorporateRegistryQueue(): Promise<{ data: CorporateRegistryQueueItem[]; pending: number; error?: string }> {
+  const { user, error } = await requireRole(['admin', 'manager', 'staff'])
+  if (error || !user) return { data: [], pending: 0, error: error ?? '認証が必要です' }
+  const db = createAdminClient()
+  const { data: orders, error: ordersError } = await db.from('orders')
+    .select('id, order_number, status, created_at, customer_name, corporate_name, corporate_applicant_role, corporate_registration_id')
+    .eq('tenant_id', user.tenant_id).eq('applicant_type', 'corporate').is('corporate_verified_at', null).neq('status', 'キャンセル')
+    .order('created_at', { ascending: false }).limit(200)
+  if (ordersError || !orders?.length) return { data: [], pending: 0 }
+  const ids = [...new Set(orders.map((o) => o.corporate_registration_id).filter((id): id is string => !!id))]
+  const { data: registrations } = await db.from('corporate_registrations').select('id, status').eq('tenant_id', user.tenant_id).in('id', ids)
+  const statusById = new Map((registrations ?? []).map((r) => [r.id, r.status as CorporateRegistrationStatus]))
+  // AI の結果は後から足した列。取れなければ無しとして扱う
+  const aiRows = await db.from('corporate_registrations').select('id, ai_review').eq('tenant_id', user.tenant_id).in('id', ids)
+  const aiById = new Map((aiRows.error ? [] : aiRows.data ?? []).map((r) => [r.id, (r.ai_review as CorporateAiReview | null)?.summary ?? null]))
+
+  const data: CorporateRegistryQueueItem[] = []
+  for (const o of orders) {
+    const status = statusById.get(o.corporate_registration_id)
+    if (status !== 'pending' && status !== 'rejected') continue
+    data.push({
+      order_id: o.id, order_number: o.order_number, order_status: o.status, created_at: o.created_at,
+      corporate_name: o.corporate_name ?? '', customer_name: o.customer_name ?? '',
+      applicant_role: o.corporate_applicant_role === 'employee' ? 'employee' : 'representative',
+      status, ai_summary: aiById.get(o.corporate_registration_id) ?? null,
+    })
+  }
+  return { data, pending: data.filter((d) => d.status === 'pending').length }
+}
