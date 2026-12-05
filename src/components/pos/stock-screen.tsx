@@ -25,6 +25,9 @@ const TABS: { value: StockTab; label: string }[] = [
   { value: 'bands', label: '価格帯' },
 ]
 
+/** 一度に選んで印刷できるラベルの件数（ラベル印刷画面の上限と同じ） */
+const MAX_PICKED_LABELS = 200
+
 function toInt(v: string): number {
   const n = Number(v)
   return v.trim() !== '' && Number.isInteger(n) ? n : NaN
@@ -63,6 +66,22 @@ export function StockScreen({
   const router = useRouter()
   const [query, setQuery] = useState(q)
   const [adding, setAdding] = useState<null | 'manual' | 'transfer'>(null)
+  // ラベルを印刷する在庫の選択（店頭在庫タブ）。検索し直しても残るので、いま一覧に出ているものだけを数える
+  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const pickedIds = useMemo(() => (tab === 'store' ? items.filter((i) => picked.has(i.id)).map((i) => i.id) : []), [tab, items, picked])
+  const pickFull = pickedIds.length >= MAX_PICKED_LABELS
+  function togglePicked(id: string) {
+    if (!picked.has(id) && pickFull) {
+      toast.error(`一度に印刷できるのは ${MAX_PICKED_LABELS} 件までです`)
+      return
+    }
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   function go(next: { tab?: StockTab; q?: string }) {
     const p = new URLSearchParams()
@@ -135,13 +154,39 @@ export function StockScreen({
           {q ? '該当する在庫がありません' : tab === 'pending' ? '振分待ちの在庫はありません。買取の支払いが終わると、ここに入ります。' : '店頭在庫はありません。振分待ちから「店頭販売」に回すか、手入力で入庫してください。'}
         </div>
       ) : (
+        <>
+        {tab === 'store' ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card px-4 py-2 text-sm">
+            <span className="text-muted-foreground">ラベルを印刷する在庫にチェックを付けます。</span>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setPicked(new Set(items.slice(0, MAX_PICKED_LABELS).map((i) => i.id)))}>
+              {items.length > MAX_PICKED_LABELS ? `先頭 ${MAX_PICKED_LABELS} 件を選ぶ` : 'すべて選ぶ'}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setPicked(new Set())} disabled={pickedIds.length === 0}>
+              選択を外す
+            </Button>
+            {pickedIds.length > 0 ? (
+              <Button asChild className="ml-auto h-10">
+                <Link href={`/pos/stock/labels?ids=${pickedIds.join(',')}`}>
+                  <Printer className="h-4 w-4" />
+                  選んだ {pickedIds.length} 件のラベルを印刷
+                </Link>
+              </Button>
+            ) : (
+              <Button type="button" disabled className="ml-auto h-10">
+                <Printer className="h-4 w-4" />
+                選んだラベルを印刷
+              </Button>
+            )}
+          </div>
+        ) : null}
         <ul className="space-y-2">
           {/* 数量・売価が変わったら入力欄を作り直す */}
           {items.map((item) => {
             const key = `${item.id}:${item.quantity}:${item.sale_price ?? ''}`
-            return tab === 'pending' ? <PendingRow key={`${key}:${heldRequests[item.id]?.requestId ?? ''}`} item={item} bands={bands} pricing={pricing} held={heldRequests[item.id] ?? null} canReview={canReview} /> : <StoreRow key={key} item={item} />
+            return tab === 'pending' ? <PendingRow key={`${key}:${heldRequests[item.id]?.requestId ?? ''}`} item={item} bands={bands} pricing={pricing} held={heldRequests[item.id] ?? null} canReview={canReview} /> : <StoreRow key={key} item={item} picked={picked.has(item.id)} pickDisabled={pickFull && !picked.has(item.id)} onTogglePicked={() => togglePicked(item.id)} />
           })}
         </ul>
+        </>
       )}
       <p className="text-xs text-muted-foreground">
         最大 300 件まで表示します。まとめて数え直すときは「棚卸し」を使ってください。ラベル印刷・本部からの入庫・開封入庫は、機材と運用が決まり次第ここに足します。
@@ -254,7 +299,7 @@ function PendingRow({ item, bands, pricing, held, canReview }: { item: Inventory
   )
 }
 
-function StoreRow({ item }: { item: InventoryItem }) {
+function StoreRow({ item, picked, pickDisabled, onTogglePicked }: { item: InventoryItem; picked: boolean; pickDisabled: boolean; onTogglePicked: () => void }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [price, setPrice] = useState(item.sale_price === null ? '' : String(item.sale_price))
@@ -297,8 +342,12 @@ function StoreRow({ item }: { item: InventoryItem }) {
   }
 
   return (
-    <li className="rounded-2xl border bg-card p-4">
+    <li className={`rounded-2xl border bg-card p-4 ${picked ? 'border-primary' : ''}`}>
       <div className="flex flex-wrap items-center gap-3">
+        {/* 指で押しやすいよう、チェック欄のまわりも押せる範囲にする */}
+        <label className="-m-2 flex cursor-pointer items-center p-2" title="ラベルを印刷する在庫として選ぶ">
+          <input type="checkbox" checked={picked} disabled={pickDisabled} onChange={onTogglePicked} className="h-6 w-6" aria-label={`${item.name} のラベルを印刷する`} />
+        </label>
         <ItemHead item={item} />
         <div className="whitespace-nowrap text-right text-sm">
           <div className="text-xs text-muted-foreground">仕入単価</div>
