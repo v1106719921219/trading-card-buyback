@@ -69,7 +69,6 @@ export default function InspectPage() {
   const [items, setItems] = useState<InspectItem[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [discount, setDiscount] = useState(0)
   const [inspectionNotes, setInspectionNotes] = useState('')
   const [products, setProducts] = useState<ProductOption[]>([])
   const [productsLoading, setProductsLoading] = useState(false)
@@ -103,7 +102,6 @@ export default function InspectPage() {
 
     const orderData = orderResult.data as Order
     setOrder(orderData)
-    setDiscount(orderData.inspection_discount ?? 0)
     setInspectionNotes(orderData.inspection_notes ?? '')
     setInspectionStatus(orderData.inspection_status ?? '')
     setArrivalDate(orderData.arrival_date ?? '')
@@ -232,6 +230,7 @@ export default function InspectPage() {
   const allInspected = items.filter((i) => !i._isNew).every((i) => i._inspected !== null)
 
   const psaState = getPsaInspectionState(items)
+  const discount = itemCostBandsReduction
   const inspectedTotal = inspectionNetTotal(inspectedSubtotal, discount)
   const difference = inspectedTotal - originalTotal
 
@@ -256,8 +255,8 @@ export default function InspectPage() {
       if (bandError) { toast.error(`${item.product_name || '追加商品'}：${bandError}`); return false }
     }
 
-    if (!Number.isSafeInteger(discount) || discount < 0 || discount > inspectedSubtotal) {
-      toast.error('減額は0円以上、検品小計以下の整数で入力してください')
+    if (discount > inspectedSubtotal) {
+      toast.error('商品ごとの減額合計が検品小計を超えています')
       return false
     }
 
@@ -372,10 +371,6 @@ export default function InspectPage() {
 
     if (!psaState.complete) {
       toast.error('PSAの買取枚数分の鑑定番号を読み取ってください'); return
-    }
-    if (itemCostBandsReduction !== discount) {
-      toast.error('商品ごとの減額合計と「減額」欄を一致させてください')
-      return
     }
     const saved = await handleSave()
     if (saved === false) return
@@ -607,7 +602,7 @@ export default function InspectPage() {
                 {!item._isNew && (
                   <div className="space-y-2 rounded-lg border p-3">
                     <p className="text-sm font-medium">商品ごとの減額（状態が違う場合は分けて入力）</p>
-                    <p className="text-xs text-muted-foreground">対象外のカードは検品単価のままです。ここで入力した減額合計を下の「減額」欄に反映してください。</p>
+                    <p className="text-xs text-muted-foreground">対象外のカードは検品単価のままです。ここで入力した減額は下の「減額」欄に自動で合計されます。</p>
                     {item._costBands.map((band, bandIndex) => (
                       <div key={bandIndex} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                         <div>
@@ -684,22 +679,10 @@ export default function InspectPage() {
         </div>
         <div>
           <Label className="text-sm font-medium mb-1 block">減額</Label>
-          <Input
-            type="number"
-            value={discount || ''}
-            onChange={(e) => setDiscount(Math.max(0, Number(e.target.value)))}
-            onFocus={(e) => e.target.select()}
-            className="h-12 text-base text-right"
-            min={0}
-            step={100}
-            placeholder="0"
-          />
-          <p className="text-xs text-muted-foreground mt-1">商品ごとの減額合計を入力してください。検品後合計から一度差し引きます。</p>
-          {(itemCostBandsReduction > 0 || discount > 0) && (
-            <p className={`text-xs mt-1 ${itemCostBandsReduction === discount ? 'text-green-600' : 'text-amber-600'}`}>
-              商品ごとの減額の合計：{itemCostBandsReduction.toLocaleString()}円{itemCostBandsReduction !== discount && '（上の金額と一致させてください）'}
-            </p>
-          )}
+          <p className="h-12 flex items-center justify-end text-base font-medium border rounded-md px-3 bg-muted/30">
+            {discount > 0 ? `-${discount.toLocaleString()}円` : '0円'}
+          </p>
+          <p className="text-xs text-muted-foreground mt-1">商品ごとの減額（上の各商品欄）の合計が自動で反映されます。</p>
         </div>
         <div>
           <Label className="text-sm font-medium mb-1 block">検品メモ</Label>
