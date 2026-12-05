@@ -2,6 +2,7 @@
 
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireTenantId } from '@/lib/tenant'
 import { requireRole } from '@/lib/security'
@@ -12,10 +13,11 @@ import { hasOrderAccess } from '@/lib/order-access'
 import { verifyLineIdToken } from '@/lib/line-verify'
 import { corporateInfoSchema } from '@/lib/validators/order'
 import {
-  MAX_REGISTRY_FILE_BYTES, MAX_REGISTRY_FILES, MAX_REGISTRY_FILES_TOTAL,
+  MAX_BUSINESS_CARD_FILES, MAX_REGISTRY_FILE_BYTES, MAX_REGISTRY_FILES, MAX_REGISTRY_FILES_TOTAL,
   findApprovedCorporateRegistration, grantCorporateAccess, hasCorporateAccess,
-  removeCorporateRegistryImage, uploadCorporateRegistryImage, type CorporateRegistrationStatus,
+  removeCorporateRegistryImage, uploadBusinessCardImage, uploadCorporateRegistryImage, type CorporateRegistrationStatus,
 } from '@/lib/corporate'
+import { runCorporateAiReviewAndApply, type CorporateAiReview } from '@/lib/corporate-ai-review'
 
 // ============================================================================
 // 公開側（申込フォーム・申込完了ページ）
@@ -189,6 +191,55 @@ export async function resubmitCorporateRegistry(orderNumber: string, idToken?: s
   const updated = await db.from('corporate_registrations').update({ status: 'pending', updated_at: new Date().toISOString() })
     .eq('id', registration.id).eq('tenant_id', tenantId).eq('status', 'rejected').select('id')
   if (updated.error || !updated.data?.length) return { error: '再提出を登録できませんでした。時間をおいてお試しください' }
+  // 前回の AI の結果は差し戻し前の画像のものなので消し、再提出された画像で確認し直す
+  const cleared = await db.from('corporate_registrations').update({ ai_review: null, ai_review_status: null, ai_reviewed_at: null }).eq('id', registration.id).eq('tenant_id', tenantId)
+  if (cleared.error) console.error('[Corporate] AI の結果を消せませんでした:', cleared.error.message)
+  const registrationId = registration.id
+  after(async () => {
+    await runCorporateAiReviewAndApply(tenantId, registrationId).catch((err) => console.error('[Corporate AI] バックグラウンド確認エラー:', err))
+  })
+  return { success: true }
+}
+
+/**
+ * 従業員（担当者）の名刺を 1 枚保存する（任意）。申込の確定直後に、申込した端末から送る。
+ * 法人申込で、申込者が従業員の注文だけ受け付ける。
+ */
+export async function uploadBusinessCard(formData: FormData) {
+  let tenantId: string
+  try { tenantId = await requireTenantId() } catch { return { error: 'テナント情報の取得に失敗しました' } }
+  if (!await limitPublicRequest('corporate-card', 20, 3600)) return { error: 'アップロード回数が多すぎます。しばらくしてからお試しください' }
+
+  const orderNumber = formData.get('order_number')
+  const idToken = formData.get('line_id_token')
+  const file = formData.get('file')
+  if (typeof orderNumber !== 'string' || !orderNumber || orderNumber.length > 100) return { error: 'お申し込みを確認できませんでした' }
+  if (!file || typeof file === 'string' || typeof (file as Blob).arrayBuffer !== 'function') return { error: '画像ファイルを選んでください' }
+  const blob = file as Blob
+  if (blob.size === 0) return { error: '画像ファイルが空です' }
+  if (blob.size > MAX_REGISTRY_FILE_BYTES) return { error: 'ファイルサイズは1枚10MB以下にしてください' }
+  if (!await hasOrderAccess(tenantId, orderNumber, typeof idToken === 'string' && idToken ? idToken : undefined)) return { error: 'お申し込みを確認できませんでした' }
+
+  const db = createAdminClient()
+  const { data: order } = await db.from('orders').select('id, applicant_type, corporate_applicant_role').eq('tenant_id', tenantId).eq('order_number', orderNumber).maybeSingle()
+  if (!order || order.applicant_type !== 'corporate' || order.corporate_applicant_role !== 'employee') return { error: '名刺を受け付けられないお申し込みです' }
+  const { count, error: countError } = await db.from('order_business_cards').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('order_id', order.id)
+  if (countError) return { error: '名刺を登録できませんでした' }
+  if ((count ?? 0) >= MAX_BUSINESS_CARD_FILES) return { error: `名刺の写真は${MAX_BUSINESS_CARD_FILES}枚までです` }
+
+  let buffer: Buffer
+  try {
+    buffer = await sanitizeImage(Buffer.from(await blob.arrayBuffer()), MAX_REGISTRY_FILE_BYTES)
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : '画像を処理できませんでした' }
+  }
+  const { path, error: uploadError } = await uploadBusinessCardImage(tenantId, order.id, buffer)
+  if (uploadError) return { error: uploadError }
+  const inserted = await db.from('order_business_cards').insert({ tenant_id: tenantId, order_id: order.id, storage_path: path })
+  if (inserted.error) {
+    await removeCorporateRegistryImage(path)
+    return { error: '名刺を登録できませんでした' }
+  }
   return { success: true }
 }
 
@@ -204,6 +255,10 @@ export type OrderCorporateInfo = {
   // この注文より前に確認済みになっていた登録（2 回目以降の申込）か
   reused: boolean
   files: { id: string; url: string; uploaded_at: string; after_review: boolean }[]
+  // AI の自動チェックの結果（まだ無い・動かなかったときは null）
+  ai: { status: 'auto_approved' | 'needs_review'; reviewed_at: string | null; review: CorporateAiReview } | null
+  // 従業員（担当者）の名刺（任意）
+  business_cards: { id: string; url: string }[]
 }
 
 export async function getOrderCorporateInfo(orderId: string): Promise<{ data?: OrderCorporateInfo | null; error?: string }> {
@@ -224,8 +279,22 @@ export async function getOrderCorporateInfo(orderId: string): Promise<{ data?: O
     const url = await createSignedUrl(row.storage_path)
     if (url) files.push({ id: row.id, url, uploaded_at: row.uploaded_at, after_review: !!registration.reviewed_at && row.uploaded_at > registration.reviewed_at })
   }
+
+  // AI の結果と名刺は後から足した項目。列・テーブルが無い環境でも法人情報そのものは表示できるよう、取れなければ無しとして扱う
+  let ai: OrderCorporateInfo['ai'] = null
+  const aiRow = await db.from('corporate_registrations').select('ai_review, ai_review_status, ai_reviewed_at').eq('id', registration.id).eq('tenant_id', user.tenant_id).maybeSingle()
+  if (!aiRow.error && aiRow.data?.ai_review && aiRow.data.ai_review_status) {
+    ai = { status: aiRow.data.ai_review_status, reviewed_at: aiRow.data.ai_reviewed_at, review: aiRow.data.ai_review as CorporateAiReview }
+  }
+  const business_cards: OrderCorporateInfo['business_cards'] = []
+  const cardRows = await db.from('order_business_cards').select('id, storage_path').eq('tenant_id', user.tenant_id).eq('order_id', orderId).order('uploaded_at', { ascending: true })
+  for (const row of cardRows.error ? [] : cardRows.data ?? []) {
+    const url = await createSignedUrl(row.storage_path)
+    if (url) business_cards.push({ id: row.id, url })
+  }
   return {
     data: {
+      ai, business_cards,
       registration_id: registration.id, status: registration.status as CorporateRegistrationStatus,
       reject_reason: registration.reject_reason, reviewed_at: registration.reviewed_at,
       reused: registration.status === 'approved' && !!registration.reviewed_at && registration.reviewed_at < order.created_at,

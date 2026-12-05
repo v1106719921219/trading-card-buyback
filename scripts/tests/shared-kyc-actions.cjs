@@ -55,6 +55,7 @@ const deps = {
   '@/lib/shared-rate-limit': { limitPublicRequest: async () => true },
   '@/lib/order-access': { assertOrderAccessConfigured() {} },
   '@/lib/corporate': {},
+  '@/lib/corporate-ai-review': {},
   '@/lib/kyc/access': { hasKycAccess: async () => false },
   '@/lib/validators/order': { createOrderSchema: { safeParse: data => ({ success: true, data }) } },
   '@/lib/order-quote': { verifyOrderQuote: () => ({ items: [{ product_id: 'product', unit_price: 100, quantity: 1 }], priceDate: null }) },

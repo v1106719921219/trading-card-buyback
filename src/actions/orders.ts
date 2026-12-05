@@ -5,6 +5,7 @@ import { findApprovedKyc, recordSharedApproval, getKycReverificationCutoff } fro
 
 import { isIndividual30thPikachu } from '@/lib/30th-pikachu'
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient, createChibaAdminClient } from '@/lib/supabase/admin'
 import { createOrderSchema, type CreateOrderInput } from '@/lib/validators/order'
@@ -21,6 +22,7 @@ import { hasKycAccess } from '@/lib/kyc/access'
 import { verifyLineIdToken } from '@/lib/line-verify'
 import { assertOrderAccessConfigured, grantOrderAccess, hasOrderAccess } from '@/lib/order-access'
 import { findApprovedCorporateRegistration, hasCorporateAccess, sameCorporate } from '@/lib/corporate'
+import { runCorporateAiReviewAndApply } from '@/lib/corporate-ai-review'
 
 
 export async function createOrder(input: CreateOrderInput) {
@@ -348,6 +350,13 @@ export async function createOrder(input: CreateOrderInput) {
       .update({ status: 'pending', updated_at: new Date().toISOString(), ...(lineUserId ? { line_user_id: lineUserId } : {}) })
       .eq('id', corporateDraftId).eq('tenant_id', tenantId).eq('status', 'draft')
     if (registrationError) console.error('[createOrder] 登記簿を確認待ちにできませんでした:', registrationError)
+    else {
+      // 登記簿の AI 自動チェック（応答を返したあとに実行。すべて一致すれば自動で確認済み、それ以外はスタッフの確認待ち）
+      const registrationId = corporateDraftId
+      after(async () => {
+        await runCorporateAiReviewAndApply(tenantId, registrationId).catch((err) => console.error('[Corporate AI] バックグラウンド確認エラー:', err))
+      })
+    }
   }
 
   // PSA10シングルは1枚でも申込が入ったら自動締切（価格表から外して以降の申込を止める）。

@@ -59,6 +59,18 @@ export async function uploadCorporateRegistryImage(tenantId: string, registratio
   return { path, error: null }
 }
 
+// 従業員（担当者）の名刺（任意）。注文ごとに <tenant>/corporate/cards/<注文ID>/ に置く
+export const MAX_BUSINESS_CARD_FILES = 2
+export async function uploadBusinessCardImage(tenantId: string, orderId: string, file: Buffer) {
+  const path = `${tenantId}/corporate/cards/${orderId}/card-${randomUUID()}.jpg`
+  const { error } = await createAdminClient().storage.from(BUCKET).upload(path, file, { contentType: 'image/jpeg', upsert: false })
+  if (error) {
+    console.error('[Corporate] Business card upload error:', error)
+    return { path: '', error: 'ファイルのアップロードに失敗しました' }
+  }
+  return { path, error: null }
+}
+
 export async function removeCorporateRegistryImage(path: string) {
   await createAdminClient().storage.from(BUCKET).remove([path]).catch(() => {})
 }
