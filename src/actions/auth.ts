@@ -119,3 +119,18 @@ export async function setStaffActive(profileId: string, active: boolean) {
   if (auditError) console.error('[SECURITY] Staff access audit could not be saved')
   return { success: true }
 }
+
+/** Admin sets a new password directly for a staff account (no working self-service reset flow exists yet). */
+export async function resetStaffPassword(profileId: string, newPassword: string) {
+  const { user, error } = await requireRole(['admin'])
+  if (error || !user) return { error: error ?? '権限がありません' }
+  if (typeof newPassword !== 'string' || newPassword.length < 12 || newPassword.length > 256) return { error: '12文字以上のパスワードを指定してください' }
+  const db = createAdminClient()
+  const { data: target } = await db.from('profiles').select('id').eq('id', profileId).eq('tenant_id', user.tenant_id).maybeSingle()
+  if (!target) return { error: '対象のアカウントが見つかりません' }
+  const { error: updateError } = await db.auth.admin.updateUserById(profileId, { password: newPassword })
+  if (updateError) return { error: sanitizeError(updateError) }
+  const { error: auditError } = await db.from('security_audit_events').insert({ tenant_id: user.tenant_id, actor_id: user.id, action: 'staff_password_reset', record_id: profileId })
+  if (auditError) console.error('[SECURITY] Staff password reset audit could not be saved')
+  return { success: true }
+}

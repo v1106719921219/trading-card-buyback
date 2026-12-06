@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/select'
 import { Plus } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { createStaff, setStaffActive } from '@/actions/auth'
+import { createStaff, setStaffActive, resetStaffPassword } from '@/actions/auth'
 import { ROLE_LABELS } from '@/lib/constants'
 import { toast } from 'sonner'
 import type { Profile, UserRole, Office } from '@/types/database'
@@ -42,6 +42,9 @@ export default function StaffPage() {
   const [loading, setLoading] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [resetProfile, setResetProfile] = useState<Profile | null>(null)
+  const [resetPassword, setResetPassword] = useState('')
+  const [resetSubmitting, setResetSubmitting] = useState(false)
 
   // Form state
   const [formEmail, setFormEmail] = useState('')
@@ -126,6 +129,23 @@ export default function StaffPage() {
     setFormRole('staff')
     setFormOfficeId(NO_OFFICE)
     fetchProfiles()
+  }
+
+  async function handleResetPassword(e: React.FormEvent) {
+    e.preventDefault()
+    if (!resetProfile) return
+    setResetSubmitting(true)
+    const result = await resetStaffPassword(resetProfile.id, resetPassword)
+    setResetSubmitting(false)
+
+    if (result.error) {
+      toast.error(result.error)
+      return
+    }
+
+    toast.success(`${resetProfile.display_name}のパスワードを変更しました`)
+    setResetProfile(null)
+    setResetPassword('')
   }
 
   return (
@@ -276,18 +296,46 @@ export default function StaffPage() {
                   <TableCell className="text-sm text-muted-foreground">
                     {new Date(profile.created_at).toLocaleDateString('ja-JP')}
                   </TableCell>
-                  <TableCell><Button variant="outline" disabled={submitting} onClick={async () => {
-                    const active = profile.is_active === false
-                    if (!confirm(`${profile.display_name}の利用を${active ? '再開' : '停止'}しますか？`)) return
-                    setSubmitting(true)
-                    try { const result = await setStaffActive(profile.id, active); if (result.error) toast.error(result.error); else { toast.success(active ? '利用を再開しました' : '利用を停止しました'); await fetchProfiles() } } finally { setSubmitting(false) }
-                  }}>{profile.is_active === false ? '停止中・再開する' : '利用を停止'}</Button></TableCell>
+                  <TableCell className="space-x-2">
+                    <Button variant="outline" disabled={submitting} onClick={async () => {
+                      const active = profile.is_active === false
+                      if (!confirm(`${profile.display_name}の利用を${active ? '再開' : '停止'}しますか？`)) return
+                      setSubmitting(true)
+                      try { const result = await setStaffActive(profile.id, active); if (result.error) toast.error(result.error); else { toast.success(active ? '利用を再開しました' : '利用を停止しました'); await fetchProfiles() } } finally { setSubmitting(false) }
+                    }}>{profile.is_active === false ? '停止中・再開する' : '利用を停止'}</Button>
+                    <Button variant="outline" onClick={() => { setResetProfile(profile); setResetPassword('') }}>パスワード変更</Button>
+                  </TableCell>
                 </TableRow>
               ))
             )}
           </TableBody>
         </Table>
       </div>
+
+      <Dialog open={!!resetProfile} onOpenChange={(open) => { if (!open) { setResetProfile(null); setResetPassword('') } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{resetProfile?.display_name}のパスワードを変更</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleResetPassword} className="space-y-4">
+            <div className="space-y-2">
+              <Label>新しいパスワード</Label>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                placeholder="12文字以上"
+                minLength={12}
+                required
+              />
+            </div>
+            <Button type="submit" className="w-full" disabled={resetSubmitting}>
+              {resetSubmitting ? '変更中...' : '変更する'}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
