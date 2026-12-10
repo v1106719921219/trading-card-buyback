@@ -430,7 +430,9 @@ export default function ProductsPage() {
     return result
   }, [products, psa10BaseIdByProductId])
 
-  const rarityById = useMemo(() => new Map(products.filter(isIndividualSingle).map(p => [p.id, singleCardRarity(p.name)])), [products])
+  const rarityById = useMemo(() => new Map(
+    products.filter(p => isIndividualSingle(p) || p.subcategory?.name === 'PSA10').map(p => [p.id, singleCardRarity(p.name)])
+  ), [products])
   const rarityOptions = useMemo(() => {
     const found = new Set(rarityById.values())
     return [...SINGLE_CARD_RARITIES, UNKNOWN_RARITY].filter(r => found.has(r))
