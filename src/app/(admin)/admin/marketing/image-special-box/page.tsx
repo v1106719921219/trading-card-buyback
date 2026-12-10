@@ -238,13 +238,14 @@ export default function SpecialBoxImagePage() {
             </Button>
           </div>
 
+          <ImagePostText products={selectedProducts} heading="🎁ポケモンカード スペシャルボックス 高価買取中🎁" label="全画像まとめて投稿文" description="選択した全商品の順番・価格に連動します。複数の画像を添付する投稿にも、この投稿文をお使いください。" />
+
           <p className="text-xs text-muted-foreground">{totalPages > 1 && '1枚目'}</p>
           <div className="border rounded-lg bg-muted/30" style={{ width: Math.ceil(1920 * 0.35), height: Math.ceil(1080 * 0.35), overflow: 'hidden', position: 'relative' }}>
             <div style={{ transform: 'scale(0.35)', transformOrigin: 'top left', width: '1920px', height: '1080px', position: 'absolute', top: 0, left: 0 }}>
               <PriceImageCanvas ref={previewRef1} products={page1Products} pageLabel={totalPages > 1 ? '①' : undefined} />
             </div>
           </div>
-              <ImagePostText products={page1Products} heading="🎁ポケモンカード スペシャルボックス 高価買取中🎁" label="画像1の投稿文" />
 
           {page2Products.length > 0 && (
             <>
@@ -254,7 +255,6 @@ export default function SpecialBoxImagePage() {
                   <PriceImageCanvas ref={previewRef2} products={page2Products} pageLabel="②" />
                 </div>
               </div>
-              <ImagePostText products={page2Products} heading="🎁ポケモンカード スペシャルボックス 高価買取中🎁" label="画像2の投稿文" />
             </>
           )}
         </div>
