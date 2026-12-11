@@ -24,8 +24,26 @@ const DEFAULT_FOOTER = '▼ 買取価格一覧 ▼\nkaitorisquare.com/prices\n�
 const CATEGORY_ID = 'db02ec12-d529-453c-a749-53da99e05533'
 const PSA10_SUBCATEGORY_ID = '8b34c75d-d7f8-4393-89fe-7685b3f61e5b'
 const TENANT_ID = 'aaaaaaaa-0000-0000-0000-000000000001'
-// 1枚あたり最大48件、件数に応じて行列を調整
-const MAX_PER_PAGE = 48
+const MAX_COLUMNS = 5
+const MAX_PER_PAGE = MAX_COLUMNS * 8
+const CANVAS_WIDTH = 1440
+
+// プレビューとPNGで同じ寸法を使う。少数のグループも縦型に収める。
+function sheetLayout(count: number) {
+  const cols = count <= 2 ? 1 : count <= 4 ? 2 : count <= 8 ? 3 : count <= 10 ? 4 : MAX_COLUMNS
+  const rows = Math.ceil(count / cols)
+  const padX = 20
+  const gap = 10
+  const gridTop = 130
+  const footerH = 68
+  const cellW = Math.min(800, Math.floor((CANVAS_WIDTH - padX * 2 - gap * (cols - 1)) / cols))
+  const imgH = Math.round((cellW - 4) * 88 / 63)
+  const modelH = Math.round(cellW * 0.14)
+  const priceBarH = Math.round(cellW * 0.22)
+  const cellH = imgH + modelH + priceBarH + 4
+  const height = gridTop + rows * cellH + (rows - 1) * gap + footerH
+  return { height, gridTop, footerH, padX, gap, cellW, cellH, imgH, modelH, priceBarH }
+}
 const MA_GROUP = 'MA'
 const ALL_GROUP = '全商品'
 
@@ -226,13 +244,13 @@ export default function PSA10ImagePage() {
       let fontEmbedCSS: string | undefined
       for (let i = 0; i < pages.length; i++) {
         const node = pageRefs.current[i]
-        if (!node) continue
+        if (!node) throw new Error('Preview unavailable')
         // フォント埋め込みCSSの生成は重いので最初の1回だけ行い全ページで使い回す
         if (fontEmbedCSS === undefined) {
           fontEmbedCSS = await getFontEmbedCSS(node)
-          await toPng(node, { includeQueryParams: true, quality: 1, pixelRatio: 2, fontEmbedCSS }) // 初回のみウォームアップ
+          await toPng(node, { includeQueryParams: true, pixelRatio: 1, fontEmbedCSS }) // 初回のみウォームアップ
         }
-        const dataUrl = await toPng(node, { includeQueryParams: true, quality: 1, pixelRatio: 2, fontEmbedCSS })
+        const dataUrl = await toPng(node, { includeQueryParams: true, pixelRatio: 1, fontEmbedCSS })
         const page = pages[i]
         const suffix = page.pageNo > 0 ? `${page.pageNo}` : ''
         zip.file(`PSA10買取表_${page.group}${suffix}_${dateStr}.png`, dataUrl.split(',')[1], { base64: true })
@@ -258,24 +276,25 @@ export default function PSA10ImagePage() {
   const selectedProducts = products.filter((p) => selectedIds.has(p.id))
   const noImageCount = selectedProducts.filter((p) => !p.image_url).length
 
-  // 表示グループ別にページ分割（48件/枚上限）。複数枚になる場合は
-  // 48+1のような偏りを避けるため均等に配分する（例: 49件 → 25+24件）
+  // 画像と投稿文を同じ順番で分割し、ページ間の件数差を1件以内にする。
   const pages: PageDef[] = []
   {
     const groups = [...new Set(selectedProducts.map((p) => groupOf(p.name)))]
     for (const group of groups) {
       const groupProducts = selectedProducts.filter((p) => groupOf(p.name) === group)
-      // リザードンは専用画像1枚に集約（16列×4行まで）。
-      const pageCapacity = group === 'リザードン' ? 64 : MAX_PER_PAGE
-      const totalPages = Math.ceil(groupProducts.length / pageCapacity)
-      const perPage = Math.ceil(groupProducts.length / totalPages)
+      const totalPages = Math.ceil(groupProducts.length / MAX_PER_PAGE)
+      const perPage = Math.floor(groupProducts.length / totalPages)
+      const remainder = groupProducts.length % totalPages
+      let start = 0
       for (let i = 0; i < totalPages; i++) {
+        const end = start + perPage + (i < remainder ? 1 : 0)
         pages.push({
           group,
           pageNo: totalPages > 1 ? i + 1 : 0,
           totalPages,
-          products: groupProducts.slice(i * perPage, (i + 1) * perPage),
+          products: groupProducts.slice(start, end),
         })
+        start = end
       }
     }
   }
@@ -456,7 +475,7 @@ export default function PSA10ImagePage() {
           </Card>
           <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
-              プレビュー（1920×1080）— {pages.length}枚（下に表示）
+              縦型プレビュー（最大{MAX_COLUMNS}列・1枚{MAX_PER_PAGE}件まで） 全{pages.length}枚
             </p>
             <Button onClick={handleDownload} disabled={loading || downloading || pages.length === 0} className="gap-2">
               <Download className="h-4 w-4" />
@@ -466,14 +485,13 @@ export default function PSA10ImagePage() {
         </div>
       </div>
 
-      {/* Previews: full width below for larger display */}
-      <div className="mt-6 space-y-6">
+      <div className="mt-6 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         {pages.map((page, i) => (
-          <div key={`${page.group}-${page.pageNo}`}>
+          <div key={`${page.group}-${page.pageNo}`} className="mx-auto w-full max-w-2xl min-w-0">
             <p className="text-sm text-muted-foreground mb-1">
               {page.group}{page.pageNo > 0 ? ` ${page.pageNo}/${page.totalPages}` : ''}（{page.products.length}件）
             </p>
-            <PreviewFrame>
+            <PreviewFrame height={sheetLayout(page.products.length).height}>
               <PSA10Canvas
                 ref={(el) => { pageRefs.current[i] = el }}
                 products={page.products}
@@ -488,15 +506,14 @@ export default function PSA10ImagePage() {
   )
 }
 
-// 画面幅に合わせて1920×1080のキャンバスを縮小表示するラッパー
-function PreviewFrame({ children }: { children: React.ReactNode }) {
+function PreviewFrame({ height, children }: { height: number; children: React.ReactNode }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(0.55)
 
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
-    const update = () => setScale(Math.min(el.clientWidth / 1920, 1))
+    const update = () => setScale(Math.min(el.clientWidth / CANVAS_WIDTH, 1))
     update()
     const observer = new ResizeObserver(update)
     observer.observe(el)
@@ -505,8 +522,8 @@ function PreviewFrame({ children }: { children: React.ReactNode }) {
 
   return (
     <div ref={containerRef} className="border rounded-lg bg-muted/30 w-full overflow-hidden">
-      <div style={{ width: '100%', height: Math.ceil(1080 * scale), overflow: 'hidden', position: 'relative' }}>
-        <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: '1920px', height: '1080px', position: 'absolute', top: 0, left: 0 }}>
+      <div style={{ width: '100%', height: Math.ceil(height * scale), overflow: 'hidden', position: 'relative' }}>
+        <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: CANVAS_WIDTH, height, position: 'absolute', top: 0, left: 0 }}>
           {children}
         </div>
       </div>
@@ -514,7 +531,7 @@ function PreviewFrame({ children }: { children: React.ReactNode }) {
   )
 }
 
-// --- PSA10 Canvas (1920x1080) ---
+// --- PSA10 Canvas ---
 const PSA10Canvas = React.forwardRef<HTMLDivElement, {
   products: ProductWithRelations[]
   groupLabel?: string
@@ -523,60 +540,16 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
   const today = new Date()
   const updatedDateStr = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' }).format(today) + ' 更新'
 
-  const W = 1920
-  const H = 1080
-  const padX = 12
-  const gap = 3
-
-  // ヘッダーはHTML描画に変更しコンパクト化（~180px）。背景はテクスチャのみのflat版
-  // フッター帯は ~950px〜
-  const gridTop = 190
-  const gridBottom = 942
-  const gridH = gridBottom - gridTop
-  const gridW = W - padX * 2
-
-  // 件数に応じて列数を選び、画像全体を使ってカードを最大化する
-  // 写真・商品名・型番・価格の高さを含めて写真が最大になる行列を選ぶ。
-  const CARD_ASPECT = 0.74
-  const count = Math.max(products.length, 1)
-  let cols = 12
-  let bestCard = 0
-  for (let c = 6; c <= 16; c++) {
-    const r = Math.ceil(count / c)
-    if (r > 4) continue
-    const ch = Math.floor((gridH - gap * (r - 1)) / r)
-    const cw = Math.floor((gridW - gap * (c - 1)) / c)
-    const ih = ch - Math.max(Math.min(Math.floor(ch * 0.14), 44), 20) - 24 - 4
-    const cardW = Math.min(cw, Math.floor(ih * CARD_ASPECT))
-    if (cardW > bestCard) { bestCard = cardW; cols = c }
-  }
-  const rows = Math.ceil(count / cols)
-
-  const cellH = Math.floor((gridH - gap * (rows - 1)) / rows)
-
-  // Card inner layout（商品名は表示せず型番のみにして写真を大きくする）
-  const priceBarH = Math.max(Math.min(Math.floor(cellH * 0.14), 44), 20)
-  const modelH = 24
-  const imgH = cellH - priceBarH - modelH - 4
-
-  // 横幅を全面に使う。写真は縦横比を維持し、商品情報欄も広く確保する。
-  const cellW = Math.floor((gridW - gap * (cols - 1)) / cols)
-  const totalGridW = cols * cellW + gap * (cols - 1)
-  const gridOffsetX = Math.floor((W - totalGridW) / 2)
-
-  const priceFontSize = Math.max(Math.min(Math.floor(priceBarH * 0.75), 34), 14)
-
-  // 最終行が中途半端な数のときは中央寄せ
-  const lastRowCount = count - Math.floor((count - 1) / cols) * cols
-
+  const { height, gridTop, footerH, padX, gap, cellW, cellH, imgH, modelH, priceBarH } = sheetLayout(products.length)
+  const priceFontSize = Math.floor(priceBarH * 0.82)
   const sectionLabel = [groupLabel, pageLabel].filter(Boolean).join(' ')
 
   return (
     <div
       ref={ref}
       style={{
-        width: W,
-        height: H,
+        width: CANVAS_WIDTH,
+        height,
         background: '#fff7eb',
         position: 'relative',
         overflow: 'hidden',
@@ -587,101 +560,94 @@ const PSA10Canvas = React.forwardRef<HTMLDivElement, {
     >
       {/* Header: logo + title + section label（シングル買取価格表と同じフラットな構成） */}
       <header style={{
-        display: 'flex', alignItems: 'center', gap: 24, margin: '12px 20px', height: 112,
+        display: 'flex', alignItems: 'center', gap: 22, margin: '0 20px', height: gridTop - 14,
         borderBottom: '4px solid #ea630c', color: '#201913',
       }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/assets/logo-full.png" alt="買取スクエア" style={{ width: 94, height: 94, objectFit: 'contain' }} crossOrigin="anonymous" />
-        <span style={{ fontSize: 50, fontWeight: 900 }}>PSA10買取価格表</span>
-        <span style={{ marginLeft: 'auto', fontSize: 25, fontWeight: 800 }}>{products.length > 0 ? `${products.length}商品` : ''}</span>
+        <span style={{ fontSize: 56, fontWeight: 900 }}>PSA10買取価格表</span>
+        {sectionLabel && (
+          <span style={{
+            background: '#dc2626', color: '#fff', padding: '5px 18px', borderRadius: 6,
+            fontSize: 28, fontWeight: 900, whiteSpace: 'nowrap',
+          }}>{sectionLabel}</span>
+        )}
+        <span style={{ marginLeft: 'auto', fontSize: 30, fontWeight: 800 }}>{products.length > 0 ? `${products.length}商品` : ''}</span>
       </header>
 
-      {/* Section label（グループ名・ページ） */}
-      {sectionLabel && (
-        <div style={{
-          position: 'absolute', left: padX, top: gridTop - 28, zIndex: 3,
-          background: '#dc2626', color: '#fff', padding: '2px 14px',
-          fontSize: 14, fontWeight: 900, letterSpacing: '0.1em',
-          borderRadius: 3, border: '2px solid #111', boxShadow: '2px 2px 0 #111',
-        }}>{sectionLabel}</div>
-      )}
+      <div style={{
+        position: 'absolute', top: gridTop, left: padX, right: padX,
+        display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap,
+      }}>
+        {products.map((product) => {
+          const setCode = product.set_number?.trim() || product.name.match(/\[([^\]]+)\]/)?.[1] || ''
+          const modelCode = product.model_number?.trim() || ''
+          const cardCode = [setCode, ...(modelCode && !setCode.includes(modelCode) ? [modelCode] : [])].filter(Boolean).join(' / ')
+          const priceLabel = `¥${product.price.toLocaleString('ja-JP')}`
+          const fittedPriceFontSize = Math.min(priceFontSize, Math.floor((cellW - 12) / (priceLabel.length * 0.7)))
+          const codeWidth = Array.from(cardCode).reduce((w, c) => w + (c.charCodeAt(0) > 127 ? 1 : 0.7), 0)
+          const codeFontSize = Math.min(Math.floor(modelH * 0.78), Math.floor((cellW - 12) / Math.max(codeWidth, 1)))
 
-      {/* Product cards - absolute positioning */}
-      {products.map((product, index) => {
-        const col = index % cols
-        const row = Math.floor(index / cols)
-        const isLastRow = row === Math.floor((count - 1) / cols)
-        const rowOffset = isLastRow && lastRowCount < cols
-          ? Math.floor(((cols - lastRowCount) * (cellW + gap)) / 2)
-          : 0
-        const x = gridOffsetX + rowOffset + col * (cellW + gap)
-        const y = gridTop + row * (cellH + gap)
-        const setCode = product.set_number?.trim() || product.name.match(/\[([^\]]+)\]/)?.[1] || ''
-        const modelCode = product.model_number?.trim() || ''
-        const cardCode = [setCode, ...(modelCode && !setCode.includes(modelCode) ? [modelCode] : [])].filter(Boolean).join(' / ')
-        const priceLabel = `¥${product.price.toLocaleString('ja-JP')}`
-        const fittedPriceFontSize = Math.min(priceFontSize, Math.floor((cellW - 12) / (priceLabel.length * 0.7)))
-        const codeFontSize = Math.min(20, Math.max(9, Math.floor((cellW - 12) / Math.max(cardCode.length, 1) / 0.65)))
-
-        return (
-          <div key={product.id} style={{
-            position: 'absolute', left: x, top: y, width: cellW, height: cellH,
-            background: '#fff',
-            border: '1.5px solid #111',
-            borderRadius: 3,
-            overflow: 'hidden', zIndex: 2,
-            boxSizing: 'border-box',
-            boxShadow: '1px 1px 0 #111',
-          }}>
-            {/* Image area */}
-            <div style={{ position: 'relative', width: '100%', height: imgH, background: '#fff' }}>
-              {product.image_url ? (
-                <CardImage src={product.image_url} alt={product.name} loading="eager" />
-              ) : (
-                <div style={{
-                  width: '100%', height: '100%',
-                  background: 'repeating-linear-gradient(135deg, #f3f3f3 0 8px, #eaeaea 8px 16px)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  color: 'rgba(138,106,42,0.5)', fontSize: 11,
-                  fontWeight: 700, letterSpacing: '0.2em',
-                }}>
-                  NO IMAGE
-                </div>
-              )}
-
-            </div>
-            {/* 商品名は表示せず、型番のみ表示して写真を大きくする */}
-            <div data-card-code={cardCode} style={{ height: modelH, background: '#111', color: '#fff', fontFamily: "'Inter', sans-serif", fontSize: codeFontSize, fontWeight: 800, textAlign: 'center', lineHeight: modelH + 'px', whiteSpace: 'nowrap' }}>
-              {cardCode || '型番未登録'}
-            </div>
-
-            {/* Price bar */}
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: '#111',
-              height: priceBarH,
+          return (
+            <div key={product.id} style={{
+              flex: 'none', width: cellW, height: cellH,
+              background: '#fff',
+              border: '2px solid #111',
+              borderRadius: 7,
+              overflow: 'hidden', zIndex: 2,
+              boxSizing: 'border-box',
+              boxShadow: '1px 1px 0 #111',
             }}>
-              <span data-card-price={product.price} style={{
-                whiteSpace: 'nowrap', flexShrink: 0,
-                color: '#FCD34D', fontSize: fittedPriceFontSize, fontWeight: 900,
-                lineHeight: 1, letterSpacing: '-0.01em',
-                fontFamily: "'Inter', sans-serif",
+              {/* Image area */}
+              <div style={{ position: 'relative', width: '100%', height: imgH, background: '#fff' }}>
+                {product.image_url ? (
+                  <CardImage src={product.image_url} alt={product.name} loading="eager" />
+                ) : (
+                  <div style={{
+                    width: '100%', height: '100%',
+                    background: 'repeating-linear-gradient(135deg, #f3f3f3 0 8px, #eaeaea 8px 16px)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    color: 'rgba(138,106,42,0.5)', fontSize: 22,
+                    fontWeight: 700, letterSpacing: '0.2em',
+                  }}>
+                    NO IMAGE
+                  </div>
+                )}
+
+              </div>
+              {/* 商品名は表示せず、型番のみ表示して写真を大きくする */}
+              <div data-card-code={cardCode} style={{ height: modelH, background: '#111', color: '#fff', fontFamily: "'Inter', sans-serif", fontSize: codeFontSize, fontWeight: 800, textAlign: 'center', lineHeight: modelH + 'px', whiteSpace: 'nowrap' }}>
+                {cardCode || '型番未登録'}
+              </div>
+
+              {/* Price bar */}
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: '#111',
+                height: priceBarH,
               }}>
-                {priceLabel}
-              </span>
+                <span data-card-price={product.price} style={{
+                  whiteSpace: 'nowrap', flexShrink: 0,
+                  color: '#FCD34D', fontSize: fittedPriceFontSize, fontWeight: 900,
+                  lineHeight: 1, letterSpacing: '-0.01em',
+                  fontFamily: "'Inter', sans-serif",
+                }}>
+                  {priceLabel}
+                </span>
+              </div>
             </div>
-          </div>
-        )
-      })}
+          )
+        })}
+      </div>
 
       {/* Footer */}
       <footer style={{
-        position: 'absolute', top: 1000, left: padX, right: padX, height: 66,
+        position: 'absolute', bottom: 0, left: padX, right: padX, height: footerH,
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        fontSize: 13, color: '#111', fontWeight: 700, zIndex: 4,
+        fontSize: 22, color: '#111', fontWeight: 700, zIndex: 4,
       }}>
         <span>※買取価格は日付当日限り有効です。相場や在庫状況によって予告なく変更になる場合がございます。</span>
-        <span style={{ fontWeight: 900, whiteSpace: 'nowrap', marginLeft: 20 }}>{updatedDateStr}</span>
+        <span style={{ fontSize: 26, fontWeight: 900, whiteSpace: 'nowrap', marginLeft: 20 }}>{updatedDateStr}</span>
       </footer>
     </div>
   )
