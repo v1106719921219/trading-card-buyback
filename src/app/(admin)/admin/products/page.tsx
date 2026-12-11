@@ -1398,7 +1398,8 @@ export default function ProductsPage() {
 
   async function saveDefaultBuyback(group: typeof defaultBuybackGroups[number]) {
     if (defaultBuybackBusy || !tenantId || !group.dirty || !defaultBuybackDraftIds) return
-    const ids = [...(defaultBuybackDraftIds.get(group.key) ?? [])]
+    // Use the same group-wide selection as the count, including rows outside the current filter.
+    const ids = group.selected.map(product => product.id)
     setSavingDefaultBuyback(true)
     try {
       const response = await fetch('/api/admin/default-buyback', {
