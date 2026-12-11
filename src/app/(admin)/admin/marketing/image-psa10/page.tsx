@@ -286,18 +286,17 @@ export default function PSA10ImagePage() {
 
   // 価格先頭型: 「¥29,000 ピカチュウ ミラー (SA-L)」。
   // 画像1枚（ページ）ごとに投稿文を分け、写真とセットで投稿できるようにする
+  const withFooter = (body: string) => footer.trim() ? `${body}\n\n${footer}` : body
   const pageMessages = pages.map((page) => {
     const label = page.pageNo > 0 ? `${page.group} ${CIRCLED[page.pageNo - 1] ?? page.pageNo}` : page.group
-    const text = [
+    const body = [
       header,
       xUpdateDateLine(),
       '',
       `【${label}】`,
       ...page.products.map((p) => formatXProductLine(p.name, p.price)),
-      '',
-      footer,
     ].join('\n')
-    return { label, count: page.products.length, text }
+    return { label, count: page.products.length, body, text: withFooter(body) }
   })
 
   async function copyPageMessage(text: string, label: string) {
@@ -309,7 +308,8 @@ export default function PSA10ImagePage() {
 
   async function copyAllPageMessages() {
     try {
-      await navigator.clipboard.writeText(pageMessages.map((message) => message.text).join('\n\n\n'))
+      const combined = pageMessages.map((message) => message.body).join('\n\n\n')
+      await navigator.clipboard.writeText(withFooter(combined))
       toast.success(`${pageMessages.length}件の投稿文をまとめてコピーしました`)
     } catch { toast.error('投稿文の一括コピーに失敗しました') }
   }
@@ -432,7 +432,7 @@ export default function PSA10ImagePage() {
                 <Textarea aria-label="投稿文の冒頭" value={header} onChange={e => setHeader(e.target.value)} rows={2} disabled={loading} />
               </label>
               <label className="block space-y-2 text-sm">
-                <span>投稿文の末尾</span>
+                <span>投稿文の末尾（まとめてコピーするときは最後に1回だけ付きます）</span>
                 <Textarea aria-label="投稿文の末尾" value={footer} onChange={e => setFooter(e.target.value)} rows={4} disabled={loading} />
               </label>
               <div className="space-y-3">
