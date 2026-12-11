@@ -1093,7 +1093,20 @@ export default function ProductsPage() {
         .eq('id', id).eq('tenant_id', tenantId).eq('price', original.price)
         .select('id,price,show_in_price_list,updated_at').abortSignal(AbortSignal.timeout(15000)).maybeSingle()
       if (error) throw new Error(error.message)
-      if (!data) throw new Error('別の操作で価格が変更されています。再読み込みしてください')
+      if (!data) {
+        // Refresh this row only, so unsaved selections and the draft price are preserved.
+        const { data: latest } = await supabase.from('products')
+          .select('id,price,show_in_price_list,updated_at')
+          .eq('id', id).eq('tenant_id', tenantId).maybeSingle()
+        if (!latest) throw new Error('商品情報を取得できません。再読み込みしてください')
+        setProducts(prev => prev.map(p => p.id === id ? { ...p, ...latest } : p))
+        if (latest.price === priceNum) {
+          setEditingPriceId(null)
+          toast.success('入力済みの金額です')
+          return
+        }
+        throw new Error(`買取価格が${latest.price.toLocaleString()}円に変更されました。${priceNum.toLocaleString()}円に変更する場合はもう一度保存してください`)
+      }
       setProducts(prev => prev.map(p => p.id === id ? { ...p, ...data } : p))
       setEditingPriceId(null)
       toast.success('価格を保存しました')
@@ -2277,7 +2290,7 @@ export default function ProductsPage() {
                               )}
                               {variant.subcategory?.name === 'PSA10' && variant.snkrdunk_url && ([90, 93, 95, 97, 100] as const).map(percent => {
                                 const amount = variant.market_price != null && variant.market_price > 0
-                                  ? Math.ceil(variant.market_price * percent / 10000 / 100) * 100
+                                  ? Math.ceil(variant.market_price * percent / 10000) * 100
                                   : null
                                 return (
                                   <Button key={percent} type="button" size="xs" variant="outline" disabled={savingPrice || amount === null} onClick={() => { if (amount !== null) setInlinePriceDraft(amount) }}>
@@ -2286,7 +2299,7 @@ export default function ProductsPage() {
                                 )
                               })}
                             </div>
-                            <span className="text-[10px] text-muted-foreground">相場ボタンは金額を入力欄にセットします。保存で確定（スニダン率は100円単位で切り上げ）</span>
+                            <span className="text-[10px] text-muted-foreground">{parseInlineProductPrice(editingPriceValue) === 0 ? '「保存」で買取価格を0円にして非表示にします。相場は変わりません。' : '相場ボタンは金額を入力欄にセットします。保存で確定（スニダン率は100円単位で切り上げ）'}</span>
                           </div>
                         ) : (
                           <div className="flex flex-col items-end gap-1">
