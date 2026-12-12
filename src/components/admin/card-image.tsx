@@ -38,9 +38,10 @@ export function CardImage({ src, alt, frame, onError, loading, fitProduct = fals
       } catch { /* Unsupported CORS sources retain their original contain layout. */ }
     }} style={b && scale ? {
       position: 'absolute', maxWidth: 'none', width: b.naturalWidth * scale, height: b.naturalHeight * scale,
+      clipPath: frame ? `inset(${frame.top * 100}% ${(1 - frame.left - frame.width) * 100}% ${(1 - frame.top - frame.height) * 100}% ${frame.left * 100}%)` : undefined,
       left: (size.width - b.width * scale) / 2 - b.left * scale,
       top: (size.height - b.height * scale) / 2 - b.top * scale,
-    } : { width: '100%', height: '100%', objectFit: 'contain' }} />
+    } : { width: '100%', height: '100%', objectFit: 'contain', visibility: frame ? 'hidden' : undefined }} />
   </div>
 }
 

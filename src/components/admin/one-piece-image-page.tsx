@@ -40,6 +40,8 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   const heading = promoOnly ? "ワンピースカード プロモ買取" : "🏴‍☠️ワンピースカード BOX 高価買取中🏴‍☠️"
   const [allProducts, setProducts] = useState<ProductWithTrend[]>([])
   const [manualSelectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const manualEdits = useRef(false)
+  const loadVersion = useRef(0)
   const [publishedOnly, setPublishedOnly] = useState(true)
   const { products, selectedIds } = imagePublicationSelection(allProducts, manualSelectedIds, publishedOnly)
   const [loading, setLoading] = useState(true)
@@ -68,7 +70,10 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   }, [])
 
   const fetchData = useCallback(async () => {
+    const version = ++loadVersion.current
     setLoading(true)
+    const tokyoDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date())
+    const leadKey = 'sns_onepiece_promo_lead_' + tokyoDate
     const [productsResult, cartonResult, settingResult, historyResult] = await Promise.all([
       supabase
         .from('products')
@@ -83,13 +88,14 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
         .eq('is_active', true)
         .eq('category_id', '3fbd50ad-f5b6-4541-b08b-f87d107dae9c')
         .eq('subcategory_id', '424d3a2b-daad-4246-8263-a1cbaa4a0d8c'),
-      supabase.from('app_settings').select('value').eq('key', settingKey).maybeSingle(),
+      supabase.from('app_settings').select('key, value').in('key', promoOnly ? [settingKey, leadKey] : [settingKey]),
       supabase
         .from('product_price_history')
         .select('product_id, old_price, new_price, changed_at')
         .order('changed_at', { ascending: false }),
     ])
 
+    if (version !== loadVersion.current) return
     if (productsResult.error) {
       toast.error('商品の取得に失敗しました')
       setLoading(false)
@@ -121,7 +127,11 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
       ...fetched.filter((p) => p.subcategory_id === BOX_SUBCATEGORY_ID),
       ...fetched.filter((p) => p.subcategory_id === PROMO_SUBCATEGORY_ID),
     ]
-    if (promoOnly) ordered.sort((a, b) => b.price - a.price)
+    if (promoOnly) {
+      const lead: string | undefined = settingResult.data?.find(row => row.key === leadKey)?.value
+      const priority = new Map((lead ?? '').split(',').map((id, index) => [id.trim(), index]))
+      ordered.sort((a, b) => (priority.get(a.id) ?? priority.size) - (priority.get(b.id) ?? priority.size) || b.price - a.price)
+    }
 
     const prods = ordered.map((p): ProductWithTrend => {
       const prevPrice = prevPriceMap.get(p.id)
@@ -138,9 +148,13 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
 
     setProducts(prods)
 
-    if (settingResult.data?.value) {
+    const savedSelection = settingResult.data?.find(row => row.key === settingKey)?.value
+    if (promoOnly && manualEdits.current) {
+      const eligible = new Set(prods.map(p => p.id))
+      setSelectedIds(previous => new Set([...previous].filter(id => eligible.has(id))))
+    } else if (savedSelection) {
       try {
-        const savedIds: string[] = JSON.parse(settingResult.data.value)
+        const savedIds: string[] = JSON.parse(savedSelection)
         setSelectedIds(new Set(savedIds.filter((id) => prods.some((p) => p.id === id))))
       } catch {
         setSelectedIds(new Set(prods.map((p) => p.id)))
@@ -156,8 +170,18 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
     fetchData()
   }, [fetchData])
 
+  useEffect(() => {
+    if (!promoOnly || !publishedOnly || downloading) return
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void fetchData()
+    }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [promoOnly, publishedOnly, downloading, fetchData])
+
   function toggleProduct(id: string) {
     if (publishedOnly) return
+    manualEdits.current = true
     setSelectedIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
@@ -182,17 +206,24 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
     else toast.success('デフォルト選択を保存しました')
   }
 
-  async function downloadImage(node: HTMLDivElement | null | undefined, filename: string) {
+  async function renderPng(node: HTMLDivElement | null | undefined, fontEmbedCSS?: string) {
     if (!node) throw new Error("プレビューがありません")
     if (promoOnly) await Promise.all(Array.from(node.querySelectorAll("img"), (img) => img.decode()))
     const { toPng } = await import('html-to-image')
-    const options = { includeQueryParams: true, quality: 1, pixelRatio: promoOnly ? 1 : 2 }
+    const options = { includeQueryParams: true, quality: 1, pixelRatio: promoOnly ? 1 : 2, fontEmbedCSS }
     if (!promoOnly) await toPng(node, options)
-    const dataUrl = await toPng(node, options)
+    return toPng(node, options)
+  }
+
+  function saveImage(dataUrl: string, filename: string) {
     const a = document.createElement('a')
     a.href = dataUrl
     a.download = filename
     a.click()
+  }
+
+  async function downloadImage(node: HTMLDivElement | null | undefined, filename: string) {
+    saveImage(await renderPng(node), filename)
   }
 
   async function handleDownload() {
@@ -204,11 +235,23 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
       await document.fonts.ready
 
       const dateStr = new Date().toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }).replace(/\//g, '')
-      if (promoOnly) {
+      if (promoOnly && promoPages.length > 1) {
+        const firstPage = promoRefs.current.get(0)
+        if (!firstPage) throw new Error('プレビューがありません')
+        const [{ default: JSZip }, { getFontEmbedCSS }] = await Promise.all([import('jszip'), import('html-to-image')])
+        const fontEmbedCSS = await getFontEmbedCSS(firstPage)
+        const zip = new JSZip()
         for (const [index] of promoPages.entries()) {
-          await downloadImage(promoRefs.current.get(index), `ワンピースプロモ買取価格表_${dateStr}${promoPages.length > 1 ? `_${index + 1}` : ""}.png`)
+          const png = await renderPng(promoRefs.current.get(index), fontEmbedCSS)
+          zip.file(`ワンピースプロモ買取価格表_${dateStr}_${index + 1}.png`, png.split(',')[1], { base64: true })
         }
-        toast.success(`${promoPages.length}枚の画像をダウンロードしました`)
+        const url = URL.createObjectURL(await zip.generateAsync({ type: 'blob' }))
+        saveImage(url, `ワンピースプロモ買取価格表_${dateStr}.zip`)
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+        toast.success(`${promoPages.length}枚をZIPにまとめました`)
+      } else if (promoOnly) {
+        await downloadImage(promoRefs.current.get(0), `ワンピースプロモ買取価格表_${dateStr}.png`)
+        toast.success('画像をダウンロードしました')
       } else if (totalPages >= 2) {
         await downloadImage(previewRef1.current, `ワンピース買取価格表_1_${dateStr}.png`)
         await downloadImage(previewRef2.current, `ワンピース買取価格表_2_${dateStr}.png`)
@@ -331,9 +374,9 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
             <p className="text-sm text-muted-foreground">
               プレビュー（{promoOnly ? "1440×2510" : "1920×1080 / X推奨 16:9"}）{totalPages > 1 && ` — ${totalPages}枚に分割`}
             </p>
-            <Button onClick={handleDownload} disabled={downloading || selectedIds.size === 0} className="gap-2">
+            <Button onClick={handleDownload} disabled={downloading || loading || selectedIds.size === 0} className="gap-2">
               <Download className="h-4 w-4" />
-              {downloading ? '生成中...' : totalPages > 1 ? `${totalPages}枚ダウンロード` : 'PNG ダウンロード'}
+              {downloading ? '生成中...' : promoOnly && totalPages > 1 ? `全${totalPages}枚をZIPで保存` : totalPages > 1 ? `${totalPages}枚ダウンロード` : 'PNG ダウンロード'}
             </Button>
           </div>
 
@@ -342,7 +385,7 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
               <>
                 {promoPages.map((page, index) => (
                   <div key={index} className="space-y-2">
-                    {totalPages > 1 && <p className="text-xs text-muted-foreground">{index + 1}枚目</p>}
+                    {totalPages > 1 && <p className="text-xs text-muted-foreground">{index + 1} / {totalPages}枚目（{page.length}商品）</p>}
                     <div className="relative w-full overflow-hidden rounded-lg border" style={{ aspectRatio: PROMO_WIDTH / PROMO_HEIGHT, maxWidth: PROMO_WIDTH }}>
                       <div style={{ position: 'absolute', top: 0, left: 0, transform: `scale(${promoScale})`, transformOrigin: 'top left' }}>
                         <PromoImage products={page} layoutCount={promoPages[0].length} ref={(node) => {
@@ -353,7 +396,7 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
                     </div>
                   </div>
                 ))}
-                <ImagePostText products={promoProducts.map(product => ({ ...product, name: promoListingName(product.name) }))} heading={heading} label="全画像まとめて投稿文" />
+                <ImagePostText products={promoProducts.map(product => ({ ...product, name: promoListingName(product.name) }))} heading={heading} label="全画像まとめて投稿文" description={`選択中の${promoProducts.length}商品を全${totalPages}枚の掲載順でまとめています。`} />
               </>
             ) : <p className="text-sm text-muted-foreground">{loading ? '読み込み中…' : publishedOnly ? '価格表に表示中のプロモがありません。連動をオフにすると、受付停止中を含む価格設定済みの商品で画像を準備できます。' : '掲載する商品を選んでください。'}</p>
           ) : <>
