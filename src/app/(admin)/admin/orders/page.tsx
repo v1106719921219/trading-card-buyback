@@ -22,9 +22,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Search, Eye, ChevronLeft, ChevronRight, Download } from 'lucide-react'
+import { Search, Eye, ChevronLeft, ChevronRight, Download, Link as LinkIcon } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { getOrdersForCSV } from '@/actions/orders'
+import { createWalkInApplyLink } from '@/actions/walk-in-link'
+import { applyFormLiffUrl } from '@/lib/liff-url'
 import { toast } from 'sonner'
 import { paymentStatusLabel, remainingPayment, paidAmount } from '@/lib/payment-display'
 import { ORDER_STATUSES, STATUS_COLORS, ITEMS_PER_PAGE, BUYBACK_TYPE_LABELS, BUYBACK_TYPE_COLORS, INSPECTION_STATUS_COLORS } from '@/lib/constants'
@@ -41,6 +43,7 @@ export default function OrdersPage() {
   const [searchInput, setSearchInput] = useState('')
   const [page, setPage] = useState(1)
   const [csvLoading, setCsvLoading] = useState(false)
+  const [walkInIssuing, setWalkInIssuing] = useState(false)
   const [summaryLoading, setSummaryLoading] = useState(false)
 
   const isChiba = (process.env.NEXT_PUBLIC_SITE_URL ?? '').includes('chiba')
@@ -363,6 +366,32 @@ export default function OrdersPage() {
     }
   }
 
+  // 持ち込み買取用のリンク（商品なしで申込できる）を発行してコピーする。LINE でお客様に送る
+  async function handleIssueWalkInLink() {
+    if (walkInIssuing) return
+    setWalkInIssuing(true)
+    try {
+      const res = await createWalkInApplyLink()
+      if (!('token' in res) || !res.token) {
+        toast.error(('error' in res && res.error) || 'リンクを発行できませんでした')
+        return
+      }
+      // LINE で送ったとき LIFF で開くようにし、LINE 本人の紐付けと承認済みの本人確認を引き継ぐ
+      const url = applyFormLiffUrl(`walkin=${encodeURIComponent(res.token)}`, window.location.origin)
+      const expStr = new Date(res.expiresAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' })
+      try {
+        await navigator.clipboard.writeText(url)
+        toast.success(`持ち込み用リンクをコピーしました（${expStr}まで有効）。LINE でお客様に送ってください`)
+      } catch {
+        window.prompt('リンクをコピーしてください', url)
+      }
+    } catch {
+      toast.error('リンクを発行できませんでした')
+    } finally {
+      setWalkInIssuing(false)
+    }
+  }
+
   async function fetchOrders() {
     setLoading(true)
     const offset = (page - 1) * ITEMS_PER_PAGE
@@ -377,6 +406,9 @@ export default function OrdersPage() {
       query = query.gt('paid_amount', 0).not('status', 'in', '(振込済,振込確認済,精算済,キャンセル)')
     } else if (statusFilter === 'cash_paid') {
       query = query.in('status', ['振込済', '振込確認済']).eq('payment_method', 'cash')
+    } else if (statusFilter === 'items_pending') {
+      // 持ち込み用リンクから商品なしで申込され、まだ明細が入っていないもの
+      query = query.eq('items_pending', true).neq('status', 'キャンセル')
     } else if (statusFilter !== 'all') {
       query = query.eq('status', statusFilter)
     }
@@ -415,6 +447,8 @@ export default function OrdersPage() {
         totalsQuery = totalsQuery.gt('paid_amount', 0).not('status', 'in', '(振込済,振込確認済,精算済,キャンセル)')
       } else if (statusFilter === 'cash_paid') {
         totalsQuery = totalsQuery.in('status', ['振込済', '振込確認済']).eq('payment_method', 'cash')
+      } else if (statusFilter === 'items_pending') {
+        totalsQuery = totalsQuery.eq('items_pending', true).neq('status', 'キャンセル')
       } else if (statusFilter !== 'all') {
         totalsQuery = totalsQuery.eq('status', statusFilter)
       }
@@ -468,6 +502,16 @@ export default function OrdersPage() {
         description={`全${total}件`}
         actions={
           <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleIssueWalkInLink}
+              disabled={walkInIssuing}
+              title="商品を入れずに申込できるリンクです。持ち込みのお客様に LINE で送ります"
+            >
+              <LinkIcon className="h-4 w-4 mr-1" />
+              {walkInIssuing ? '発行中...' : '持ち込み用リンク'}
+            </Button>
             <Select value={csvMonth} onValueChange={setCsvMonth}>
               <SelectTrigger className="w-40">
                 <SelectValue />
@@ -527,6 +571,7 @@ export default function OrdersPage() {
             <SelectItem value="all">全ステータス</SelectItem>
             <SelectItem value="cash_paid">現金支払済</SelectItem>
             <SelectItem value="partial_paid">一部支払済</SelectItem>
+            <SelectItem value="items_pending">商品未入力（持ち込み）</SelectItem>
             {ORDER_STATUSES.map((s) => (
               <SelectItem key={s} value={s}>{s === '振込済' ? '支払済（振込・現金）' : s}</SelectItem>
             ))}
@@ -602,6 +647,7 @@ export default function OrdersPage() {
                           <Badge className={STATUS_COLORS[order.status as OrderStatus]}>
                             {paymentStatusLabel(order)}
                           </Badge>
+                          {order.items_pending && order.status !== 'キャンセル' && <Badge className="bg-red-100 text-red-900">商品未入力</Badge>}
                           {order.kyc_deferred && !order.identity_verified_at && <Badge className="bg-amber-100 text-amber-900">本人確認待ち（仮受付）</Badge>}
                           {corporateUnverified(order) && <Badge className="bg-amber-100 text-amber-900">登記簿 未確認</Badge>}
                           {order.inspection_status && (

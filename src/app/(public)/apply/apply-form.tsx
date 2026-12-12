@@ -108,9 +108,14 @@ interface ApplyFormProps {
   prefillCustomer?: PrefillCustomer | null
   lineUserToken?: string | null
   defaultOfficeId?: string
+  /** 持ち込み買取用リンクのトークン。あるときは商品を選ばずに申込できる（明細は来店後にスタッフが入力） */
+  walkInToken?: string | null
+  /** 持ち込み用リンクで開いたが期限切れだった */
+  walkInExpired?: boolean
 }
 
-export function ApplyForm({ quoteToken, initialCategories, initialProducts, initialSubcategories, initialOffices, priceDate, priceAt, priceLockedAt, priceLockExpired, showAll, arQualityEnabled, fromLine, initialCart, prefillCustomer, lineUserToken, defaultOfficeId }: ApplyFormProps) {
+export function ApplyForm({ quoteToken, initialCategories, initialProducts, initialSubcategories, initialOffices, priceDate, priceAt, priceLockedAt, priceLockExpired, showAll, arQualityEnabled, fromLine, initialCart, prefillCustomer, lineUserToken, defaultOfficeId, walkInToken, walkInExpired }: ApplyFormProps) {
+  const walkIn = !!walkInToken
   const router = useRouter()
   const [step, setStep] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -546,7 +551,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
     : ''
 
   function canProceed() {
-    if (step === 0) return cart.length > 0 && !!selectedOfficeId
+    if (step === 0) return (walkIn || cart.length > 0) && !!selectedOfficeId
     if (step === 1) {
       return (
         customerName.trim() &&
@@ -733,12 +738,14 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
 
       const result = await createOrder({
         quote_token: quoteToken,
-        items: cart.map(({ product_id, product_name, unit_price, quantity }) => ({
+        // 持ち込みは商品なしで送る（下書きから復元されたカートがあっても送らない）
+        items: walkIn ? [] : cart.map(({ product_id, product_name, unit_price, quantity }) => ({
           product_id,
           product_name,
           unit_price,
           quantity,
         })),
+        walk_in_token: walkInToken || undefined,
         customer: {
           customer_name: customerName,
           customer_line_name: customerLineName,
@@ -764,9 +771,9 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
           registration_id: registrationId,
         } : undefined,
         office_id: selectedOfficeId,
-        shipped_date: shippedDate || undefined,
+        shipped_date: walkIn ? undefined : shippedDate || undefined,
         price_date: priceDate || undefined,
-        buyback_type: cart.some(item => item.product_name.includes('AR')) ? (arQualityEnabled ? selectedBuybackType : 'minimum_guarantee') : undefined,
+        buyback_type: !walkIn && cart.some(item => item.product_name.includes('AR')) ? (arQualityEnabled ? selectedBuybackType : 'minimum_guarantee') : undefined,
         from_line: fromLine ?? false,
         line_user_token: lineUserToken || undefined,
         line_id_token: liff?.inLiff ? liff.idToken || undefined : undefined,
@@ -803,7 +810,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
 
       // 申込完了したら一時保存を消す
       try { if (draftUserId) localStorage.removeItem(draftKey(draftUserId)) } catch {}
-      router.push(`/apply/complete?order_number=${result.order_number}&office_id=${result.office_id}`)
+      router.push(`/apply/complete?order_number=${result.order_number}&office_id=${result.office_id}${walkIn ? '&walkin=1' : ''}`)
     } catch (e) {
       setLoading(false)
       submittingRef.current = false
@@ -820,7 +827,8 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
       {/* Steps indicator */}
       <div className="max-w-4xl mx-auto px-4 py-6">
         <div className="flex items-center justify-center gap-2 sm:gap-4 mb-4">
-          {STEPS.map((s, i) => {
+          {STEPS.map((s0, i) => {
+            const s = walkIn && i === 0 ? { ...s0, label: '持ち込み先' } : s0
             const Icon = s.icon
             return (
               <div key={i} className="flex items-center gap-2">
@@ -851,6 +859,11 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         </div>
 
         {/* 価格日付バナー */}
+        {walkInExpired && (
+          <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            お持ち込み用リンクの有効期限が切れています。お手数ですが、公式LINEで新しいリンクをお受け取りください。
+          </div>
+        )}
         {priceLockExpired && (
           <div className="mb-4 rounded-lg border border-orange-300 bg-orange-50 px-4 py-3 text-sm text-orange-800">
             ご案内した価格の有効期限（1時間）が切れたため、現在の買取価格で表示しています
@@ -887,12 +900,12 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         {/* セクションヘッダー */}
         <div className="text-center mb-8">
           <h2 className="text-xl font-bold">
-            {step === 0 && '商品を選択してください'}
+            {step === 0 && (walkIn ? 'お持ち込み先を選択してください' : '商品を選択してください')}
             {step === 1 && 'お客様情報を入力してください'}
             {step === 2 && '申込内容をご確認ください'}
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
-            {step === 0 && '買取を希望する商品を選んでカートに追加してください'}
+            {step === 0 && (walkIn ? '商品の入力は不要です。ご来店時にスタッフが確認します' : '買取を希望する商品を選んでカートに追加してください')}
             {step === 1 && '買取に必要なお客様情報をご入力ください'}
             {step === 2 && '内容に問題がなければ「申込を確定する」を押してください'}
           </p>
@@ -907,10 +920,12 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <MapPin className="h-5 w-5" />
-                    {officeLocked ? '発送先' : '発送先の選択'}
+                    {walkIn ? 'お持ち込み先' : officeLocked ? '発送先' : '発送先の選択'}
                   </CardTitle>
                   <CardDescription>
-                    {officeLocked
+                    {walkIn
+                      ? '商品をお持ち込みいただく事務所を選択してください'
+                      : officeLocked
                       ? '発送先はこちらの事務所になります'
                       : '商品を発送する事務所を選択してください'}
                   </CardDescription>
@@ -946,7 +961,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
               </Card>
 
               {/* 買取種別（AR商品がカートにある場合、選択済みの種別を表示） */}
-              {arQualityEnabled && cart.some(item => item.product_name.includes('AR')) && (
+              {!walkIn && arQualityEnabled && cart.some(item => item.product_name.includes('AR')) && (
                 <Card className="border-purple-300 bg-purple-50">
                   <CardContent className="pt-6">
                     <div className="flex items-center justify-between">
@@ -970,6 +985,17 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                 </Card>
               )}
 
+              {walkIn && (
+                <Card className="border-primary/30 bg-primary/5">
+                  <CardContent className="pt-6 space-y-2 text-sm">
+                    <p className="font-bold text-base">お持ち込み買取のお申し込みです</p>
+                    <p>商品の入力は不要です。お持ち込みいただいた商品をスタッフが確認し、買取内容を登録します。</p>
+                    <p>次の画面で、お客様情報とお振込先の口座をご入力ください。</p>
+                  </CardContent>
+                </Card>
+              )}
+
+              {!walkIn && (<>
               {/* 発送日 */}
               <Card>
                 <CardHeader>
@@ -1134,10 +1160,11 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                   </div>
                 </CardContent>
               </Card>
+              </>)}
             </div>
 
             {/* Cart sidebar */}
-            <div ref={cartRef}>
+            <div ref={cartRef} className={walkIn ? 'hidden' : undefined}>
               <Card className="md:sticky md:top-20">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
@@ -1223,7 +1250,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         )}
 
         {/* Mobile floating cart bar (Step 0 only) */}
-        {step === 0 && cart.length > 0 && (
+        {step === 0 && !walkIn && cart.length > 0 && (
           <div className="fixed bottom-0 left-0 right-0 md:hidden bg-primary text-primary-foreground shadow-lg z-50 px-5 py-4">
             <button
               type="button"
@@ -1721,6 +1748,12 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
             <CardContent className="space-y-6">
               <div>
                 <h3 className="font-medium mb-3">買取商品</h3>
+                {walkIn ? (
+                <div className="space-y-2 text-sm">
+                  <p>お持ち込みいただいた商品を、スタッフが確認して登録します。</p>
+                  <p className="text-xs text-muted-foreground">※ 買取金額は、商品の確認後に確定します</p>
+                </div>
+                ) : (
                 <div className="space-y-2">
                   {cart.map((item) => (
                     <div key={item.product_id} className="flex justify-between text-sm">
@@ -1746,12 +1779,13 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                     ※ 買取お申し込み後のお客様都合によるキャンセル・返品はできません
                   </p>
                 </div>
+                )}
               </div>
 
               <Separator />
 
               <div>
-                <h3 className="font-medium mb-3">宛先</h3>
+                <h3 className="font-medium mb-3">{walkIn ? 'お持ち込み先' : '宛先'}</h3>
                 {(() => {
                   const selectedOffice = offices.find((o) => o.id === selectedOfficeId)
                   return selectedOffice ? (
@@ -1765,10 +1799,10 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                     </div>
                   ) : null
                 })()}
-                {arQualityEnabled && cart.some(item => item.product_name.includes('AR')) && (
+                {!walkIn && arQualityEnabled && cart.some(item => item.product_name.includes('AR')) && (
                   <p className="text-sm mt-2">買取種別: <span className="font-medium">{selectedBuybackType === 'ar_quality' ? '美品査定希望' : '最低保証'}</span></p>
                 )}
-                {shippedDate && (
+                {!walkIn && shippedDate && (
                   <p className="text-sm mt-2">発送日: <span className="font-medium">{shippedDate}</span></p>
                 )}
               </div>

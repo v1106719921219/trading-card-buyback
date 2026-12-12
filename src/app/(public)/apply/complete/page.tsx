@@ -40,6 +40,8 @@ function CompleteContent() {
   const searchParams = useSearchParams()
   const orderNumber = searchParams.get('order_number')
   const officeId = searchParams.get('office_id')
+  // 持ち込み買取（商品なしの申込）。発送・追跡番号・商品編集の案内は出さず、来店の案内だけにする
+  const isWalkIn = searchParams.get('walkin') === '1'
   const [office, setOffice] = useState<Office | null>(null)
   const [trackingNumber, setTrackingNumber] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -289,6 +291,47 @@ function CompleteContent() {
   const isFirstTracking = orderStatus === '申込' && trackingNumbers.length === 0
   const showTrackingForm = isFirstTracking || (orderStatus === '発送済')
   const showTrackingInfo = trackingNumbers.length > 0
+
+  if (isWalkIn) {
+    return (
+      <div className="min-h-screen bg-muted/50 flex flex-col">
+        <Header />
+        <div className="flex-1 flex items-center justify-center px-4 py-8">
+          <div className="w-full max-w-lg space-y-4">
+            <Card className="text-center">
+              <CardHeader>
+                <div className="flex justify-center mb-4">
+                  <CheckCircle className="h-16 w-16 text-green-500" />
+                </div>
+                <CardTitle className="text-2xl">お持ち込みの受付が完了しました</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {orderNumber && (
+                  <div className="bg-muted p-4 rounded-md">
+                    <p className="text-sm text-muted-foreground mb-1">受付番号</p>
+                    <p className="text-2xl font-bold font-mono">{orderNumber}</p>
+                  </div>
+                )}
+                <div className="text-sm text-left space-y-2">
+                  <p>商品の入力は不要です。ご来店時に、スタッフが商品を確認して買取内容を登録します。</p>
+                  <p>ご来店の際は、この受付番号をスタッフにお伝えください。</p>
+                  {kycWaiting && <p className="text-amber-800">本人確認がまだ完了していません。ご来店までに、公式LINEの案内から本人確認をお済ませください。</p>}
+                </div>
+                {office && (
+                  <div className="rounded-md border p-4 text-sm text-left space-y-1">
+                    <p className="font-medium">お持ち込み先</p>
+                    <p>〒{office.postal_code}</p>
+                    <p>{office.address}</p>
+                    {office.phone && <p>TEL: {office.phone}</p>}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-muted/50 flex flex-col">
