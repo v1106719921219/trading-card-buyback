@@ -136,6 +136,12 @@ function canShowProduct(product: { is_active: boolean; price: number; auto_close
   return product.is_active && product.price > 0 && !product.auto_closed_at
 }
 
+function currentMarketReference(product: Product) {
+  const ref = product.market_reference
+  if (!ref || !product.market_price_updated_at || !ref.url?.startsWith('https://')) return null
+  return Date.parse(ref.checked_at) === Date.parse(product.market_price_updated_at) ? ref : null
+}
+
 export default function ProductsPage() {
   const [singleABQuotes, setSingleABQuotes] = useState<Record<string, SingleABQuote>>({})
   const [products, setProducts] = useState<(Product & { category: Category; subcategory: Subcategory | null })[]>([])
@@ -766,7 +772,7 @@ export default function ProductsPage() {
       isIndividualSingle(p) ? String(currentCardrushAmount(rushMarket.quotes[p.id]) ?? '') : p.market_price != null ? String(p.market_price) : '',
       !isIndividualSingle(p) && p.market_listing_count != null ? String(p.market_listing_count) : '',
       (isIndividualSingle(p) ? rushMarket.quotes[p.id]?.sourceUpdated : p.market_price_updated_at) ?? '',
-      isIndividualSingle(p) ? 'カードラッシュ買取' : 'スニダン',
+      isIndividualSingle(p) ? 'カードラッシュ買取' : currentMarketReference(p)?.label ?? 'スニダン',
       isIndividualSingle(p) ? currentCardrushAmount(rushMarket.quotes[p.id]) !== null ? '本日更新' : rushMarket.quotes[p.id]?.reason || '本日未取得' : '',
     ])
 
@@ -2297,12 +2303,12 @@ export default function ProductsPage() {
                                   : null
                                 return (
                                   <Button key={percent} type="button" size="xs" variant="outline" disabled={savingPrice || amount === null} onClick={() => { if (amount !== null) setInlinePriceDraft(amount) }}>
-                                    スニダン{percent}%{amount === null ? '' : ` ${amount.toLocaleString()}円`}
+                                    {currentMarketReference(variant) ? '参考相場' : 'スニダン'}{percent}%{amount === null ? '' : ` ${amount.toLocaleString()}円`}
                                   </Button>
                                 )
                               })}
                             </div>
-                            <span className="text-[10px] text-muted-foreground">{parseInlineProductPrice(editingPriceValue) === 0 ? '「保存」で買取価格を0円にして非表示にします。相場は変わりません。' : '相場ボタンは金額を入力欄にセットします。保存で確定（スニダン率は100円単位で切り上げ）'}</span>
+                            <span className="text-[10px] text-muted-foreground">{parseInlineProductPrice(editingPriceValue) === 0 ? '「保存」で買取価格を0円にして非表示にします。相場は変わりません。' : '相場ボタンは金額を入力欄にセットします。保存で確定（相場からの計算は100円単位で切り上げ）'}</span>
                           </div>
                         ) : (
                           <div className="flex flex-col items-end gap-1">
@@ -2330,61 +2336,67 @@ export default function ProductsPage() {
                   </TableCell>
                   <TableCell className="text-right hidden md:table-cell">
                     <div className="flex flex-col items-end gap-1.5">
-                      {variantProducts.map(variant => <div key={variant.id} className="flex flex-col items-end">
-                        {variant === psa10 && <span className="text-[10px] text-muted-foreground">PSA10</span>}
-                        {isIndividualSingle(variant) ? (
-                          <CardrushMarketCell row={rushMarket.quotes[variant.id]} busy={rushMarket.busy} error={rushMarket.error} refresh={rushMarket.refresh} />
-                        ) : singleABQuotes[variant.id] ? (
-                          <div className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap text-sm">
-                            <span>状態A：{singleABQuotes[variant.id].quote.A.price.toLocaleString()}円</span>
-                            <span>状態B：{singleABQuotes[variant.id].quote.B.price.toLocaleString()}円</span>
-                            <MarketUpdateStamp date={singleABQuotes[variant.id].quote.checked_at} kind="checked" />
-                          </div>
-                        ) : editingUrlId === variant.id ? (
-                          <Input
-                            type="text"
-                            placeholder="スニダンURLを貼り付け"
-                            value={editingUrlValue}
-                            onChange={(e) => { editingUrlRef.current = e.target.value; setEditingUrlValue(e.target.value) }}
-                            className="w-40 h-8 text-xs"
-                            autoFocus
-                            onFocus={(e) => e.target.select()}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') saveInlineUrl(variant.id)
-                              if (e.key === 'Escape') setEditingUrlId(null)
-                            }}
-                            onBlur={() => saveInlineUrl(variant.id)}
-                          />
-                        ) : (
-                          <span className="inline-flex flex-col items-end gap-0.5">
-                            <span className="inline-flex items-center justify-end gap-1.5">
-                              <span
-                                className="cursor-pointer hover:text-primary text-sm"
-                                title={variant.market_price != null
-                                  ? `出品数: ${variant.market_listing_count ?? '-'}件\n更新: ${variant.market_price_updated_at ? new Date(variant.market_price_updated_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-'}\nクリックでURL編集`
-                                  : 'クリックでスニダンURLを設定'}
-                                onClick={() => {
-                                  setEditingUrlId(variant.id)
-                                  editingUrlRef.current = variant.snkrdunk_url || ''
-                                  setEditingUrlValue(variant.snkrdunk_url || '')
+                      {variantProducts.map(variant => {
+                        const reference = currentMarketReference(variant)
+                        const sourceUrl = reference?.url ?? variant.snkrdunk_url
+                        return (
+                          <div key={variant.id} className="flex flex-col items-end">
+                            {variant === psa10 && <span className="text-[10px] text-muted-foreground">PSA10</span>}
+                            {isIndividualSingle(variant) ? (
+                              <CardrushMarketCell row={rushMarket.quotes[variant.id]} busy={rushMarket.busy} error={rushMarket.error} refresh={rushMarket.refresh} />
+                            ) : singleABQuotes[variant.id] ? (
+                              <div className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap text-sm">
+                                <span>状態A：{singleABQuotes[variant.id].quote.A.price.toLocaleString()}円</span>
+                                <span>状態B：{singleABQuotes[variant.id].quote.B.price.toLocaleString()}円</span>
+                                <MarketUpdateStamp date={singleABQuotes[variant.id].quote.checked_at} kind="checked" />
+                              </div>
+                            ) : editingUrlId === variant.id ? (
+                              <Input
+                                type="text"
+                                placeholder="スニダンURLを貼り付け"
+                                value={editingUrlValue}
+                                onChange={(e) => { editingUrlRef.current = e.target.value; setEditingUrlValue(e.target.value) }}
+                                className="w-40 h-8 text-xs"
+                                autoFocus
+                                onFocus={(e) => e.target.select()}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') saveInlineUrl(variant.id)
+                                  if (e.key === 'Escape') setEditingUrlId(null)
                                 }}
-                              >
-                                {variant.market_price != null
-                                  ? `${variant.market_price.toLocaleString()}円`
-                                  : variant.snkrdunk_url
-                                    ? <span className="text-muted-foreground/50">未取得</span>
-                                    : <span className="text-muted-foreground/50">URL設定</span>}
+                                onBlur={() => saveInlineUrl(variant.id)}
+                              />
+                            ) : (
+                              <span className="inline-flex flex-col items-end gap-0.5">
+                                <span className="inline-flex items-center justify-end gap-1.5">
+                                  <span
+                                    className="cursor-pointer hover:text-primary text-sm"
+                                    title={variant.market_price != null
+                                      ? `出品数: ${variant.market_listing_count ?? '-'}件\n更新: ${variant.market_price_updated_at ? new Date(variant.market_price_updated_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '-'}\nクリックでURL編集`
+                                      : 'クリックでスニダンURLを設定'}
+                                    onClick={() => {
+                                      setEditingUrlId(variant.id)
+                                      editingUrlRef.current = variant.snkrdunk_url || ''
+                                      setEditingUrlValue(variant.snkrdunk_url || '')
+                                    }}
+                                  >
+                                    {variant.market_price != null
+                                      ? `${variant.market_price.toLocaleString()}円`
+                                      : variant.snkrdunk_url
+                                        ? <span className="text-muted-foreground/50">未取得</span>
+                                        : <span className="text-muted-foreground/50">URL設定</span>}
+                                  </span>
+                                  {sourceUrl && (
+                                    <a href={sourceUrl} target="_blank" rel="noopener noreferrer" title={`${reference?.label ?? 'スニダン'}で開く`} className="text-muted-foreground hover:text-primary" onClick={(e) => e.stopPropagation()}>
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                    </a>
+                                  )}
+                                </span>
+                                {variant.market_price != null && <><span className="text-[10px] text-muted-foreground">{reference?.label ?? 'スニダン'}</span><MarketUpdateStamp date={variant.market_price_updated_at} kind="checked" /></>}
                               </span>
-                              {variant.snkrdunk_url && (
-                                <a href={variant.snkrdunk_url} target="_blank" rel="noopener noreferrer" title="スニダンで開く" className="text-muted-foreground hover:text-primary" onClick={(e) => e.stopPropagation()}>
-                                  <ExternalLink className="h-3.5 w-3.5" />
-                                </a>
-                              )}
-                            </span>
-                            {variant.market_price != null && <><span className="text-[10px] text-muted-foreground">スニダン</span><MarketUpdateStamp date={variant.market_price_updated_at} kind="checked" /></>}
-                          </span>
-                        )}
-                      </div>)}
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   </TableCell>
                   <TableCell>
