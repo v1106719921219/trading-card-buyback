@@ -24,9 +24,15 @@ const COLS = 8
 const PROMO_WIDTH = 1440
 const PROMO_HEIGHT = 2510
 
+function todayPromoOrderKey() {
+  return 'sns_onepiece_promo_lead_' + new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date())
+}
+
+type OrderSetting = { key: string; value: string | null }
 type Trend = 'up' | 'down' | 'flat'
 
 type ProductWithRelations = Product & {
+  tenant_id: string
   category: Category | null
   subcategory: Subcategory | null
 }
@@ -43,7 +49,14 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   const manualEdits = useRef(false)
   const loadVersion = useRef(0)
   const [publishedOnly, setPublishedOnly] = useState(true)
-  const { products, selectedIds } = imagePublicationSelection(allProducts, manualSelectedIds, publishedOnly)
+  const [orderSetting, setOrderSetting] = useState<OrderSetting | null>(null)
+  const [draftOrder, setDraftOrder] = useState<{ base: OrderSetting; ids: string[] } | null>(null)
+  const [savingOrder, setSavingOrder] = useState(false)
+  const draft = draftOrder && draftOrder.base.key === orderSetting?.key ? draftOrder : null
+  const order = new Map(draft?.ids.map((id, index) => [id, index]))
+  const orderedProducts = draft ? [...allProducts].sort((a, b) =>
+    (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size)) : allProducts
+  const { products, selectedIds } = imagePublicationSelection(orderedProducts, manualSelectedIds, publishedOnly)
   const [loading, setLoading] = useState(true)
   const [downloading, setDownloading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -72,8 +85,7 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   const fetchData = useCallback(async () => {
     const version = ++loadVersion.current
     setLoading(true)
-    const tokyoDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date())
-    const leadKey = 'sns_onepiece_promo_lead_' + tokyoDate
+    const leadKey = todayPromoOrderKey()
     const [productsResult, cartonResult, settingResult, historyResult] = await Promise.all([
       supabase
         .from('products')
@@ -129,6 +141,7 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
     ]
     if (promoOnly) {
       const lead: string | undefined = settingResult.data?.find(row => row.key === leadKey)?.value
+      setOrderSetting(settingResult.error ? null : { key: leadKey, value: lead ?? null })
       const priority = new Map((lead ?? '').split(',').map((id, index) => [id.trim(), index]))
       ordered.sort((a, b) => (priority.get(a.id) ?? priority.size) - (priority.get(b.id) ?? priority.size) || b.price - a.price)
     }
@@ -171,13 +184,13 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   }, [fetchData])
 
   useEffect(() => {
-    if (!promoOnly || !publishedOnly || downloading) return
+    if (!promoOnly || !publishedOnly || downloading || savingOrder) return
     const refresh = () => {
       if (document.visibilityState === 'visible') void fetchData()
     }
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
-  }, [promoOnly, publishedOnly, downloading, fetchData])
+  }, [promoOnly, publishedOnly, downloading, savingOrder, fetchData])
 
   function toggleProduct(id: string) {
     if (publishedOnly) return
@@ -269,6 +282,48 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   }
 
   const selectedProducts = products.filter((p) => selectedIds.has(p.id))
+  const positions = new Map(selectedProducts.map((p, i) => [p.id, i + 1]))
+
+  function moveProduct(id: string, position: number) {
+    if (!orderSetting) return
+    const ids = selectedProducts.map(p => p.id)
+    const from = ids.indexOf(id)
+    if (from < 0 || position === from + 1 || position < 1 || position > ids.length) return
+    ids.splice(from, 1)
+    ids.splice(position - 1, 0, id)
+    let next = 0
+    // Preserve the slots of products excluded by the current selection.
+    setDraftOrder({ base: draft?.base ?? orderSetting, ids: orderedProducts.map(p => selectedIds.has(p.id) ? ids[next++] : p.id) })
+  }
+
+  async function saveOrder() {
+    if (!draft || savingOrder || !allProducts.length) return
+    if (draft.base.key !== todayPromoOrderKey()) {
+      await fetchData()
+      toast.error('日付が変わりました。本日分の掲載順を選び直してください')
+      return
+    }
+    setSavingOrder(true)
+    try {
+      const tenantId = allProducts[0].tenant_id
+      const { key, value: previous } = draft.base
+      const value = draft.ids.join(',')
+      const result = previous === null
+        ? await supabase.from('app_settings').insert({ tenant_id: tenantId, key, value, description: '当日のワンピースプロモ掲載順' }).select('key')
+        : await supabase.from('app_settings').update({ value }).eq('tenant_id', tenantId).eq('key', key).eq('value', previous).select('key')
+      if (result.error || !result.data?.length) {
+        toast.error('掲載順を保存できませんでした。「元に戻す」で最新の順番を読み込めます')
+        return
+      }
+      setProducts(orderedProducts)
+      setOrderSetting({ key, value })
+      setDraftOrder(null)
+      toast.success('本日の掲載順を保存しました')
+    } finally {
+      setSavingOrder(false)
+    }
+  }
+
   const noImageCount = selectedProducts.filter((p) => !p.image_url).length
 
   // 1枚目: BOX、2枚目: プロモ（BOXが32件を超えた分は2枚目の先頭へ）
@@ -314,6 +369,13 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
                   </Button>
                 </div>
               </div>
+              {promoOnly && (
+                <div className="flex items-center gap-2">
+                  <span className="mr-auto text-xs text-muted-foreground">掲載順（1番が1枚目の左上）</span>
+                  {draft && <Button variant="ghost" size="sm" disabled={savingOrder} onClick={() => { setDraftOrder(null); void fetchData() }}>元に戻す</Button>}
+                  <Button size="sm" onClick={saveOrder} disabled={!draft || savingOrder || loading || downloading}>本日の掲載順を保存</Button>
+                </div>
+              )}
               {noImageCount > 0 && (
                 <p className="text-xs text-amber-600 mt-1">
                   ⚠ 画像未設定の商品が {noImageCount} 件あります
@@ -332,9 +394,19 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
                         {product.subcategory?.name ?? 'その他'}
                       </p>
                     )}
-                    <label
-                      className="flex items-center gap-3 rounded-md border px-3 py-2 cursor-pointer hover:bg-muted transition-colors"
-                    >
+                    <div className="flex items-center gap-2 rounded-md border px-3 py-2 hover:bg-muted">
+                    {promoOnly && selectedIds.has(product.id) && (
+                      <select
+                        aria-label={product.name + 'の掲載順'}
+                        className="h-8 shrink-0 rounded border bg-background px-1 text-sm tabular-nums"
+                        value={positions.get(product.id)}
+                        disabled={!orderSetting || savingOrder || downloading || selectedProducts.length < 2}
+                        onChange={event => moveProduct(product.id, Number(event.target.value))}
+                      >
+                        {selectedProducts.map((p, i) => <option key={p.id} value={i + 1}>{i + 1}番</option>)}
+                      </select>
+                    )}
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
                       <Checkbox
                         disabled={publishedOnly} checked={selectedIds.has(product.id)}
                         onCheckedChange={() => toggleProduct(product.id)}
@@ -360,6 +432,7 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
                         {product.price.toLocaleString('ja-JP')}円
                       </Badge>
                     </label>
+                    </div>
                     </React.Fragment>
                   ))}
                 </div>
