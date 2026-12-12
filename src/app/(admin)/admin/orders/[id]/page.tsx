@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ProductSearchList, PRODUCT_OPTION_COLUMNS, type ProductOption } from '@/components/admin/product-search-list'
-import { ArrowLeft, ClipboardCheck, Clock, MapPin, Truck, ShieldCheck, ExternalLink, FileDown, Trash2, AlertTriangle, Pencil, Plus, ChevronsUpDown, IdCard, Sparkles } from 'lucide-react'
+import { ArrowLeft, ClipboardCheck, Clock, MapPin, Truck, ShieldCheck, ExternalLink, FileDown, Trash2, AlertTriangle, Pencil, Plus, ChevronsUpDown, IdCard, Sparkles, ArrowRightLeft } from 'lucide-react'
 import { addTrackingNumber, deleteOrder, updateOrderItemQuantities, updateBuybackType, updateOrderOffice, addOrderItem, approveOrder } from '@/actions/orders'
 import { getOrderKycInfo } from '@/actions/kyc'
 import { downloadInspectionPdf } from '@/actions/payments'
@@ -48,6 +48,7 @@ import { corporateRoleLabel, isCorporateOrder } from '@/lib/corporate-display'
 import { CashPaymentCard } from '@/components/admin/cash-payment-card'
 import { ChatItemsImport } from '@/components/admin/chat-items-import'
 import { deleteOrderItem } from '@/actions/order-item-import'
+import { OrderItemsMove, OrderItemMoveHistory } from '@/components/admin/order-items-move'
 import { createClient } from '@/lib/supabase/client'
 import { normalizeTrackingNumber, trackingBadgeClass } from '@/lib/yamato-status'
 import { fetchAllUuidRows } from '@/lib/fetch-all-rows'
@@ -115,6 +116,8 @@ export default function OrderDetailPage() {
   const [savingNewItem, setSavingNewItem] = useState(false)
   // LINE のやりとりを貼り付けて明細をまとめて登録する欄を開いているか
   const [importingChat, setImportingChat] = useState(false)
+  // 明細を別の注文へ移す欄を開いているか
+  const [movingItems, setMovingItems] = useState(false)
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null)
 
   const supabase = createClient()
@@ -546,7 +549,7 @@ export default function OrderDetailPage() {
           <Card>
             <CardHeader>
               <CardTitle>注文明細</CardTitle>
-              {!editingQuantities && !addingItem && !importingChat && (() => {
+              {!editingQuantities && !addingItem && !importingChat && !movingItems && (() => {
                 const postInspectionStatuses: OrderStatus[] = ['検品完了', '振込済', '振込確認済']
                 const isPostInspection = postInspectionStatuses.includes(order.status as OrderStatus)
                 const canEdit = !isPostInspection || (userRole && ['admin', 'manager'].includes(userRole))
@@ -557,6 +560,12 @@ export default function OrderDetailPage() {
                       <Button variant="outline" size="sm" onClick={() => { setImportingChat(true); loadProducts() }}>
                         <Sparkles className="mr-1.5 h-3.5 w-3.5" />
                         LINEから読み取り
+                      </Button>
+                    )}
+                    {(canAddItem || order.status === '承認待ち') && items.some((i) => i.inspected_quantity == null) && (
+                      <Button variant="outline" size="sm" onClick={() => setMovingItems(true)}>
+                        <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" />
+                        別の注文へ移す
                       </Button>
                     )}
                     {canAddItem && (
@@ -772,6 +781,15 @@ export default function OrderDetailPage() {
                   <summary className="cursor-pointer font-medium">明細のもとになった LINE のやりとり</summary>
                   <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">{order.line_chat_note}</pre>
                 </details>
+              )}
+              <OrderItemMoveHistory orderId={orderId} refreshKey={`${order.updated_at}:${items.length}`} />
+              {movingItems && (
+                <OrderItemsMove
+                  orderId={orderId}
+                  items={items}
+                  onClose={() => setMovingItems(false)}
+                  onMoved={() => { setMovingItems(false); fetchOrder() }}
+                />
               )}
               {importingChat && (
                 <ChatItemsImport
