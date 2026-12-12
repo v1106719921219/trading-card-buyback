@@ -31,6 +31,26 @@ export interface ParsedChatLine {
   keywords: string[]
   /** 覚えている略称に一致した商品 */
   alias_product_id: string | null
+  /** 商品マスタから探した候補（覚えている略称に一致したときは、その商品だけ） */
+  candidates: ProductCandidate[]
+}
+
+/** 画面の商品選択と同じ項目 */
+export interface ProductCandidate {
+  id: string
+  name: string
+  model_number: string | null
+  set_number: string | null
+  price: number
+}
+
+const CANDIDATE_COLUMNS = 'id, name, model_number, set_number, price'
+const CANDIDATE_LIMIT = 30
+
+/** ilike の検索語として安全な形にする（% と _ は文字として扱う） */
+function likeTerm(value: string): string | null {
+  const t = value.normalize('NFKC').trim().replace(/[\\%_]/g, (c) => '\\' + c)
+  return t.length >= 2 ? `%${t}%` : null
 }
 
 const RESULT_SCHEMA = {
@@ -136,6 +156,7 @@ ${body}
       unit_price: Number.isSafeInteger(price) && price > 0 && price <= 100_000_000 ? price : null,
       keywords: Array.isArray(item.keywords) ? item.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).map((k) => k.trim().slice(0, 50)).slice(0, 3) : [],
       alias_product_id: null,
+      candidates: [],
     })
   }
   if (lines.length === 0) return { error: '商品の行を読み取れませんでした。商品・数量・価格が書かれた部分を貼り付けてください' }
@@ -151,6 +172,55 @@ ${body}
     const byAlias = new Map((data ?? []).map((a) => [a.alias as string, a.product_id as string]))
     for (const line of lines) line.alias_product_id = byAlias.get(normalizeAlias(line.name)) ?? null
   }
+
+  // 候補の商品をサーバー側で探す。商品は数万件あり、画面で全件を読み込むのを待つと数分かかるため
+  const { supabase, order } = ctx
+  const search = async (terms: string[]): Promise<ProductCandidate[]> => {
+    let query = supabase.from('products').select(CANDIDATE_COLUMNS).eq('tenant_id', order.tenant_id).eq('is_active', true)
+    for (const t of terms) query = query.ilike('name', t)
+    const { data } = await query.order('name').limit(CANDIDATE_LIMIT)
+    return (data ?? []) as ProductCandidate[]
+  }
+  const aliasIds = [...new Set(lines.map((l) => l.alias_product_id).filter((id): id is string => !!id))]
+  const aliasProducts = new Map<string, ProductCandidate>()
+  if (aliasIds.length > 0) {
+    const { data } = await supabase.from('products').select(CANDIDATE_COLUMNS).eq('tenant_id', order.tenant_id).in('id', aliasIds)
+    for (const p of (data ?? []) as ProductCandidate[]) aliasProducts.set(p.id, p)
+  }
+  // 同じ表記の行は 1 回だけ探す
+  const cache = new Map<string, Promise<ProductCandidate[]>>()
+  const findCandidates = (line: ParsedChatLine) => {
+    const key = JSON.stringify([line.name, line.keywords])
+    let found = cache.get(key)
+    if (!found) {
+      found = (async () => {
+        // 表記を含む商品 → 検索語をすべて含む商品 → 検索語のどれかを含む商品、の順で最初に見つかった組
+        const nameTerm = likeTerm(line.name)
+        if (nameTerm) {
+          const byName = await search([nameTerm])
+          if (byName.length > 0) return byName
+        }
+        const keys = [...new Set(line.keywords.map(likeTerm).filter((t): t is string => !!t))]
+        if (keys.length > 1) {
+          const all = await search(keys)
+          if (all.length > 0) return all
+        }
+        const any = (await Promise.all(keys.map((k) => search([k])))).flat()
+        return [...new Map(any.map((p) => [p.id, p])).values()].slice(0, CANDIDATE_LIMIT)
+      })().catch(() => [])
+      cache.set(key, found)
+    }
+    return found
+  }
+  await Promise.all(lines.map(async (line) => {
+    const aliasProduct = line.alias_product_id ? aliasProducts.get(line.alias_product_id) : undefined
+    if (aliasProduct) line.candidates = [aliasProduct]
+    else {
+      // 覚えていた商品が削除されていたら、略称は使わない
+      line.alias_product_id = null
+      line.candidates = await findCandidates(line)
+    }
+  }))
 
   return { lines, truncated }
 }

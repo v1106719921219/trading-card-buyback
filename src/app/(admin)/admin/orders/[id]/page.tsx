@@ -50,7 +50,7 @@ import { ChatItemsImport } from '@/components/admin/chat-items-import'
 import { deleteOrderItem } from '@/actions/order-item-import'
 import { createClient } from '@/lib/supabase/client'
 import { normalizeTrackingNumber, trackingBadgeClass } from '@/lib/yamato-status'
-import { fetchAllActiveProducts } from '@/lib/fetch-active-products'
+import { fetchAllUuidRows } from '@/lib/fetch-all-rows'
 import { STATUS_TRANSITIONS, STATUS_REVERT, STATUS_COLORS, BUYBACK_TYPE_LABELS, BUYBACK_TYPE_COLORS, INSPECTION_STATUS_COLORS } from '@/lib/constants'
 import { toast } from 'sonner'
 import { paymentStatusLabel } from '@/lib/payment-display'
@@ -353,7 +353,15 @@ export default function OrderDetailPage() {
     if (products.length > 0 || productsLoading) return
     setProductsLoading(true)
     try {
-      setProducts(await fetchAllActiveProducts<ProductOption>(supabase, PRODUCT_OPTION_COLUMNS))
+      // 商品は数万件ある。id の範囲を 4 つに分けて並行で読む（1 本ずつ読むと数分かかる）
+      const { data, error } = await fetchAllUuidRows<ProductOption>((after, size, lower, upper) => {
+        let query = supabase.from('products').select(PRODUCT_OPTION_COLUMNS).eq('is_active', true).gte('id', lower).order('id').limit(size)
+        if (upper) query = query.lt('id', upper)
+        if (after) query = query.gt('id', after)
+        return query as unknown as PromiseLike<{ data: ProductOption[] | null; error: unknown }>
+      }, { size: 1000 })
+      if (error || !data) throw new Error(error instanceof Error && error.message ? error.message : '商品を読み込めませんでした')
+      setProducts(data.sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ja', { numeric: true })))
     } catch (e) {
       // 失敗を握りつぶすと「読み込み中」のまま候補が出ない。開き直せば再読み込みできる
       toast.error(e instanceof Error ? e.message : '商品を読み込めませんでした')

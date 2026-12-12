@@ -33,27 +33,6 @@ interface Row {
   open: boolean
 }
 
-const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s　]/g, '')
-
-/** 表記・検索語から候補を探す。完全一致 → 表記を含む → 検索語をすべて含む → どれか含む、の順で最初に見つかった組を返す */
-function findCandidates(products: ProductOption[], name: string, keywords: string[]): ProductOption[] {
-  const n = norm(name)
-  const keys = [...new Set(keywords.map(norm).filter(Boolean))]
-  if (n) {
-    const exact = products.filter((p) => norm(p.name) === n)
-    if (exact.length > 0) return exact
-    const contains = products.filter((p) => norm(p.name).includes(n))
-    if (contains.length > 0) return contains
-  }
-  if (keys.length > 0) {
-    const all = products.filter((p) => keys.every((k) => norm(p.name).includes(k)))
-    if (all.length > 0) return all
-    const any = products.filter((p) => keys.some((k) => norm(p.name).includes(k)))
-    if (any.length > 0) return any
-  }
-  return []
-}
-
 const toInt = (value: string) => {
   const n = Number(value.normalize('NFKC').replace(/[,，\s]/g, ''))
   return Number.isSafeInteger(n) ? n : NaN
@@ -74,7 +53,9 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
   const [saving, setSaving] = useState(false)
   const [rows, setRows] = useState<Row[] | null>(null)
   const [remember, setRemember] = useState(true)
-  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+  // 読み取りで見つかった候補の商品（商品の一覧の読み込みが終わる前でも、名前と価格を表示できるように持っておく）
+  const [known, setKnown] = useState<ProductOption[]>([])
+  const productById = useMemo(() => new Map([...known, ...products].map((p) => [p.id, p])), [known, products])
 
   function update(key: number, patch: Partial<Row>) {
     setRows((prev) => prev && prev.map((r) => (r.key === key ? { ...r, ...patch } : r)))
@@ -82,8 +63,8 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
 
   function buildRows(lines: ParsedChatLine[]): Row[] {
     return lines.map((line, i) => {
-        const aliasProduct = line.alias_product_id ? productById.get(line.alias_product_id) : undefined
-        const candidates = aliasProduct ? [aliasProduct] : findCandidates(products, line.name, line.keywords).slice(0, 30)
+        const candidates: ProductOption[] = line.candidates
+        const aliasProduct = line.alias_product_id ? candidates.find((c) => c.id === line.alias_product_id) : undefined
         // 自動で選ぶのは、覚えている略称に一致したときと、候補が 1 つに決まったときだけ
         const picked = aliasProduct ?? (candidates.length === 1 ? candidates[0] : undefined)
         return {
@@ -101,13 +82,6 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
     })
   }
 
-  // 読み取りが済んでいて、商品の読み込みも終わったら、確認の一覧を作る
-  const [pending, setPending] = useState<ParsedChatLine[] | null>(null)
-  if (pending && !productsLoading && products.length > 0) {
-    setRows(buildRows(pending))
-    setPending(null)
-  }
-
   async function handleParse() {
     if (parsing || !text.trim()) return
     setParsing(true)
@@ -118,8 +92,9 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
         return
       }
       if (result.truncated) toast.warning('文章が長く、途中までしか読み取れていない可能性があります。行数を確認してください')
-      // 商品（数万件）の読み込みが終わっていなくても読み取りは先に進め、終わりしだい商品を当てる
-      setPending(result.lines)
+      // 候補はサーバー側で探してあるので、商品の一覧（数万件）の読み込みを待たずに確認へ進む
+      setKnown(result.lines.flatMap((l) => l.candidates))
+      setRows(buildRows(result.lines))
     } catch {
       toast.error('読み取りに失敗しました。もう一度お試しください')
     } finally {
@@ -161,12 +136,7 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
   return (
     <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-3">
       <p className="text-sm font-medium flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary" />LINE のやりとりから明細を作る</p>
-      {pending ? (
-        <div className="space-y-2">
-          <p className="text-sm">{pending.length} 行を読み取りました。{productsLoading ? '商品の一覧を読み込んでいます。そのままお待ちください（商品数が多いため、1 分ほどかかることがあります）。' : '商品の一覧を読み込めませんでした。「閉じる」を押して、もう一度「LINEから読み取り」を開いてください（貼り付けた文章は消えます）。'}</p>
-          <div className="flex justify-end"><Button variant="outline" size="sm" onClick={onClose}>閉じる</Button></div>
-        </div>
-      ) : rows === null ? (
+      {rows === null ? (
         <>
           <p className="text-xs text-muted-foreground">商品・数量・価格が書かれた部分を貼り付けてください。「残りの分」「合計」などの行は読み飛ばします。読み取ったあと、商品を確認してから登録します。</p>
           <Textarea
@@ -231,7 +201,7 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
                       <span className="w-28 text-right text-sm font-medium">{Number.isNaN(q) || Number.isNaN(p) ? '-' : `${(q * p).toLocaleString()}円`}</span>
                     </div>
                   </div>
-                  {r.include && !r.productId && r.candidates.length > 1 && (
+                  {r.include && !r.productId && r.candidates.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       <span className="text-xs text-muted-foreground">候補:</span>
                       {r.candidates.slice(0, 6).map((c) => (
@@ -241,6 +211,9 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
                       ))}
                       {r.candidates.length > 6 && <span className="text-xs text-muted-foreground">ほか {r.candidates.length - 6} 件（上の欄から検索）</span>}
                     </div>
+                  )}
+                  {r.include && !r.productId && r.candidates.length === 0 && (
+                    <p className="text-xs text-muted-foreground">候補が見つかりませんでした。上の欄から検索して選んでください{productsLoading ? '（商品の一覧を読み込み中です。商品数が多いため時間がかかります）' : ''}。</p>
                   )}
                   {r.include && listPriceDiffers && (
                     <p className="text-xs text-amber-800">価格表の単価は {product!.price.toLocaleString()}円です（{p > product!.price ? '+' : ''}{(p - product!.price).toLocaleString()}円）</p>
