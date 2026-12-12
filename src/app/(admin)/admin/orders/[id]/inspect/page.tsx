@@ -231,6 +231,8 @@ export default function InspectPage() {
     .filter((i) => !i._isNew)
     .reduce((sum, item) => sum + item.unit_price * item.quantity, 0)
 
+  const inspectedQuantityTotal = items.reduce((sum, item) => sum + (item._inspected ?? 0), 0)
+
   // 商品ごとの減額は cost bands に保存し、注文の検品小計には減額前の価格を記録する。
   // 支払額を計算する全画面が inspection_discount を差し引くため、ここで減額後小計を保存すると二重控除になる。
   const inspectedSubtotal = items.reduce(
@@ -830,6 +832,10 @@ export default function InspectPage() {
             )}
           </CardContent>
         </Card>
+        <div className="col-span-full flex items-center justify-between rounded-xl border px-4 py-3">
+          <span className="text-sm text-muted-foreground">検品数量合計</span>
+          <span className="text-lg font-bold tabular-nums">{inspectedQuantityTotal.toLocaleString('ja-JP')}個</span>
+        </div>
       </div>
 
       {!psaState.complete && (
