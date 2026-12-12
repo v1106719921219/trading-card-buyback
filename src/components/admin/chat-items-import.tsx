@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ProductSearchList, type ProductOption } from '@/components/admin/product-search-list'
-import { parseChatForOrderItems, registerImportedOrderItems } from '@/actions/order-item-import'
+import { parseChatForOrderItems, registerImportedOrderItems, type ParsedChatLine } from '@/actions/order-item-import'
 
 /**
  * 注文の詳細画面の「LINE から読み取り」。
@@ -80,21 +80,8 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
     setRows((prev) => prev && prev.map((r) => (r.key === key ? { ...r, ...patch } : r)))
   }
 
-  async function handleParse() {
-    if (parsing || !text.trim()) return
-    if (productsLoading || products.length === 0) {
-      toast.error('商品を読み込み中です。少し待ってからもう一度押してください')
-      return
-    }
-    setParsing(true)
-    try {
-      const result = await parseChatForOrderItems(orderId, text)
-      if (result.error || !result.lines) {
-        toast.error(result.error ?? '読み取りに失敗しました')
-        return
-      }
-      if (result.truncated) toast.warning('文章が長く、途中までしか読み取れていない可能性があります。行数を確認してください')
-      setRows(result.lines.map((line, i) => {
+  function buildRows(lines: ParsedChatLine[]): Row[] {
+    return lines.map((line, i) => {
         const aliasProduct = line.alias_product_id ? productById.get(line.alias_product_id) : undefined
         const candidates = aliasProduct ? [aliasProduct] : findCandidates(products, line.name, line.keywords).slice(0, 30)
         // 自動で選ぶのは、覚えている略称に一致したときと、候補が 1 つに決まったときだけ
@@ -111,7 +98,28 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
           candidates,
           open: false,
         }
-      }))
+    })
+  }
+
+  // 読み取りが済んでいて、商品の読み込みも終わったら、確認の一覧を作る
+  const [pending, setPending] = useState<ParsedChatLine[] | null>(null)
+  if (pending && !productsLoading && products.length > 0) {
+    setRows(buildRows(pending))
+    setPending(null)
+  }
+
+  async function handleParse() {
+    if (parsing || !text.trim()) return
+    setParsing(true)
+    try {
+      const result = await parseChatForOrderItems(orderId, text)
+      if (result.error || !result.lines) {
+        toast.error(result.error ?? '読み取りに失敗しました')
+        return
+      }
+      if (result.truncated) toast.warning('文章が長く、途中までしか読み取れていない可能性があります。行数を確認してください')
+      // 商品（数万件）の読み込みが終わっていなくても読み取りは先に進め、終わりしだい商品を当てる
+      setPending(result.lines)
     } catch {
       toast.error('読み取りに失敗しました。もう一度お試しください')
     } finally {
@@ -153,7 +161,12 @@ export function ChatItemsImport({ orderId, products, productsLoading, onClose, o
   return (
     <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-3">
       <p className="text-sm font-medium flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary" />LINE のやりとりから明細を作る</p>
-      {rows === null ? (
+      {pending ? (
+        <div className="space-y-2">
+          <p className="text-sm">{pending.length} 行を読み取りました。{productsLoading ? '商品の一覧を読み込んでいます。そのままお待ちください（商品数が多いため、1 分ほどかかることがあります）。' : '商品の一覧を読み込めませんでした。「閉じる」を押して、もう一度「LINEから読み取り」を開いてください（貼り付けた文章は消えます）。'}</p>
+          <div className="flex justify-end"><Button variant="outline" size="sm" onClick={onClose}>閉じる</Button></div>
+        </div>
+      ) : rows === null ? (
         <>
           <p className="text-xs text-muted-foreground">商品・数量・価格が書かれた部分を貼り付けてください。「残りの分」「合計」などの行は読み飛ばします。読み取ったあと、商品を確認してから登録します。</p>
           <Textarea
