@@ -8,7 +8,8 @@ import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient, createChibaAdminClient } from '@/lib/supabase/admin'
-import { createOrderSchema, type CreateOrderInput } from '@/lib/validators/order'
+import { createOrderSchema, type CreateOrderInput, type OrderItemInput } from '@/lib/validators/order'
+import { isValidWalkInToken } from '@/lib/walk-in'
 import { STATUS_TRANSITIONS } from '@/lib/constants'
 import type { OrderStatus, BuybackType } from '@/types/database'
 import { appendOrderToSheet } from '@/lib/google-sheets'
@@ -54,7 +55,14 @@ export async function createOrder(input: CreateOrderInput) {
 
   const { customer, office_id, shipped_date, buyback_type, line_user_token, line_id_token, kyc_request_id, defer_kyc } = parsed.data
 
-  const { items, priceDate: price_date, priceLockedAt } = verifyOrderQuote(tenantId, parsed.data.quote_token, parsed.data.items)
+  // 持ち込み買取: スタッフが発行した署名付きリンクからの申込だけ、商品なしで受け付ける（明細は来店後にスタッフが入力）
+  const walkIn = isValidWalkInToken(parsed.data.walk_in_token, tenantId)
+  if (parsed.data.walk_in_token && !walkIn) return { error: '持ち込み用リンクの有効期限が切れています。公式LINEで新しいリンクをお受け取りください' }
+
+  // 持ち込みではフォームから送られた商品は使わない（下書きの復元などで紛れ込んでも無視する）
+  const { items, priceDate: price_date, priceLockedAt }: { items: OrderItemInput[]; priceDate: string | null; priceLockedAt: string | null } = walkIn
+    ? { items: [], priceDate: null, priceLockedAt: null }
+    : verifyOrderQuote(tenantId, parsed.data.quote_token, parsed.data.items)
   const { data: validOffice } = await supabase.from('offices').select('id').eq('id', office_id).eq('tenant_id', tenantId).eq('is_active', true).maybeSingle()
   if (!validOffice) return { error: '発送先の事務所を確認してください' }
   const ids = [...new Set(items.map(i => i.product_id))]
@@ -316,6 +324,9 @@ export async function createOrder(input: CreateOrderInput) {
       line_user_id: lineUserId,
       tenant_id: tenantId,
       ...corporateFields,
+      // 持ち込み: 明細は未入力、支払方法（現金・振込・併用）は来店時に決めるので「未定」で受け付ける。
+      // 通常の申込ではこれらの列を送らない（既定値のまま）
+      ...(walkIn ? { items_pending: true, planned_payment_method: 'undecided', planned_payment_note: '持ち込み申込（支払方法は来店時に決定）' } : {}),
     })
     .select('id, order_number')
     .single()
@@ -334,9 +345,10 @@ export async function createOrder(input: CreateOrderInput) {
     tenant_id: tenantId,
   }))
 
-  const { error: itemsError } = await supabase
-    .from('order_items')
-    .insert(orderItems)
+  // 持ち込み（商品なし）のときは明細を作らない
+  const { error: itemsError } = orderItems.length > 0
+    ? await supabase.from('order_items').insert(orderItems)
+    : { error: null }
 
   if (itemsError) {
     // Rollback order
@@ -436,7 +448,7 @@ export async function createOrder(input: CreateOrderInput) {
   }
 
   await grantOrderAccess(tenantId, order.order_number)
-  return { success: true, order_number: order.order_number, office_id }
+  return { success: true, order_number: order.order_number, office_id, walk_in: walkIn }
   } catch (err) {
     console.error('[createOrder] エラー:', err)
     return { error: '申込の送信中にエラーが発生しました。少し待ってからもう一度お試しください' }
@@ -1087,6 +1099,10 @@ export async function addOrderItem(
     const total_amount = orderItems.reduce((sum, i) => sum + i.unit_price * i.quantity, 0)
     await supabase.from('orders').update({ total_amount }).eq('id', orderId)
   }
+
+  // 持ち込み申込（商品なしで受付）に明細が入ったので「商品未入力」の目印を外す。
+  // 合計の更新とは別に行い、失敗しても商品の追加は成功のままにする
+  await supabase.from('orders').update({ items_pending: false }).eq('id', orderId).eq('items_pending', true)
 
   revalidatePath(`/admin/orders/${orderId}`)
   return { success: true }

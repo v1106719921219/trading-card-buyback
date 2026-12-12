@@ -8,6 +8,7 @@ import { ApplyForm } from './apply-form'
 import { LineConfirmGate } from './line-confirm-gate'
 import { verifyLineUserToken } from '@/lib/line'
 import { readPayload } from '@/lib/signed-payload'
+import { isValidWalkInToken } from '@/lib/walk-in'
 import { lookupCustomerByLineUserId } from '@/lib/customer-prefill'
 import type { Category, Product, Office, Subcategory } from '@/types/database'
 
@@ -31,6 +32,10 @@ export default async function ApplyPage({
   const lineItemsParam = typeof params.line_items === 'string' ? params.line_items : undefined
   const luParam = typeof params.lu === 'string' ? params.lu : undefined
   const officeIdParam = typeof params.office_id === 'string' ? params.office_id : undefined
+  // 持ち込み買取用リンク（?walkin=）。スタッフが発行した署名付きトークンが有効なときだけ、商品なしで申込できる
+  const walkInParam = typeof params.walkin === 'string' ? params.walkin : undefined
+  const walkInToken = walkInParam && isValidWalkInToken(walkInParam, tenantId) ? walkInParam : null
+  const walkInExpired = !!walkInParam && !walkInToken
 
   // LINE userIdトークン検証 → 過去注文から顧客情報を自動プレフィル
   let lineUserToken: string | null = null
@@ -267,6 +272,8 @@ export default async function ApplyPage({
       prefillCustomer={prefillCustomer}
       lineUserToken={lineUserToken}
       defaultOfficeId={officeIdParam}
+      walkInToken={walkInToken}
+      walkInExpired={walkInExpired}
     />
   )
 

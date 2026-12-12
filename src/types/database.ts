@@ -163,6 +163,10 @@ export interface Order {
   assigned_to: string | null
   planned_payment_method?: PlannedPaymentMethod
   planned_payment_note?: string | null
+  /** 持ち込み用リンクから商品なしで申込され、まだ明細が入っていない */
+  items_pending?: boolean
+  /** 明細を作るときに貼り付けた LINE のやりとり（合意内容の記録） */
+  line_chat_note?: string | null
   payment_method?: 'bank_transfer' | 'cash' | 'mixed' | null
   paid_amount?: number
   bank_paid_amount?: number

@@ -56,7 +56,10 @@ export const corporateInfoSchema = z.object({
 })
 
 export const createOrderSchema = z.object({
-  items: z.array(orderItemSchema).min(1, '商品を1つ以上選択してください').max(500),
+  // 通常は 1 つ以上必須。持ち込み用リンク（walk_in_token）のときだけ商品なしを許す（下の superRefine とサーバー側で検証）
+  items: z.array(orderItemSchema).max(500),
+  // スタッフが発行した持ち込み買取用リンクのトークン。有効なら商品なしで申込できる
+  walk_in_token: z.string().max(2000).optional(),
   quote_token: z.string().max(1_000_000),
   customer: customerInfoSchema,
   corporate: corporateInfoSchema.optional(),
@@ -72,6 +75,10 @@ export const createOrderSchema = z.object({
   // 申込直前に撮影したeKYCのリクエストID（フォームから直接受け取り、メール照合を廃止）
   kyc_request_id: z.string().uuid().optional(),
   defer_kyc: z.boolean().optional(),
+}).superRefine((v, ctx) => {
+  if (!v.walk_in_token && v.items.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['items'], message: '商品を1つ以上選択してください' })
+  }
 })
 
 export type CreateOrderInput = z.infer<typeof createOrderSchema>

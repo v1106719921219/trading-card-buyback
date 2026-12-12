@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ProductSearchList, PRODUCT_OPTION_COLUMNS, type ProductOption } from '@/components/admin/product-search-list'
-import { ArrowLeft, ClipboardCheck, Clock, MapPin, Truck, ShieldCheck, ExternalLink, FileDown, Trash2, AlertTriangle, Pencil, Plus, ChevronsUpDown, IdCard } from 'lucide-react'
+import { ArrowLeft, ClipboardCheck, Clock, MapPin, Truck, ShieldCheck, ExternalLink, FileDown, Trash2, AlertTriangle, Pencil, Plus, ChevronsUpDown, IdCard, Sparkles } from 'lucide-react'
 import { addTrackingNumber, deleteOrder, updateOrderItemQuantities, updateBuybackType, updateOrderOffice, addOrderItem, approveOrder } from '@/actions/orders'
 import { getOrderKycInfo } from '@/actions/kyc'
 import { downloadInspectionPdf } from '@/actions/payments'
@@ -46,6 +46,8 @@ import { PaperKycPanel } from '@/components/admin/paper-kyc-panel'
 import { CorporateInfoPanel } from '@/components/admin/corporate-info-panel'
 import { corporateRoleLabel, isCorporateOrder } from '@/lib/corporate-display'
 import { CashPaymentCard } from '@/components/admin/cash-payment-card'
+import { ChatItemsImport } from '@/components/admin/chat-items-import'
+import { deleteOrderItem } from '@/actions/order-item-import'
 import { createClient } from '@/lib/supabase/client'
 import { normalizeTrackingNumber, trackingBadgeClass } from '@/lib/yamato-status'
 import { fetchAllActiveProducts } from '@/lib/fetch-active-products'
@@ -111,6 +113,9 @@ export default function OrderDetailPage() {
   const [newItemQuantity, setNewItemQuantity] = useState('1')
   const [productSearchOpen, setProductSearchOpen] = useState(false)
   const [savingNewItem, setSavingNewItem] = useState(false)
+  // LINE のやりとりを貼り付けて明細をまとめて登録する欄を開いているか
+  const [importingChat, setImportingChat] = useState(false)
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null)
 
   const supabase = createClient()
 
@@ -384,6 +389,28 @@ export default function OrderDetailPage() {
     fetchOrder()
   }
 
+  // 明細の行を消す（仮の商品や入れ間違いの取り消し）。検品前の注文に限る
+  async function handleDeleteItem(itemId: string, productName: string) {
+    if (deletingItemId) return
+    if (!window.confirm(`「${productName}」を明細から削除します。よろしいですか？`)) return
+    setDeletingItemId(itemId)
+    try {
+      const result = await deleteOrderItem(orderId, itemId)
+      if (result.error) {
+        toast.error(result.error)
+        return
+      }
+      toast.success('商品を削除しました')
+      setEditingQuantities(false)
+      setEditItems([])
+      fetchOrder()
+    } catch {
+      toast.error('削除結果を確認できませんでした。画面を再読み込みしてください')
+    } finally {
+      setDeletingItemId(null)
+    }
+  }
+
   async function handleOfficeChange(value: string) {
     setSavingOffice(true)
     const result = await updateOrderOffice(orderId, value)
@@ -511,13 +538,19 @@ export default function OrderDetailPage() {
           <Card>
             <CardHeader>
               <CardTitle>注文明細</CardTitle>
-              {!editingQuantities && !addingItem && (() => {
+              {!editingQuantities && !addingItem && !importingChat && (() => {
                 const postInspectionStatuses: OrderStatus[] = ['検品完了', '振込済', '振込確認済']
                 const isPostInspection = postInspectionStatuses.includes(order.status as OrderStatus)
                 const canEdit = !isPostInspection || (userRole && ['admin', 'manager'].includes(userRole))
                 const canAddItem = (['申込', '発送済'] as OrderStatus[]).includes(order.status as OrderStatus)
                 return (
                   <div data-slot="card-action" className="flex gap-2">
+                    {(canAddItem || order.status === '承認待ち') && (
+                      <Button variant="outline" size="sm" onClick={() => { setImportingChat(true); loadProducts() }}>
+                        <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                        LINEから読み取り
+                      </Button>
+                    )}
                     {canAddItem && (
                       <Button variant="outline" size="sm" onClick={() => { setAddingItem(true); loadProducts() }}>
                         <Plus className="mr-1.5 h-3.5 w-3.5" />
@@ -535,6 +568,11 @@ export default function OrderDetailPage() {
               })()}
             </CardHeader>
             <CardContent>
+              {order.items_pending && items.length === 0 && (
+                <div className="mb-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+                  持ち込みの申込です。商品がまだ入力されていません。来店後に「LINEから読み取り」または「商品追加」で買取内容を登録してください。
+                </div>
+              )}
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -563,6 +601,19 @@ export default function OrderDetailPage() {
                           >
                             後から追加
                           </Badge>
+                        )}
+                        {/* 編集中だけ、検品前の行を消せる（仮の商品や入れ間違いの取り消し用） */}
+                        {editingQuantities && item.inspected_quantity == null && (['承認待ち', '申込', '発送済'] as OrderStatus[]).includes(order.status as OrderStatus) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="ml-2 h-7 px-2 text-destructive hover:text-destructive"
+                            disabled={deletingItemId !== null}
+                            onClick={() => handleDeleteItem(item.id, item.product_name)}
+                          >
+                            <Trash2 className="mr-1 h-3.5 w-3.5" />
+                            {deletingItemId === item.id ? '削除中...' : '削除'}
+                          </Button>
                         )}
                       </TableCell>
                       <TableCell className="text-right">
@@ -707,6 +758,21 @@ export default function OrderDetailPage() {
                     {savingQuantities ? '保存中...' : '保存'}
                   </Button>
                 </div>
+              )}
+              {order.line_chat_note && (
+                <details className="mt-4 rounded-md border p-3 text-sm">
+                  <summary className="cursor-pointer font-medium">明細のもとになった LINE のやりとり</summary>
+                  <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">{order.line_chat_note}</pre>
+                </details>
+              )}
+              {importingChat && (
+                <ChatItemsImport
+                  orderId={orderId}
+                  products={products}
+                  productsLoading={productsLoading}
+                  onClose={() => setImportingChat(false)}
+                  onRegistered={() => { setImportingChat(false); fetchOrder() }}
+                />
               )}
               {addingItem && (
                 <div className="mt-4 rounded-lg border p-4 space-y-3">
