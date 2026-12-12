@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import React from 'react'
-import { CardImage } from '@/components/admin/card-image'
-import { promoImageFrame } from '@/lib/promo-image-framing'
+import { PromoProductImage } from '@/components/admin/card-image'
 import { ImagePostText } from '@/components/admin/image-post-text'
 import { imagePublicationSelection } from '@/lib/image-publication'
 import { ImagePublicationControl } from '@/components/admin/image-publication-control'
@@ -297,7 +296,9 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
                         disabled={publishedOnly} checked={selectedIds.has(product.id)}
                         onCheckedChange={() => toggleProduct(product.id)}
                       />
-                      {product.image_url ? (
+                      {product.image_url && product.subcategory_id === PROMO_SUBCATEGORY_ID ? (
+                        <div className="h-8 w-8 shrink-0"><PromoProductImage product={product} alt="" /></div>
+                      ) : product.image_url ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={product.image_url} alt="" className="w-8 h-8 object-cover rounded shrink-0" />
                       ) : (
@@ -462,7 +463,9 @@ const PriceImageCanvas = React.forwardRef<HTMLDivElement, {
             boxSizing: 'border-box',
           }}>
             <div style={{ position: 'relative', width: '100%', height: imgH }}>
-              {product.image_url ? (
+              {product.image_url && product.subcategory_id === PROMO_SUBCATEGORY_ID ? (
+                <PromoProductImage product={product} />
+              ) : product.image_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={product.image_url} alt={product.name} crossOrigin="anonymous"
                   style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
@@ -515,9 +518,10 @@ function promoListingName(name: string) {
 }
 
 const PromoImage = React.forwardRef<HTMLDivElement, { products: ProductWithTrend[]; layoutCount: number }>(({ products, layoutCount }, ref) => {
-  const columns = layoutCount <= 12 ? 3 : 4
+  const columns = layoutCount <= 4 ? 2 : layoutCount <= 12 ? 3 : 4
   const rows = Math.max(2, Math.ceil(layoutCount / columns))
-  const photoSize = rows >= 6 ? 195 : 250
+  // Reserve room for the longest product names and prices in every row.
+  const photoSize = Math.min(780, Math.floor(2200 / rows) - 162)
   const displayName = (name: string) => name
     .replace('プレミアムカードコレクション ', 'プレミアムカード ')
     .replace('ONE PIECEカードゲーム ', '')
@@ -543,8 +547,8 @@ const PromoImage = React.forwardRef<HTMLDivElement, { products: ProductWithTrend
         const title = details ? name.slice(0, details.index).trim() : name
         return (
         <div key={product.id} style={{ background: 'white', border: '2px solid #e9d7bd', borderRadius: 16, overflow: 'hidden', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 4, padding: '8px 10px' }}>
-          <div style={{ width: '100%', height: photoSize, flexShrink: 0, padding: 5, background: '#fff' }}>
-            {product.image_url && <CardImage src={product.image_url} alt={product.name} frame={promoImageFrame(product)} />}
+          <div style={{ width: '100%', height: photoSize, flexShrink: 0, padding: 8, background: '#fff' }}>
+            {product.image_url && <PromoProductImage product={product} />}
           </div>
           <div style={{ minWidth: 0, width: '100%' }}>
             <div style={{ fontSize: title.length > 26 ? 21 : 26, lineHeight: 1.22, fontWeight: 800, overflowWrap: 'anywhere' }}>{title}</div>

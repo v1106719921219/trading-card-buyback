@@ -1,6 +1,7 @@
 'use client'
 
 import { parseInlineProductPrice } from '@/lib/inline-product-price'
+import { PromoProductImage } from '@/components/admin/card-image'
 import { MarketUpdateStamp } from '@/components/admin/market-update-stamp'
 import { CardrushMarketCell, useCardrushMarket } from '@/components/admin/cardrush-market'
 import { changePriceListVisibility, type VisibilityRow } from '@/lib/price-list-visibility'
@@ -2199,6 +2200,8 @@ export default function ProductsPage() {
                     >
                       {inlineUploadingId === product.id ? (
                         <RefreshCw className="h-5 w-5 text-muted-foreground animate-spin" />
+                      ) : product.image_url && product.category?.name === 'ワンピースカード' && product.subcategory?.name === 'プロモカード' ? (
+                        <div className="h-8 w-8"><PromoProductImage product={product} alt="" loading="lazy" /></div>
                       ) : product.image_url ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={product.image_url} alt="" loading="lazy" decoding="async" width={32} height={32} className="w-8 h-8 object-cover rounded" />
