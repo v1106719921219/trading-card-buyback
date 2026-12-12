@@ -786,6 +786,7 @@ export default function OrderDetailPage() {
               {movingItems && (
                 <OrderItemsMove
                   orderId={orderId}
+                  orderNumber={order.order_number}
                   items={items}
                   onClose={() => setMovingItems(false)}
                   onMoved={() => { setMovingItems(false); fetchOrder() }}

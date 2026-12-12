@@ -30,12 +30,21 @@ const toInt = (value: string) => {
 
 interface Props {
   orderId: string
+  /** この注文の注文番号。先頭の文字（BB- など）を、移す先の入力欄にあらかじめ付ける */
+  orderNumber: string
   items: Item[]
   onClose: () => void
   onMoved: () => void
 }
 
-export function OrderItemsMove({ orderId, items, onClose, onMoved }: Props) {
+export function OrderItemsMove({ orderId, orderNumber, items, onClose, onMoved }: Props) {
+  // 注文番号の先頭（例: BB-1234 の「BB-」）。番号だけ入力すればよいようにする
+  const prefix = orderNumber.match(/^(.*?)\d+$/)?.[1] ?? ''
+  // 番号だけなら先頭の文字を付ける。先頭から全部入力・貼り付けされたときは、そのまま使う
+  const fullNumber = (value: string) => {
+    const v = value.normalize('NFKC').trim()
+    return /^\d+$/.test(v) ? prefix + v : v
+  }
   const [number, setNumber] = useState('')
   const [target, setTarget] = useState<MoveTarget | null>(null)
   const [searching, setSearching] = useState(false)
@@ -48,7 +57,7 @@ export function OrderItemsMove({ orderId, items, onClose, onMoved }: Props) {
     if (searching || !number.trim()) return
     setSearching(true)
     try {
-      const result = await findMoveTarget(orderId, number)
+      const result = await findMoveTarget(orderId, fullNumber(number))
       if (result.error || !result.target) {
         setTarget(null)
         toast.error(result.error ?? '注文を確認できませんでした')
@@ -94,15 +103,19 @@ export function OrderItemsMove({ orderId, items, onClose, onMoved }: Props) {
       <p className="text-sm font-medium flex items-center gap-2"><ArrowRightLeft className="h-4 w-4 text-primary" />明細を別の注文へ移す</p>
       <p className="text-xs text-muted-foreground">一緒に持ち込まれた別の方の分や、別の口座で受け取る分を、その方（その口座）の注文へ移します。移す先の注文は、先に申込フォームを入力してもらって作っておきます。</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Input
-          className="sm:w-56"
-          value={number}
-          onChange={(e) => { setNumber(e.target.value); setTarget(null) }}
-          onKeyDown={(e) => { if (e.key === 'Enter') handleFind() }}
-          placeholder="移す先の注文番号（例: BB-1234）"
-          disabled={saving}
-          aria-label="移す先の注文番号"
-        />
+        <div className="flex items-center gap-1">
+          {prefix && <span className="text-sm font-medium">{prefix}</span>}
+          <Input
+            className="sm:w-40"
+            inputMode="numeric"
+            value={number}
+            onChange={(e) => { setNumber(e.target.value); setTarget(null) }}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleFind() }}
+            placeholder={prefix ? '番号（例: 1234）' : '移す先の注文番号'}
+            disabled={saving}
+            aria-label="移す先の注文番号"
+          />
+        </div>
         <Button variant="outline" size="sm" onClick={handleFind} disabled={searching || saving || !number.trim()}>{searching ? '確認中...' : '注文を確認'}</Button>
       </div>
       {target && (
