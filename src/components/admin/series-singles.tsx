@@ -8,7 +8,7 @@ import { fetchAllUuidRows } from '@/lib/fetch-all-rows'
 import { isBulkSingle } from '@/lib/single-product-groups'
 
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import React from 'react'
+import { PortraitPricePage } from '@/components/admin/portrait-price-sheets'
 import { CardImage } from '@/components/admin/card-image'
 import { singleSeriesCode } from '@/lib/single-series'
 import { AdminHeader } from '@/components/admin/header'
@@ -48,11 +48,9 @@ type ProductWithRelations = Product & {
 type PageJob = {
   key: string
   sectionLabel: string
-  sectionLabelEn: string
   fileLabel: string
   pageNo: number
   pageCount: number
-  cols: number
   products: ProductWithRelations[]
 }
 
@@ -89,7 +87,7 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
   const [highPriceIds, setHighPriceIds] = useState<Set<string>>(new Set())
   const [header, setHeader] = useState(DEFAULT_HEADER)
   const [footer, setFooter] = useState(DEFAULT_FOOTER)
-  const [pageSize, setPageSize] = useState(32)
+  const [pageSize, setPageSize] = useState(24)
   const [loading, setLoading] = useState(true)
   const [downloading, setDownloading] = useState(false)
   const [downloadProgress, setDownloadProgress] = useState('')
@@ -258,14 +256,12 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
     return pages.map((items, i) => ({
       key: `シングル-${i}`,
       sectionLabel: 'シングルカード',
-      sectionLabelEn: 'SINGLE CARDS',
       fileLabel: 'シングル',
       pageNo: i + 1,
       pageCount: pages.length,
-      cols: is30th ? 8 : Math.min(8, items.length),
       products: items,
     }))
-  }, [rares, pikachus, effectiveSelectedIds, pageSize, is30th])
+  }, [rares, pikachus, effectiveSelectedIds, pageSize])
 
   async function downloadPages(jobs: PageJob[]) {
     if (downloading || jobs.length === 0) return
@@ -309,7 +305,7 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
       await Promise.all(nodes.flatMap(node => Array.from(node.querySelectorAll('img')).map(img => img.decode())))
       const { toBlob } = await import('html-to-image')
       // The proxy URL identifies each card in its query string; keep it in the export cache key.
-      const options = { pixelRatio: 2, fontEmbedCSS, includeQueryParams: true }
+      const options = { pixelRatio: 1, fontEmbedCSS, includeQueryParams: true }
       const date = new Date().toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }).replace(/\//g, '')
       for (let i = 0; i < jobs.length; i++) {
         const job = jobs[i]
@@ -378,7 +374,7 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
     <div>
       <AdminHeader
         title={`${name} シングル買取一覧`}
-        description="シリーズ別の買取価格一覧・SNS投稿文・価格画像を生成します（1920×1080・ページ自動分割）"
+        description="シリーズ別の買取価格一覧・SNS投稿文・価格画像を生成します（縦長・ページ自動分割）"
       />
 
       {isMultiple && <div className="mt-4 rounded-lg border p-4 space-y-3">
@@ -499,7 +495,7 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
           </Card>
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <p className="text-sm text-muted-foreground">プレビュー（1920×1080）</p>
+              <p className="text-sm text-muted-foreground">縦型プレビュー</p>
               <select
                 aria-label="画像の分割方法"
                 value={pageSize}
@@ -508,7 +504,7 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
               >
                 <option value={16}>最大16枚・均等分割</option>
                 <option value={24}>最大24枚・均等分割</option>
-                <option value={32}>自動（32枚まで1枚）</option>
+                <option value={32}>最大32枚・均等分割</option>
               </select>
               <span className="text-sm text-muted-foreground">全 {pageJobs.length} ページ</span>
             </div>
@@ -529,22 +525,12 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
                   このページのみ
                 </Button>
               </div>
-              <div className="border rounded-lg bg-muted/30" style={{ width: Math.ceil(1920 * 0.35), height: Math.ceil(1080 * 0.35), overflow: 'hidden', position: 'relative' }}>
-                <div style={{ transform: 'scale(0.35)', transformOrigin: 'top left', width: '1920px', height: '1080px', position: 'absolute', top: 0, left: 0 }}>
-                  <Single30thCanvas
-                    ref={(el) => { pageRefs.current[job.key] = el }}
-                    seriesName={name}
-                    is30th={is30th}
-                    products={job.products}
-                    highPriceIds={highPriceIds}
-                    sectionLabel={job.sectionLabel}
-                    sectionLabelEn={job.sectionLabelEn}
-                    pageNo={job.pageNo}
-                    pageCount={job.pageCount}
-                    cols={job.cols}
-                  />
-                </div>
-              </div>
+              <PortraitPricePage products={job.products} title="シングルカード買取" brand="POKÉMON CARD GAME" label={name}
+                pageNumber={job.pageNo} pageCount={job.pageCount} layoutCount={pageJobs[0].products.length}
+                canvasRef={node => { pageRefs.current[job.key] = node }}
+                detail={p => highPriceIds.has(p.id) ? '高額買取' : undefined}
+                renderImage={p => p.image_url && <CardImage src={p.image_url} alt={p.name} loading="eager" />}
+                footer="美品の価格です。キズ・白かけ等がある場合は減額となります。" />
             </div>
           ))}
         </div>
@@ -552,148 +538,3 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
     </div>
   )
 }
-
-// --- Canvas (1920 × 1080) ---
-const Single30thCanvas = React.forwardRef<HTMLDivElement, {
-  seriesName: string
-  is30th: boolean
-  products: ProductWithRelations[]
-  highPriceIds: Set<string>
-  sectionLabel: string
-  sectionLabelEn: string
-  pageNo: number
-  pageCount: number
-  cols: number
-}>(({ seriesName, is30th, products, highPriceIds, sectionLabel, sectionLabelEn, pageNo, pageCount, cols }, ref) => {
-  const updatedAt = new Date().toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\//g, '.')
-
-  const W = 1920
-  const H = 1080
-  const padX = 20
-  const gap = 4
-
-  // 通常シリーズはロゴだけのコンパクトなヘッダーにする。
-  const gridTop = is30th ? 310 : 100
-  const footerH = 36
-
-  const totalGridH = H - gridTop - footerH
-  const gridW = W - padX * 2
-
-  const rows = Math.max(1, Math.ceil(products.length / cols))
-  const cellH = Math.floor((totalGridH - gap * (rows - 1)) / rows)
-  const cellW = Math.floor((gridW - gap * (cols - 1)) / cols)
-  const priceH = 38
-  const imgH = cellH - priceH
-  const nameFontSize = 11
-  const priceFontSize = 28
-
-  return (
-    <div
-      ref={ref}
-      style={{
-        width: W, height: H,
-        position: 'relative',
-        overflow: 'hidden',
-        fontFamily: '"Noto Sans JP", sans-serif',
-        boxSizing: 'border-box',
-      }}
-    >
-      {/* Background image（30th専用・左上の白六角形にロゴを重ねる） */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        hidden={!is30th}
-        src="/assets/single-30th-bg.png"
-        alt=""
-        style={{ position: 'absolute', top: 0, left: 0, width: W, height: H, zIndex: 0 }}
-        crossOrigin="anonymous"
-      />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/assets/logo-full.png"
-        hidden={!is30th}
-        alt=""
-        style={{ position: 'absolute', left: 97, top: 93, width: 140, height: 140, zIndex: 1 }}
-        crossOrigin="anonymous"
-      />
-
-      {!is30th && <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at top right, #fff3aa, transparent 65%), linear-gradient(135deg, #fbbf24, #fff3a0 50%, #f59e0b)', zIndex: 0 }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/assets/logo-full.png" alt="" crossOrigin="anonymous" style={{ position: 'absolute', left: padX, top: 8, width: 84, height: 84, objectFit: 'contain' }} />
-      </div>}
-      {!is30th && pageCount > 1 && <div style={{ position: 'absolute', top: 38, right: padX, fontSize: 20, fontWeight: 700, color: '#171717' }}>{pageNo} / {pageCount}</div>}
-      {/* Section label */}
-      {is30th && <div style={{
-        position: 'absolute', left: padX, top: gridTop - 28, zIndex: 3,
-        background: '#dc2626', color: '#fff', padding: '2px 14px',
-        fontSize: 14, fontWeight: 900, letterSpacing: '0.1em',
-        borderRadius: 3, border: '2px solid #111', boxShadow: '2px 2px 0 #111',
-      }}>
-        {seriesName} {sectionLabel} <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.15em' }}>{sectionLabelEn}</span>
-        {pageCount > 1 && <span style={{ fontSize: 11, fontWeight: 700, marginLeft: 8 }}>{pageNo}/{pageCount}</span>}
-      </div>}
-
-      {products.map((product, i) => {
-        const col = i % cols
-        const row = Math.floor(i / cols)
-        const x = padX + col * (cellW + gap)
-        const y = gridTop + row * (cellH + gap)
-        const isHigh = highPriceIds.has(product.id)
-        return (
-          <div key={product.id} style={{
-            position: 'absolute', left: x, top: y, width: cellW, height: cellH,
-            background: '#fff', border: '1.5px solid #111', borderRadius: 3,
-            overflow: 'hidden', boxShadow: '1px 1px 0 #111', zIndex: 2,
-            boxSizing: 'border-box',
-          }}>
-            <div style={{ position: 'relative', width: '100%', height: imgH }}>
-              {product.image_url ? (
-                <CardImage src={product.image_url} alt={product.name} />
-              ) : (
-                <div style={{ width: '100%', height: '100%', background: 'rgba(0,0,0,0.04)' }} />
-              )}
-              {/* Name overlay */}
-              <div style={{
-                position: 'absolute', bottom: 0, left: 0, right: 0,
-                background: 'rgba(0,0,0,0.6)', padding: '2px 3px',
-                fontSize: nameFontSize, fontWeight: 900, color: '#fff', textAlign: 'center',
-                lineHeight: 1.2, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
-              }}>
-                {product.name}
-              </div>
-              {/* 高額買取 badge */}
-              {isHigh && (
-                <div style={{
-                  position: 'absolute', top: 4, right: 4, width: 44, height: 44,
-                  borderRadius: '50%', background: '#dc2626', border: '3px solid #fff',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  zIndex: 3, boxShadow: '1px 1px 4px rgba(0,0,0,0.3)',
-                }}>
-                  <span style={{ color: '#fff', fontSize: 10, fontWeight: 900, lineHeight: 1.1, textAlign: 'center' }}>高額<br />買取</span>
-                </div>
-              )}
-            </div>
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: '#111', height: priceH, borderRadius: '0 0 2px 2px',
-            }}>
-              <span style={{ color: '#FCD34D', fontSize: priceFontSize, fontWeight: 900, lineHeight: 1 }}>
-                ¥{product.price.toLocaleString('ja-JP')}
-              </span>
-            </div>
-          </div>
-        )
-      })}
-
-      {/* Footer */}
-      <footer style={{
-        position: 'absolute', bottom: 4, left: padX, right: padX, height: footerH,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        fontSize: 13, color: '#111', fontWeight: 700, zIndex: 2,
-      }}>
-        <span>※ 買取価格は状態・在庫状況により変動する場合がございます。※ 美品の価格となります。キズ・白かけ等がある場合は減額となります。</span>
-        <span style={{ fontWeight: 900, whiteSpace: 'nowrap', marginLeft: 20 }}>更新日：{updatedAt}</span>
-      </footer>
-    </div>
-  )
-})
-Single30thCanvas.displayName = 'Single30thCanvas'

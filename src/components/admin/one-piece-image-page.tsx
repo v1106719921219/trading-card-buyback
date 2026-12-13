@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import React from 'react'
+import { PortraitPriceSheets, splitPriceSheets } from '@/components/admin/portrait-price-sheets'
 import { PromoProductImage } from '@/components/admin/card-image'
 import { ImagePostText } from '@/components/admin/image-post-text'
 import { imagePublicationSelection } from '@/lib/image-publication'
@@ -20,7 +21,6 @@ const SETTING_KEY = 'sns_onepiece_box_default_products'
 const BOX_SUBCATEGORY_ID = '09daefe5-d36f-4ccd-931b-e42f3191ff4a'
 const PROMO_SUBCATEGORY_ID = '8f5717b7-0a69-4ca4-b012-85608793695f'
 const PROMO_SETTING_KEY = 'sns_onepiece_promo_default_products'
-const COLS = 8
 const PROMO_WIDTH = 1440
 const PROMO_HEIGHT = 2510
 
@@ -60,8 +60,6 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   const [loading, setLoading] = useState(true)
   const [downloading, setDownloading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const previewRef1 = useRef<HTMLDivElement>(null)
-  const previewRef2 = useRef<HTMLDivElement>(null)
   const [promoScale, setPromoScale] = useState(0.35)
   const promoColumn = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -221,10 +219,9 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
 
   async function renderPng(node: HTMLDivElement | null | undefined, fontEmbedCSS?: string) {
     if (!node) throw new Error("プレビューがありません")
-    if (promoOnly) await Promise.all(Array.from(node.querySelectorAll("img"), (img) => img.decode()))
+    await Promise.all(Array.from(node.querySelectorAll("img"), (img) => img.decode()))
     const { toPng } = await import('html-to-image')
-    const options = { includeQueryParams: true, quality: 1, pixelRatio: promoOnly ? 1 : 2, fontEmbedCSS }
-    if (!promoOnly) await toPng(node, options)
+    const options = { includeQueryParams: true, quality: 1, pixelRatio: 1, fontEmbedCSS }
     return toPng(node, options)
   }
 
@@ -248,7 +245,7 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
       await document.fonts.ready
 
       const dateStr = new Date().toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }).replace(/\//g, '')
-      if (promoOnly && promoPages.length > 1) {
+      if (promoPages.length > 1) {
         const firstPage = promoRefs.current.get(0)
         if (!firstPage) throw new Error('プレビューがありません')
         const [{ default: JSZip }, { getFontEmbedCSS }] = await Promise.all([import('jszip'), import('html-to-image')])
@@ -262,16 +259,10 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
         saveImage(url, `ワンピースプロモ買取価格表_${dateStr}.zip`)
         window.setTimeout(() => URL.revokeObjectURL(url), 60000)
         toast.success(`${promoPages.length}枚をZIPにまとめました`)
-      } else if (promoOnly) {
+      } else {
         await downloadImage(promoRefs.current.get(0), `ワンピースプロモ買取価格表_${dateStr}.png`)
         toast.success('画像をダウンロードしました')
-      } else if (totalPages >= 2) {
-        await downloadImage(previewRef1.current, `ワンピース買取価格表_1_${dateStr}.png`)
-        await downloadImage(previewRef2.current, `ワンピース買取価格表_2_${dateStr}.png`)
-        toast.success(`${totalPages}枚の画像をダウンロードしました`)
-      } else {
-        await downloadImage(previewRef1.current, `ワンピース買取価格表_${dateStr}.png`)
-        toast.success('画像をダウンロードしました')
+
       }
     } catch (e) {
       console.error(e)
@@ -327,24 +318,21 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
   const noImageCount = selectedProducts.filter((p) => !p.image_url).length
 
   // 1枚目: BOX、2枚目: プロモ（BOXが32件を超えた分は2枚目の先頭へ）
-  const perPage = 32
-  const boxProducts = selectedProducts.filter((p) => p.subcategory_id === BOX_SUBCATEGORY_ID)
   const promoProducts = selectedProducts.filter((p) => p.subcategory_id === PROMO_SUBCATEGORY_ID)
-  const page1Products = boxProducts.slice(0, perPage)
-  const page2Products = [...boxProducts.slice(perPage), ...promoProducts].slice(0, perPage)
   const promoSinglePageLimit = 24
   const promoPageSize = promoProducts.length <= promoSinglePageLimit
     ? promoSinglePageLimit
     : Math.min(promoSinglePageLimit, Math.ceil(promoProducts.length / 3))
   const promoPages = Array.from({ length: Math.ceil(promoProducts.length / promoPageSize) }, (_, index) =>
     promoProducts.slice(index * promoPageSize, (index + 1) * promoPageSize))
-  const totalPages = promoOnly ? promoPages.length : page2Products.length > 0 ? 2 : 1
+  const totalPages = promoPages.length
+  const boxPages = promoOnly ? [] : splitPriceSheets(selectedProducts).map(products => ({ products }))
 
   return (
     <div>
       <AdminHeader
         title={promoOnly ? "ワンピースプロモ価格画像・投稿文生成" : "ワンピースBOX価格画像・投稿文生成"}
-        description={promoOnly ? "X投稿用の縦長買取価格画像を自動生成します（1440×2510）" : "X投稿用の買取価格画像を自動生成します（1920×1080）"}
+        description="X投稿用の縦長買取価格画像を自動生成します（1440×2510）"
       />
 
       <ImagePublicationControl linked={publishedOnly} onChange={setPublishedOnly} count={products.length} loading={loading} refresh={() => void fetchData()} />
@@ -443,15 +431,15 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
 
         {/* 右カラム: プレビュー */}
         <div ref={promoColumn} className="min-w-0 space-y-4">
-          <div className="flex items-center justify-between">
+          {promoOnly && <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
-              プレビュー（{promoOnly ? "1440×2510" : "1920×1080 / X推奨 16:9"}）{totalPages > 1 && ` — ${totalPages}枚に分割`}
+              プレビュー（1440×2510）{totalPages > 1 && ` — ${totalPages}枚に分割`}
             </p>
             <Button onClick={handleDownload} disabled={downloading || loading || selectedIds.size === 0} className="gap-2">
               <Download className="h-4 w-4" />
-              {downloading ? '生成中...' : promoOnly && totalPages > 1 ? `全${totalPages}枚をZIPで保存` : totalPages > 1 ? `${totalPages}枚ダウンロード` : 'PNG ダウンロード'}
+              {downloading ? '生成中...' : totalPages > 1 ? `全${totalPages}枚をZIPで保存` : 'PNG ダウンロード'}
             </Button>
-          </div>
+          </div>}
 
           {promoOnly ? (
             promoPages.length ? (
@@ -473,161 +461,16 @@ export function OnePieceImagePage({ promoOnly = false }: { promoOnly?: boolean }
               </>
             ) : <p className="text-sm text-muted-foreground">{loading ? '読み込み中…' : publishedOnly ? '価格表に表示中のプロモがありません。連動をオフにすると、受付停止中を含む価格設定済みの商品で画像を準備できます。' : '掲載する商品を選んでください。'}</p>
           ) : <>
-          {totalPages > 1 && <p className="text-xs text-muted-foreground">1枚目</p>}
-          <div className="border rounded-lg bg-muted/30" style={{ width: Math.ceil(1920 * 0.35), height: Math.ceil(1080 * 0.35), overflow: 'hidden', position: 'relative' }}>
-            <div style={{ transform: 'scale(0.35)', transformOrigin: 'top left', width: '1920px', height: '1080px', position: 'absolute', top: 0, left: 0 }}>
-              <PriceImageCanvas
-                ref={previewRef1}
-                products={page1Products}
-              />
-            </div>
-          </div>
-              <ImagePostText products={page1Products} heading="🏴‍☠️ワンピースカード BOX 高価買取中🏴‍☠️" label="画像1の投稿文" />
-
-          {page2Products.length > 0 && (
-            <>
-              <p className="text-xs text-muted-foreground">2枚目</p>
-              <div className="border rounded-lg bg-muted/30" style={{ width: Math.ceil(1920 * 0.35), height: Math.ceil(1080 * 0.35), overflow: 'hidden', position: 'relative' }}>
-                <div style={{ transform: 'scale(0.35)', transformOrigin: 'top left', width: '1920px', height: '1080px', position: 'absolute', top: 0, left: 0 }}>
-                  <PriceImageCanvas
-                    ref={previewRef2}
-                    products={page2Products}
-                  />
-                </div>
-              </div>
-              <ImagePostText products={page2Products} heading="🏴‍☠️ワンピースカード BOX 高価買取中🏴‍☠️" label="画像2の投稿文" />
-            </>
-          )}
+            <PortraitPriceSheets pages={boxPages} title="ワンピースカード買取" brand="ONE PIECE CARD GAME"
+              detail={p => p.price_no_shrink != null ? `カートン ¥${p.price_no_shrink.toLocaleString('ja-JP')}` : undefined}
+              renderImage={p => <PromoProductImage product={p} loading="eager" />} />
+            {boxPages.map((page, index) => <ImagePostText key={index} products={page.products} heading={heading} label={`画像${index + 1}の投稿文`} />)}
           </>}
         </div>
       </div>
     </div>
   )
 }
-
-const PriceImageCanvas = React.forwardRef<HTMLDivElement, {
-  products: ProductWithTrend[]
-}>(({ products }, ref) => {
-  const today = new Date()
-  const fmt = (d: Date) =>
-    `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`
-  const updatedAt = fmt(today)
-
-  const W = 1920
-  const H = 1080
-  const padX = 4
-  const gap = 1
-
-  const gridTop = 350
-  const footerH = 20
-  const gridH = H - gridTop - footerH
-  const gridW = W - padX * 2
-
-  const cols = COLS
-  const rows = 4
-
-  const cellW = Math.floor((gridW - gap * (cols - 1)) / cols)
-  const cellH = Math.floor((gridH - gap * (rows - 1)) / rows)
-
-  const priceH = 32
-  const imgH = cellH - priceH
-  const nameFontSize = Math.max(Math.min(Math.floor(cellH * 0.08), 12), 8)
-  const priceFontSize = Math.max(Math.min(Math.floor(priceH * 0.85), 26), 16)
-
-  return (
-    <div
-      ref={ref}
-      style={{
-        width: W, height: H,
-        position: 'relative', overflow: 'hidden',
-        fontFamily: '"Noto Sans JP", sans-serif',
-        boxSizing: 'border-box',
-      }}
-    >
-      {/* Background image */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/assets/onepiece-box-bg.png"
-        alt=""
-        style={{ position: 'absolute', top: 0, left: 0, width: W, height: H, objectFit: 'cover', zIndex: 0 }}
-        crossOrigin="anonymous"
-      />
-
-      {/* Title overlay（背景画像のタイトルを上書き） */}
-      <div style={{
-        position: 'absolute', top: 30, left: 545, width: 880, height: 68,
-        background: '#111', borderRadius: 34,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        zIndex: 1,
-      }}>
-        <span style={{ color: '#fff', fontSize: 36, fontWeight: 900, letterSpacing: '0.02em', lineHeight: 1 }}>
-          ワンピースカードBOX/プロモ 買取価格表
-        </span>
-      </div>
-
-      {/* Product cards */}
-      {products.map((product, index) => {
-        const col = index % cols
-        const row = Math.floor(index / cols)
-        const x = padX + col * (cellW + gap)
-        const y = gridTop + row * (cellH + gap)
-        return (
-          <div key={product.id} style={{
-            position: 'absolute', left: x, top: y, width: cellW, height: cellH,
-            background: '#fff', border: '1.5px solid #111', borderRadius: 3,
-            overflow: 'hidden', boxShadow: '1px 1px 0 #111', zIndex: 2,
-            boxSizing: 'border-box',
-          }}>
-            <div style={{ position: 'relative', width: '100%', height: imgH }}>
-              {product.image_url && product.subcategory_id === PROMO_SUBCATEGORY_ID ? (
-                <PromoProductImage product={product} />
-              ) : product.image_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={product.image_url} alt={product.name} crossOrigin="anonymous"
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-              ) : (
-                <div style={{ width: '100%', height: '100%', background: 'rgba(0,0,0,0.04)' }} />
-              )}
-              <div style={{
-                position: 'absolute', bottom: 0, left: 0, right: 0,
-                background: 'rgba(0,0,0,0.6)', padding: '2px 3px',
-                fontSize: nameFontSize, fontWeight: 900, color: '#fff', textAlign: 'center',
-                lineHeight: 1.2, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
-              }}>
-                {product.name}
-              </div>
-            </div>
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: '#111', height: priceH, borderRadius: '0 0 2px 2px',
-            }}>
-              {product.price_no_shrink != null ? (
-                <span style={{ color: '#FCD34D', fontSize: Math.floor(priceFontSize * 0.82), fontWeight: 900, lineHeight: 1 }}>
-                  ¥{product.price.toLocaleString('ja-JP')}<span style={{ color: '#777', margin: '0 2px' }}>/</span><span style={{ color: '#999' }}>¥{product.price_no_shrink.toLocaleString('ja-JP')}<span style={{ fontSize: Math.floor(priceFontSize * 0.45), marginLeft: 1 }}>カートン</span></span>
-                </span>
-              ) : (
-                <span style={{ color: '#FCD34D', fontSize: priceFontSize, fontWeight: 900, lineHeight: 1, letterSpacing: '-0.01em' }}>
-                  ¥{product.price.toLocaleString('ja-JP')}
-                </span>
-              )}
-            </div>
-          </div>
-        )
-      })}
-
-      {/* Footer */}
-      <footer style={{
-        position: 'absolute', bottom: 4, left: padX, right: padX, height: footerH,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        fontSize: 12, color: '#fff', fontWeight: 600, zIndex: 2,
-      }}>
-        <span>※ 買取価格は状態・在庫状況により変動する場合がございます。</span>
-        <span style={{ fontWeight: 900 }}>更新日：{updatedAt}</span>
-      </footer>
-    </div>
-  )
-})
-PriceImageCanvas.displayName = 'PriceImageCanvas'
 
 function promoListingName(name: string) {
   return name.replace(/^(ONE PIECE CHOPPER[’']s 1)（付録カード付き・書籍）$/, '$1（付録カード必須・書籍は有無不問）')

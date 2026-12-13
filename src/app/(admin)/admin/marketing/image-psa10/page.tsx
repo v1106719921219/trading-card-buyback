@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState, useCallback } from 'react'
-import React from 'react'
+import { useEffect, useState, useCallback } from 'react'
+import { PortraitPriceSheets, PORTRAIT_PAGE_LIMIT } from '@/components/admin/portrait-price-sheets'
 import { singleCardRarity } from '@/lib/single-card-rarity'
 import { imagePublicationSelection } from '@/lib/image-publication'
 import { ImagePublicationControl } from '@/components/admin/image-publication-control'
@@ -12,7 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
-import { Download, RefreshCw, Save, ImageIcon, Copy } from 'lucide-react'
+import { RefreshCw, Save, ImageIcon, Copy } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { formatXProductLine, xUpdateDateLine } from '@/lib/sns-text'
@@ -24,26 +24,6 @@ const DEFAULT_FOOTER = '▼ 買取価格一覧 ▼\nkaitorisquare.com/prices\n�
 const CATEGORY_ID = 'db02ec12-d529-453c-a749-53da99e05533'
 const PSA10_SUBCATEGORY_ID = '8b34c75d-d7f8-4393-89fe-7685b3f61e5b'
 const TENANT_ID = 'aaaaaaaa-0000-0000-0000-000000000001'
-const MAX_COLUMNS = 5
-const MAX_PER_PAGE = MAX_COLUMNS * 8
-const CANVAS_WIDTH = 1440
-
-// プレビューとPNGで同じ寸法を使う。少数のグループも縦型に収める。
-function sheetLayout(count: number) {
-  const cols = count <= 2 ? 1 : count <= 4 ? 2 : count <= 8 ? 3 : count <= 10 ? 4 : MAX_COLUMNS
-  const rows = Math.ceil(count / cols)
-  const padX = 20
-  const gap = 10
-  const gridTop = 130
-  const footerH = 68
-  const cellW = Math.min(800, Math.floor((CANVAS_WIDTH - padX * 2 - gap * (cols - 1)) / cols))
-  const imgH = Math.round((cellW - 4) * 88 / 63)
-  const modelH = Math.round(cellW * 0.14)
-  const priceBarH = Math.round(cellW * 0.22)
-  const cellH = imgH + modelH + priceBarH + 4
-  const height = gridTop + rows * cellH + (rows - 1) * gap + footerH
-  return { height, gridTop, footerH, padX, gap, cellW, cellH, imgH, modelH, priceBarH }
-}
 const MA_GROUP = 'MA'
 const ALL_GROUP = '全商品'
 
@@ -110,7 +90,6 @@ export default function PSA10ImagePage() {
   const [loading, setLoading] = useState(true)
   const [downloading, setDownloading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const pageRefs = useRef<(HTMLDivElement | null)[]>([])
   const supabase = createClient()
 
   useEffect(() => {
@@ -215,64 +194,6 @@ export default function PSA10ImagePage() {
     else toast.success('商品選択と投稿文設定を保存しました')
   }
 
-  async function handleDownload() {
-    setDownloading(true)
-    try {
-      await document.fonts.load('700 16px "Noto Sans JP"')
-      await document.fonts.load('800 16px "Noto Sans JP"')
-      await document.fonts.load('900 16px "Noto Sans JP"')
-      await document.fonts.load('900 16px "Inter"')
-      await document.fonts.ready
-
-      const { toPng, getFontEmbedCSS } = await import('html-to-image')
-      const dateStr = new Intl.DateTimeFormat('ja-JP', {
-        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-      }).format(new Date()).replace(/\//g, '')
-      if (groupMode !== 'character' && pages.length === 1) {
-        const node = pageRefs.current[0]
-        if (!node) throw new Error('Preview unavailable')
-        const link = document.createElement('a')
-        link.href = await toPng(node, { includeQueryParams: true, pixelRatio: 1 })
-        link.download = `PSA10買取表_${groupMode === 'ma' ? 'MA' : ALL_GROUP}_${dateStr}.png`
-        link.click()
-        toast.success('買取画像をダウンロードしました')
-        return
-      }
-      const JSZip = (await import('jszip')).default
-      const zip = new JSZip()
-      let count = 0
-      let fontEmbedCSS: string | undefined
-      for (let i = 0; i < pages.length; i++) {
-        const node = pageRefs.current[i]
-        if (!node) throw new Error('Preview unavailable')
-        // フォント埋め込みCSSの生成は重いので最初の1回だけ行い全ページで使い回す
-        if (fontEmbedCSS === undefined) {
-          fontEmbedCSS = await getFontEmbedCSS(node)
-          await toPng(node, { includeQueryParams: true, pixelRatio: 1, fontEmbedCSS }) // 初回のみウォームアップ
-        }
-        const dataUrl = await toPng(node, { includeQueryParams: true, pixelRatio: 1, fontEmbedCSS })
-        const page = pages[i]
-        const suffix = page.pageNo > 0 ? `${page.pageNo}` : ''
-        zip.file(`PSA10買取表_${page.group}${suffix}_${dateStr}.png`, dataUrl.split(',')[1], { base64: true })
-        count++
-      }
-      // ブラウザの連続ダウンロード制限を避けるため1つのZIPにまとめる
-      const blob = await zip.generateAsync({ type: 'blob' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `PSA10買取表${groupMode === 'ma' ? '_MA' : groupMode === 'all' ? `_${ALL_GROUP}` : ''}_${dateStr}.zip`
-      a.click()
-      URL.revokeObjectURL(url)
-      toast.success(`${count}枚の画像をZIPでダウンロードしました`)
-    } catch (e) {
-      console.error(e)
-      toast.error('画像の生成に失敗しました')
-    } finally {
-      setDownloading(false)
-    }
-  }
-
   const selectedProducts = products.filter((p) => selectedIds.has(p.id))
   const noImageCount = selectedProducts.filter((p) => !p.image_url).length
 
@@ -282,7 +203,7 @@ export default function PSA10ImagePage() {
     const groups = [...new Set(selectedProducts.map((p) => groupOf(p.name)))]
     for (const group of groups) {
       const groupProducts = selectedProducts.filter((p) => groupOf(p.name) === group)
-      const totalPages = Math.ceil(groupProducts.length / MAX_PER_PAGE)
+      const totalPages = Math.ceil(groupProducts.length / PORTRAIT_PAGE_LIMIT)
       const perPage = Math.floor(groupProducts.length / totalPages)
       const remainder = groupProducts.length % totalPages
       let start = 0
@@ -298,7 +219,6 @@ export default function PSA10ImagePage() {
       }
     }
   }
-  pageRefs.current.length = pages.length
 
   // 左リストのグループ見出し用
   const listGroups = [...new Set(products.map((p) => groupOf(p.name)))]
@@ -473,183 +393,13 @@ export default function PSA10ImagePage() {
               <p className="text-xs text-muted-foreground">画像1枚につき1投稿。同じ名前の画像とセットで投稿してください。</p>
             </CardContent>
           </Card>
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted-foreground">
-              縦型プレビュー（最大{MAX_COLUMNS}列・1枚{MAX_PER_PAGE}件まで） 全{pages.length}枚
-            </p>
-            <Button onClick={handleDownload} disabled={loading || downloading || pages.length === 0} className="gap-2">
-              <Download className="h-4 w-4" />
-              {downloading ? '生成中...' : groupMode !== 'character' && pages.length === 1 ? 'PNGダウンロード' : `${pages.length}枚ダウンロード`}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-6 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
-        {pages.map((page, i) => (
-          <div key={`${page.group}-${page.pageNo}`} className="mx-auto w-full max-w-2xl min-w-0">
-            <p className="text-sm text-muted-foreground mb-1">
-              {page.group}{page.pageNo > 0 ? ` ${page.pageNo}/${page.totalPages}` : ''}（{page.products.length}件）
-            </p>
-            <PreviewFrame height={sheetLayout(page.products.length).height}>
-              <PSA10Canvas
-                ref={(el) => { pageRefs.current[i] = el }}
-                products={page.products}
-                groupLabel={page.group}
-                pageLabel={page.pageNo > 0 ? CIRCLED[page.pageNo - 1] ?? `(${page.pageNo})` : undefined}
-              />
-            </PreviewFrame>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function PreviewFrame({ height, children }: { height: number; children: React.ReactNode }) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(0.55)
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const update = () => setScale(Math.min(el.clientWidth / CANVAS_WIDTH, 1))
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
-  return (
-    <div ref={containerRef} className="border rounded-lg bg-muted/30 w-full overflow-hidden">
-      <div style={{ width: '100%', height: Math.ceil(height * scale), overflow: 'hidden', position: 'relative' }}>
-        <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: CANVAS_WIDTH, height, position: 'absolute', top: 0, left: 0 }}>
-          {children}
+          <PortraitPriceSheets pages={pages.map((page, index) => ({ products: page.products, label: pageMessages[index].label }))}
+            title="PSA10買取価格表" brand="POKÉMON CARD GAME" onDownloadingChange={setDownloading}
+            detail={p => [p.set_number, p.model_number].filter((code): code is string => !!code && !p.name.includes(code)).join(' / ')}
+            renderImage={p => p.image_url && <CardImage src={p.image_url} alt={p.name} loading="eager" />}
+            footer="当日限り有効。相場や在庫状況により価格が変わる場合があります。" />
         </div>
       </div>
     </div>
   )
 }
-
-// --- PSA10 Canvas ---
-const PSA10Canvas = React.forwardRef<HTMLDivElement, {
-  products: ProductWithRelations[]
-  groupLabel?: string
-  pageLabel?: string
-}>(({ products, groupLabel, pageLabel }, ref) => {
-  const today = new Date()
-  const updatedDateStr = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' }).format(today) + ' 更新'
-
-  const { height, gridTop, footerH, padX, gap, cellW, cellH, imgH, modelH, priceBarH } = sheetLayout(products.length)
-  const priceFontSize = Math.floor(priceBarH * 0.82)
-  const sectionLabel = [groupLabel, pageLabel].filter(Boolean).join(' ')
-
-  return (
-    <div
-      ref={ref}
-      style={{
-        width: CANVAS_WIDTH,
-        height,
-        background: '#fff7eb',
-        position: 'relative',
-        overflow: 'hidden',
-        fontFamily: '"Noto Sans JP", sans-serif',
-        boxSizing: 'border-box',
-        color: '#201913',
-      }}
-    >
-      {/* Header: logo + title + section label（シングル買取価格表と同じフラットな構成） */}
-      <header style={{
-        display: 'flex', alignItems: 'center', gap: 22, margin: '0 20px', height: gridTop - 14,
-        borderBottom: '4px solid #ea630c', color: '#201913',
-      }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/assets/logo-full.png" alt="買取スクエア" style={{ width: 94, height: 94, objectFit: 'contain' }} crossOrigin="anonymous" />
-        <span style={{ fontSize: 56, fontWeight: 900 }}>PSA10買取価格表</span>
-        {sectionLabel && (
-          <span style={{
-            background: '#dc2626', color: '#fff', padding: '5px 18px', borderRadius: 6,
-            fontSize: 28, fontWeight: 900, whiteSpace: 'nowrap',
-          }}>{sectionLabel}</span>
-        )}
-        <span style={{ marginLeft: 'auto', fontSize: 30, fontWeight: 800 }}>{products.length > 0 ? `${products.length}商品` : ''}</span>
-      </header>
-
-      <div style={{
-        position: 'absolute', top: gridTop, left: padX, right: padX,
-        display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap,
-      }}>
-        {products.map((product) => {
-          const setCode = product.set_number?.trim() || product.name.match(/\[([^\]]+)\]/)?.[1] || ''
-          const modelCode = product.model_number?.trim() || ''
-          const cardCode = [setCode, ...(modelCode && !setCode.includes(modelCode) ? [modelCode] : [])].filter(Boolean).join(' / ')
-          const priceLabel = `¥${product.price.toLocaleString('ja-JP')}`
-          const fittedPriceFontSize = Math.min(priceFontSize, Math.floor((cellW - 12) / (priceLabel.length * 0.7)))
-          const codeWidth = Array.from(cardCode).reduce((w, c) => w + (c.charCodeAt(0) > 127 ? 1 : 0.7), 0)
-          const codeFontSize = Math.min(Math.floor(modelH * 0.78), Math.floor((cellW - 12) / Math.max(codeWidth, 1)))
-
-          return (
-            <div key={product.id} style={{
-              flex: 'none', width: cellW, height: cellH,
-              background: '#fff',
-              border: '2px solid #111',
-              borderRadius: 7,
-              overflow: 'hidden', zIndex: 2,
-              boxSizing: 'border-box',
-              boxShadow: '1px 1px 0 #111',
-            }}>
-              {/* Image area */}
-              <div style={{ position: 'relative', width: '100%', height: imgH, background: '#fff' }}>
-                {product.image_url ? (
-                  <CardImage src={product.image_url} alt={product.name} loading="eager" />
-                ) : (
-                  <div style={{
-                    width: '100%', height: '100%',
-                    background: 'repeating-linear-gradient(135deg, #f3f3f3 0 8px, #eaeaea 8px 16px)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    color: 'rgba(138,106,42,0.5)', fontSize: 22,
-                    fontWeight: 700, letterSpacing: '0.2em',
-                  }}>
-                    NO IMAGE
-                  </div>
-                )}
-
-              </div>
-              {/* 商品名は表示せず、型番のみ表示して写真を大きくする */}
-              <div data-card-code={cardCode} style={{ height: modelH, background: '#111', color: '#fff', fontFamily: "'Inter', sans-serif", fontSize: codeFontSize, fontWeight: 800, textAlign: 'center', lineHeight: modelH + 'px', whiteSpace: 'nowrap' }}>
-                {cardCode || '型番未登録'}
-              </div>
-
-              {/* Price bar */}
-              <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: '#111',
-                height: priceBarH,
-              }}>
-                <span data-card-price={product.price} style={{
-                  whiteSpace: 'nowrap', flexShrink: 0,
-                  color: '#FCD34D', fontSize: fittedPriceFontSize, fontWeight: 900,
-                  lineHeight: 1, letterSpacing: '-0.01em',
-                  fontFamily: "'Inter', sans-serif",
-                }}>
-                  {priceLabel}
-                </span>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Footer */}
-      <footer style={{
-        position: 'absolute', bottom: 0, left: padX, right: padX, height: footerH,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        fontSize: 22, color: '#111', fontWeight: 700, zIndex: 4,
-      }}>
-        <span>※買取価格は日付当日限り有効です。相場や在庫状況によって予告なく変更になる場合がございます。</span>
-        <span style={{ fontSize: 26, fontWeight: 900, whiteSpace: 'nowrap', marginLeft: 20 }}>{updatedDateStr}</span>
-      </footer>
-    </div>
-  )
-})
-PSA10Canvas.displayName = 'PSA10Canvas'

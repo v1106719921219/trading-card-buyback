@@ -5,8 +5,8 @@ import { SINGLE_CARD_RARITIES, UNKNOWN_RARITY, singleCardRarity } from '@/lib/si
 import { CardImage } from '@/components/admin/card-image'
 import { promoImageFrame } from '@/lib/promo-image-framing'
 
-import { useEffect, useRef, useState, useCallback } from 'react'
-import React from 'react'
+import { useEffect, useState, useCallback } from 'react'
+import { PortraitPriceSheets } from '@/components/admin/portrait-price-sheets'
 import { ImagePostText } from '@/components/admin/image-post-text'
 import { imagePublicationSelection } from '@/lib/image-publication'
 import { ImagePublicationControl } from '@/components/admin/image-publication-control'
@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
-import { Download, RefreshCw, Save, ImageIcon } from 'lucide-react'
+import { RefreshCw, Save, ImageIcon } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import type { Product, Category, Subcategory } from '@/types/database'
@@ -91,20 +91,7 @@ export default function SinglePromoImagePage() {
   const [byRarity, setByRarity] = useState(false)
   const [splitPromos, setSplitPromos] = useState(false)
   const [imagePageKey, setImagePageKey] = useState('')
-  const previewRef = useRef<HTMLDivElement>(null)
-  const previewViewportRef = useRef<HTMLDivElement>(null)
-  const [previewWidth, setPreviewWidth] = useState(0)
   const [previewZoomed, setPreviewZoomed] = useState(false)
-
-  useEffect(() => {
-    const viewport = previewViewportRef.current
-    if (!viewport) return
-    const measure = () => setPreviewWidth(viewport.clientWidth)
-    const observer = new ResizeObserver(measure)
-    observer.observe(viewport)
-    measure()
-    return () => observer.disconnect()
-  }, [])
   const supabase = createClient()
 
   useEffect(() => {
@@ -208,34 +195,6 @@ export default function SinglePromoImagePage() {
     else toast.success('デフォルト選択を保存しました')
   }
 
-  async function handleDownload() {
-    if (!previewRef.current) return
-    setDownloading(true)
-    try {
-      await document.fonts.load('700 16px "Noto Sans JP"')
-      await document.fonts.load('800 16px "Noto Sans JP"')
-      await document.fonts.load('900 16px "Noto Sans JP"')
-      await document.fonts.ready
-
-      const { toPng } = await import('html-to-image')
-      const options = { includeQueryParams: true, quality: 1, pixelRatio: 2 }
-      await toPng(previewRef.current, options)
-      const dataUrl = await toPng(previewRef.current, options)
-
-      const a = document.createElement('a')
-      a.href = dataUrl
-      const suffix = imagePage ? `_${imagePage.label.replaceAll('/', '-')}` : ''
-      a.download = `${promoOnly ? "プロモ買取価格表" : "シングルプロモ買取価格表"}${suffix}_${new Date().toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }).replace(/\//g, '')}.png`
-      a.click()
-      toast.success('画像をダウンロードしました')
-    } catch (e) {
-      console.error(e)
-      toast.error('画像の生成に失敗しました')
-    } finally {
-      setDownloading(false)
-    }
-  }
-
   const groupSingles = promoOnly ? [] : singles.filter(p => group === 'all' || (group === 'bulk' || group === 'promo-bulk' ? isBulkSingle(p) : !isBulkSingle(p)))
   const selectedSingles = groupSingles.filter((p) => p.price > 0 && selectedSingleIds.has(p.id))
   const selectedPromos = group === 'bulk' ? [] : promos
@@ -254,18 +213,11 @@ export default function SinglePromoImagePage() {
   const imagePage = pages.find(page => page.key === imagePageKey) ?? pages[0]
   const previewSingles = imagePage?.singles ?? selectedSingles
   const previewPromos = imagePage?.promos ?? selectedPromos
-  const tallPromoSheet = promoOnly && !splitPromos && previewPromos.length > PROMO_PAGE_SIZE
-  const canvasWidth = tallPromoSheet ? 1440 : 1920
-  const promoColumns = tallPromoSheet ? Math.max(5, Math.ceil(Math.sqrt(previewPromos.length / 2))) : 5
-  const canvasHeight = tallPromoSheet ? 200 + Math.ceil(previewPromos.length / promoColumns) * 330 : 1080
-  const fitScale = previewWidth > 0 ? Math.min(1, previewWidth / canvasWidth) : 0.35
-  const previewScale = promoOnly && previewZoomed ? 1 : fitScale
-
   return (
     <div>
       <AdminHeader
         title="シングル・プロモ・最低保証 画像・投稿文生成"
-        description="選んだシングル・プロモ・最低保証をまとめて買取画像にします（1920×1080）"
+        description="選んだシングル・プロモ・最低保証をまとめて買取画像にします（縦型）"
       />
 
       <ImagePublicationControl linked={publishedOnly} onChange={setPublishedOnly} count={totalSelected} loading={loading} refresh={() => void fetchData()} />
@@ -365,13 +317,6 @@ export default function SinglePromoImagePage() {
 
         {/* プレビュー */}
         <div className="min-w-0 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground">プレビュー（{canvasWidth}×{canvasHeight}）</p>
-            <Button onClick={handleDownload} disabled={loading || downloading || totalSelected === 0} className="gap-2">
-              <Download className="h-4 w-4" />
-              {downloading ? '生成中...' : 'PNG ダウンロード'}
-            </Button>
-          </div>
           <div className="flex flex-wrap items-end gap-3">
             {promoOnly && (
               <Button variant="outline" aria-pressed={previewZoomed} onClick={() => setPreviewZoomed(zoomed => !zoomed)}>
@@ -402,162 +347,15 @@ export default function SinglePromoImagePage() {
               </label>
             )}
           </div>
-          <div ref={previewViewportRef} className="w-full overflow-auto rounded-lg border bg-muted/30"
-            style={{ maxHeight: promoOnly && previewZoomed ? '75vh' : undefined }}>
-            <div style={{ position: 'relative', width: Math.floor(canvasWidth * previewScale), height: Math.ceil(canvasHeight * previewScale), overflow: 'hidden' }}>
-              <div style={{ position: 'absolute', top: 0, left: 0, transform: `scale(${previewScale})`, transformOrigin: 'top left' }}>
-                <SinglePromoCanvas ref={previewRef} singles={previewSingles} promos={previewPromos}
-                  highPriceIds={highPriceIds} sectionLabel={imagePage?.label} promoOnly={promoOnly}
-                  width={canvasWidth} height={canvasHeight} promoColumns={promoColumns} />
-              </div>
-            </div>
-          </div>
+          <PortraitPriceSheets pages={totalSelected ? [{ products: [...previewSingles, ...previewPromos], label: imagePage?.label }] : []}
+            title={promoOnly ? 'ポケモン プロモ買取' : group === 'bulk' ? 'ポケモン 最低保証買取' : 'ポケモン シングル・プロモ買取'}
+            brand="POKÉMON CARD GAME" zoomed={promoOnly && previewZoomed} onDownloadingChange={setDownloading}
+            renderImage={p => p.image_url && <CardImage src={p.image_url} alt={p.name} frame={promoImageFrame(p)} loading="eager" />}
+            detail={p => highPriceIds.has(p.id) ? '高額買取' : undefined}
+            footer="美品の価格です。キズ・白かけ等がある場合は減額となります。" />
           <ImagePostText key={promoOnly ? 'promo' : 'standard'} products={[...previewSingles, ...previewPromos]} heading={promoOnly ? '🃏ポケモンカード プロモ買取強化中🃏' : group === 'promo-bulk' ? '🃏ポケモンカード プロモ・最低保証 買取強化中🃏' : '🃏ポケモンカード シングル＆プロモ 高価買取中🃏'} />
         </div>
       </div>
     </div>
   )
 }
-
-// Export canvas
-const SinglePromoCanvas = React.forwardRef<HTMLDivElement, {
-  singles: ProductWithRelations[]
-  promos: ProductWithRelations[]
-  highPriceIds: Set<string>
-  sectionLabel?: string
-  promoOnly: boolean
-  width: number
-  height: number
-  promoColumns: number
-}>(({ singles, promos, highPriceIds, sectionLabel, promoOnly, width: W, height: H, promoColumns }, ref) => {
-  const updatedAt = new Date().toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\//g, '.')
-  const products = [...singles, ...promos]
-  const padX = 20
-  const gap = promoOnly ? 12 : 4
-  const gridTop = promoOnly ? 155 : 310
-  const footerH = 36
-  const gridW = W - padX * 2
-  const rows = promoOnly ? Math.max(2, Math.ceil(products.length / promoColumns)) : Math.max(1, Math.ceil(products.length / 8))
-  const cols = promoOnly ? promoColumns : Math.max(1, Math.ceil(products.length / rows))
-  const cellW = Math.floor((gridW - gap * (cols - 1)) / cols)
-  const cellH = Math.floor((H - gridTop - footerH - gap * (rows - 1)) / rows)
-  const priceH = promoOnly ? Math.min(48, Math.max(1, Math.floor(cellH * 0.17))) : Math.min(48, Math.max(30, Math.floor(cellH * 0.15)))
-  const imgH = cellH - priceH
-  const nameH = promoOnly ? 82 : 18
-  const priceFontSize = Math.min(36, priceH - 6)
-  const hasBulk = singles.some(isBulkSingle)
-  const label = hasBulk && promos.length ? 'プロモカード・最低保証' : hasBulk ? 'まとめ買取・最低保証' : singles.length && promos.length ? 'シングルカード・プロモ' : promos.length ? 'プロモカード' : 'シングルカード'
-
-  return (
-    <div
-      ref={ref}
-      data-testid="single-promo-canvas"
-      style={{
-        width: W, height: H,
-        position: 'relative',
-        overflow: 'hidden',
-        fontFamily: '"Noto Sans JP", sans-serif',
-        boxSizing: 'border-box',
-        background: promoOnly ? '#fff7eb' : undefined,
-      }}
-    >
-      {/* Background image */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {promoOnly ? (
-        <header style={{ display: 'flex', alignItems: 'center', gap: 24, margin: '12px 20px', height: 112, borderBottom: '4px solid #ea630c', color: '#201913' }}>
-          <img src="/assets/logo-full.png" alt="買取スクエア" style={{ width: 94, height: 94, objectFit: 'contain' }} />
-          <span style={{ fontSize: 50, fontWeight: 900 }}>ポケモンカード プロモ買取価格表</span>
-          <span style={{ marginLeft: 'auto', fontSize: 25, fontWeight: 800 }}>{sectionLabel ?? (products.length > 0 ? `${products.length}商品` : '')}</span>
-        </header>
-      ) : <img
-        src="/assets/single-promo-bg.png"
-        alt=""
-        style={{ position: 'absolute', top: 0, left: 0, width: W, height: H, zIndex: 0 }}
-        crossOrigin="anonymous"
-      />}
-
-      {!promoOnly && products.length > 0 && <div style={{
-        position: 'absolute', left: padX, top: gridTop - 28, zIndex: 3,
-        background: '#dc2626', color: '#fff', padding: '2px 14px',
-        fontSize: 14, fontWeight: 900, letterSpacing: '0.1em',
-        borderRadius: 3, border: '2px solid #111', boxShadow: '2px 2px 0 #111',
-      }}>{sectionLabel ?? label}</div>}
-
-      {/* Singles */}
-      {products.map((product, i) => {
-        const col = i % cols
-        const row = Math.floor(i / cols)
-        const rowSize = Math.min(cols, products.length - row * cols)
-        const rowInset = promoOnly ? (cols - rowSize) * (cellW + gap) / 2 : 0
-        const x = padX + rowInset + col * (cellW + gap)
-        const y = gridTop + row * (cellH + gap)
-        const isHigh = highPriceIds.has(product.id)
-        // Leave space for three lines and size conservatively for full-width characters.
-        const nameLength = [...product.name].length
-        const nameFontSize = promoOnly
-          ? Math.min(22, Math.floor((cellW - 24) / Math.max(1, Math.ceil(nameLength / 3))))
-          : 11
-        return (
-          <div key={product.id} data-product-id={product.id} style={{
-            position: 'absolute', left: x, top: y, width: cellW, height: cellH,
-            background: '#fff', border: '1.5px solid #111', borderRadius: 3,
-            overflow: 'hidden', boxShadow: '1px 1px 0 #111', zIndex: 2,
-            boxSizing: 'border-box',
-          }}>
-            <div style={{ position: 'relative', width: '100%', height: imgH }}>
-              {product.image_url ? (
-                <div style={{ width: '100%', height: `calc(100% - ${nameH}px)`, padding: 4, boxSizing: 'border-box', background: '#fff' }}>
-                  <CardImage src={product.image_url} alt={product.name} frame={promoImageFrame(product)} />
-                </div>
-              ) : (
-                <div style={{ width: '100%', height: '100%', background: 'rgba(0,0,0,0.04)' }} />
-              )}
-              {/* Name overlay */}
-              <div style={{
-                position: 'absolute', bottom: 0, left: 0, right: 0,
-                background: promoOnly ? '#fff' : 'rgba(0,0,0,0.6)', padding: promoOnly ? '5px 8px' : '2px 3px',
-                height: promoOnly ? nameH : undefined, alignContent: promoOnly ? 'center' : undefined,
-                fontSize: nameFontSize, fontWeight: 900, color: promoOnly ? '#201913' : '#fff', textAlign: 'center',
-                lineHeight: promoOnly ? 1.08 : 1.2, overflow: 'hidden',
-                whiteSpace: promoOnly ? 'normal' : 'nowrap', overflowWrap: promoOnly ? 'anywhere' : undefined,
-                textOverflow: 'ellipsis',
-              }}>
-                {product.name}
-              </div>
-              {/* 高額買取 badge */}
-              {isHigh && (
-                <div style={{
-                  position: 'absolute', top: 4, right: 4, width: 44, height: 44,
-                  borderRadius: '50%', background: '#dc2626', border: '3px solid #fff',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  zIndex: 3, boxShadow: '1px 1px 4px rgba(0,0,0,0.3)',
-                }}>
-                  <span style={{ color: '#fff', fontSize: 10, fontWeight: 900, lineHeight: 1.1, textAlign: 'center' }}>高額<br />買取</span>
-                </div>
-              )}
-            </div>
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: '#111', height: priceH, borderRadius: '0 0 2px 2px',
-            }}>
-              <span style={{ color: '#FCD34D', fontSize: priceFontSize, fontWeight: 900, lineHeight: 1 }}>
-                ¥{product.price.toLocaleString('ja-JP')}
-              </span>
-            </div>
-          </div>
-        )
-      })}
-
-      {/* Footer */}
-      <footer style={{
-        position: 'absolute', bottom: 4, left: padX, right: padX, height: footerH,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        fontSize: 13, color: '#111', fontWeight: 700, zIndex: 2,
-      }}>
-        <span>※ 買取価格は状態・在庫状況により変動する場合がございます。※ 美品の価格となります。キズ・白かけ等がある場合は減額となります。</span>
-        <span style={{ fontWeight: 900, whiteSpace: 'nowrap', marginLeft: 20 }}>更新日：{updatedAt}</span>
-      </footer>
-    </div>
-  )
-})
-SinglePromoCanvas.displayName = 'SinglePromoCanvas'
