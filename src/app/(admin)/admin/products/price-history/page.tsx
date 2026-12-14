@@ -43,16 +43,15 @@ type CatalogProduct = Pick<Product, 'id' | 'name' | 'price' | 'category_id' | 's
 type ProductWithRelations = CatalogProduct & { category: Category; subcategory: Subcategory | null }
 
 type BuybackRecord = {
-  product_name: string
+  certs: string[]
   unit_price: number
   inspected_quantity: number
   order_date: string
   order_number: string
 }
 
-type ChartRecord = {
+type ChartRecord = BuybackRecord & {
   label: string
-  unit_price: number
   quantity: number
 }
 
@@ -64,6 +63,7 @@ export default function PriceHistoryPage() {
   const [selectedBuybackProduct, setSelectedBuybackProduct] = useState<string>('')
   const [buybackRecords, setBuybackRecords] = useState<BuybackRecord[]>([])
   const [buybackLoading, setBuybackLoading] = useState(false)
+  const buybackRequest = useRef(0)
   const [loading, setLoading] = useState(true)
   const [catalogReady, setCatalogReady] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -157,24 +157,23 @@ export default function PriceHistoryPage() {
   const pricesReady = isToday || historyReady
   // 商品選択時にその商品の買取データを取得
   async function fetchBuybackData(productName: string) {
+    const request = ++buybackRequest.current
     setSelectedBuybackProduct(productName)
-    if (!productName) {
-      setBuybackRecords([])
-      return
-    }
+    setBuybackRecords([])
     setBuybackLoading(true)
     try {
       // 全件取得（1000件ずつ）
       const PAGE_SIZE = 1000
-      let all: { product_name: string; unit_price: number; quantity: number; inspected_quantity: number | null; order: unknown }[] = []
+      let all: { psa_cert_numbers: string[] | null; unit_price: number; quantity: number; inspected_quantity: number | null; order: unknown }[] = []
       let offset = 0
       let hasMore = true
       while (hasMore) {
         const res = await supabase
           .from('order_items')
-          .select('product_name, unit_price, quantity, inspected_quantity, order:orders(order_number, created_at, status)')
+          .select('psa_cert_numbers, unit_price, quantity, inspected_quantity, order:orders(order_number, created_at, status)')
           .eq('product_name', productName)
           .range(offset, offset + PAGE_SIZE - 1)
+        if (request !== buybackRequest.current) return
         if (res.error) throw res.error
         all = [...all, ...res.data]
         hasMore = res.data.length === PAGE_SIZE
@@ -189,7 +188,7 @@ export default function PriceHistoryPage() {
         const qty = item.inspected_quantity ?? item.quantity
         if (!qty || qty <= 0) continue
         records.push({
-          product_name: item.product_name,
+          certs: (item.psa_cert_numbers ?? []).map(n => n.trim()).filter(Boolean),
           unit_price: item.unit_price,
           inspected_quantity: qty,
           order_date: jstDate(new Date(order.created_at)),
@@ -199,10 +198,11 @@ export default function PriceHistoryPage() {
       records.sort((a, b) => b.order_date.localeCompare(a.order_date))
       setBuybackRecords(records)
     } catch (error) {
+      if (request !== buybackRequest.current) return
       toast.error('買取データの取得に失敗しました')
       console.error(error)
     } finally {
-      setBuybackLoading(false)
+      if (request === buybackRequest.current) setBuybackLoading(false)
     }
   }
 
@@ -344,11 +344,14 @@ export default function PriceHistoryPage() {
         const suggestions = buybackSearch.length >= 1
           ? products.filter((p) => normalizeSearchText(p.name).includes(buybackSearch)).slice(0, 10)
           : []
-        const hasExactMatch = products.some((p) => p.name === selectedBuybackProduct)
+        const match = products.find((p) => p.name === selectedBuybackProduct)
+        const subcategory = subcategories.find(s => s.id === match?.subcategory_id)
+        const showCerts = /psa/.test(buybackSearch) || /psa/i.test(subcategory?.name ?? '') ||
+          buybackRecords.some(r => r.certs.length > 0)
 
         const chartData: ChartRecord[] = buybackRecords.map((r) => ({
+          ...r,
           label: `${r.order_date}  ¥${r.unit_price.toLocaleString()}  ${r.order_number}`,
-          unit_price: r.unit_price,
           quantity: r.inspected_quantity,
         }))
         const totalQty = buybackRecords.reduce((s, r) => s + r.inspected_quantity, 0)
@@ -388,13 +391,20 @@ export default function PriceHistoryPage() {
                   placeholder="商品名を入力して検索..."
                   value={selectedBuybackProduct}
                   onChange={(e) => {
-                    setSelectedBuybackProduct(e.target.value)
+                    const value = e.target.value
+                    if (products.some(p => p.name === value)) {
+                      void fetchBuybackData(value)
+                      return
+                    }
+                    buybackRequest.current++
+                    setBuybackLoading(false)
+                    setSelectedBuybackProduct(value)
                     setBuybackRecords([])
                   }}
                   className="pl-9"
                 />
                 {/* サジェスト */}
-                {suggestions.length > 0 && !hasExactMatch && (
+                {suggestions.length > 0 && !match && (
                   <div className="absolute z-10 mt-1 w-full bg-background border rounded-md shadow-lg max-h-60 overflow-y-auto">
                     {suggestions.map((p) => (
                       <button
@@ -445,7 +455,7 @@ export default function PriceHistoryPage() {
                   </div>
 
                   {/* 棒グラフ: Y軸=日付+単価、バー=数量、棒の右に個数表示 */}
-                  <div style={{ width: '100%', height: Math.max(300, chartData.length * 40) }}>
+                  <div style={{ width: '100%', height: Math.max(300, chartData.length * (showCerts ? 58 : 40) + 60) }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={chartData}
@@ -457,16 +467,33 @@ export default function PriceHistoryPage() {
                         <YAxis
                           type="category"
                           dataKey="label"
-                          width={160}
-                          tick={{ fontSize: 11 }}
+                          width={showCerts ? 184 : 160}
+                          interval={showCerts ? 0 : 'preserveEnd'}
+                          tick={showCerts ? ({ x, y, index }) => {
+                            const row = chartData[index]
+                            const extra = row.certs.length - 1
+                            return (
+                              <text x={x} y={y} textAnchor="end" fontSize={11} fill="currentColor">
+                                <tspan x={x} dy={-11}>{row.order_date}　¥{row.unit_price.toLocaleString()}</tspan>
+                                <tspan x={x} dy={15}>{row.order_number}</tspan>
+                                <tspan x={x} dy={15} fontWeight={600}>
+                                  鑑定番号 {row.certs[0] ?? '未登録'}{extra > 0 && ` ほか${extra}枚`}
+                                </tspan>
+                              </text>
+                            )
+                          } : { fontSize: 11 }}
                         />
                         <RechartsTooltip
                           formatter={(value: number | undefined) => [`${value ?? 0}個`, '数量']}
-                          labelFormatter={(label: unknown) => {
-                            const labelStr = String(label)
-                            const item = chartData.find((d) => d.label === labelStr)
-                            if (!item) return labelStr
-                            return `${labelStr} × ${item.quantity}個 = ¥${(item.unit_price * item.quantity).toLocaleString()}`
+                          labelFormatter={(label, payload) => {
+                            const item: ChartRecord | undefined = payload[0]?.payload
+                            if (!item) return label
+                            return (
+                              <span className="block max-w-xs whitespace-normal">
+                                {item.label} × {item.quantity}個 = ¥{(item.unit_price * item.quantity).toLocaleString()}
+                                {showCerts && <span className="block">PSA鑑定番号　{item.certs.join('、') || '未登録'}</span>}
+                              </span>
+                            )
                           }}
                         />
                         <Bar dataKey="quantity" fill="hsl(220, 70%, 55%)" radius={[0, 4, 4, 0]}>
@@ -482,6 +509,7 @@ export default function PriceHistoryPage() {
                       <TableRow>
                         <TableHead>日付</TableHead>
                         <TableHead>注文番号</TableHead>
+                        {showCerts && <TableHead>PSA鑑定番号</TableHead>}
                         <TableHead className="text-right">買取単価</TableHead>
                         <TableHead className="text-right">数量</TableHead>
                         <TableHead className="text-right">小計</TableHead>
@@ -492,13 +520,22 @@ export default function PriceHistoryPage() {
                         <TableRow key={i}>
                           <TableCell>{r.order_date}</TableCell>
                           <TableCell className="font-mono text-xs">{r.order_number}</TableCell>
+                          {showCerts && (
+                            <TableCell>
+                              <div className="flex max-w-sm flex-wrap gap-x-3 gap-y-1 font-mono text-sm">
+                                {r.certs.length ? r.certs.map((cert, j) => (
+                                  <span key={j} className="select-all">{cert}</span>
+                                )) : <span className="text-muted-foreground">未登録</span>}
+                              </div>
+                            </TableCell>
+                          )}
                           <TableCell className="text-right tabular-nums">¥{r.unit_price.toLocaleString()}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.inspected_quantity}</TableCell>
                           <TableCell className="text-right tabular-nums font-medium">¥{(r.unit_price * r.inspected_quantity).toLocaleString()}</TableCell>
                         </TableRow>
                       ))}
                       <TableRow className="bg-muted/50 font-medium">
-                        <TableCell colSpan={3} className="text-right">合計</TableCell>
+                        <TableCell colSpan={showCerts ? 4 : 3} className="text-right">合計</TableCell>
                         <TableCell className="text-right tabular-nums">{totalQty}個</TableCell>
                         <TableCell className="text-right tabular-nums">¥{totalCost.toLocaleString()}</TableCell>
                       </TableRow>
@@ -507,7 +544,7 @@ export default function PriceHistoryPage() {
                 </>
               )}
 
-              {!buybackLoading && hasExactMatch && buybackRecords.length === 0 && (
+              {!buybackLoading && match && buybackRecords.length === 0 && (
                 <p className="text-center text-muted-foreground py-8">この商品の買取実績はありません</p>
               )}
             </CardContent>
