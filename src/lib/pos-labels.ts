@@ -10,6 +10,8 @@ export interface LabelSize {
 }
 
 export const LABEL_SIZE_PRESETS: { key: string; label: string; size: LabelSize }[] = [
+  // 店舗（山口）の QL-820NWBc に入っているのは DK-1215（幅 29mm のロールで 1 枚の長さ 42mm）。横長に使うので 42 × 29
+  { key: '42x29', label: '42 × 29 mm（ブラザー DK-1215）', size: { width: 42, height: 29 } },
   { key: '62x29', label: '62 × 29 mm（ブラザー DK-1209 など）', size: { width: 62, height: 29 } },
   { key: '50x30', label: '50 × 30 mm', size: { width: 50, height: 30 } },
   { key: '40x30', label: '40 × 30 mm', size: { width: 40, height: 30 } },
