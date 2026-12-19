@@ -26,7 +26,7 @@ const STORAGE_KEY = 'pos-label-size'
  * 在庫ラベルの印刷（docs/pos/design.md 6.2 節）。
  * ブラウザの印刷で出す。用紙サイズは端末ごとに覚える（プリンタの機種が決まったら合わせる）。
  */
-export function LabelsScreen({ items, loadError, selected, q, max }: { items: LabelItem[]; loadError: string | null; selected: boolean; q: string; max: number }) {
+export function LabelsScreen({ items, loadError, selected, q, max, trial = false }: { items: LabelItem[]; loadError: string | null; selected: boolean; q: string; max: number; /** 試し印刷（/label-test）。見本を出すだけで、在庫への戻り先は出さない */ trial?: boolean }) {
   const [size, setSize] = useState<LabelSize>(LABEL_SIZE_PRESETS[0].size)
   const [perUnit, setPerUnit] = useState(false)
   const [showPrice, setShowPrice] = useState(true)
@@ -49,13 +49,15 @@ export function LabelsScreen({ items, loadError, selected, q, max }: { items: La
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4 print:m-0 print:max-w-none print:gap-0 print:p-0">
       <div className="flex flex-wrap items-center gap-3 print:hidden">
-        <Link href="/pos/stock?tab=store" className="flex items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted">
-          <ArrowLeft className="h-4 w-4" />
-          在庫
-        </Link>
-        <h1 className="text-lg font-bold">ラベル印刷</h1>
+        {trial ? null : (
+          <Link href="/pos/stock?tab=store" className="flex items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted">
+            <ArrowLeft className="h-4 w-4" />
+            在庫
+          </Link>
+        )}
+        <h1 className="text-lg font-bold">{trial ? 'ラベルの試し印刷' : 'ラベル印刷'}</h1>
         <span className="text-sm text-muted-foreground">
-          {selected ? '選んだ在庫' : q ? `店頭在庫「${q}」` : '店頭在庫（新しい順）'} {items.length} 件 / ラベル {labels.length} 枚
+          {trial ? `見本のラベル ${labels.length} 枚（実際の在庫ではありません）` : `${selected ? '選んだ在庫' : q ? `店頭在庫「${q}」` : '店頭在庫（新しい順）'} ${items.length} 件 / ラベル ${labels.length} 枚`}
         </span>
         <Button type="button" onClick={() => window.print()} disabled={labels.length === 0} className="ml-auto h-11">
           <Printer className="h-4 w-4" />
@@ -94,7 +96,7 @@ export function LabelsScreen({ items, loadError, selected, q, max }: { items: La
           <input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} className="h-5 w-5" />
           売価を印字する
         </label>
-        <label className="flex h-10 items-center gap-2 text-sm">
+        <label className={trial ? 'hidden' : 'flex h-10 items-center gap-2 text-sm'}>
           <input type="checkbox" checked={perUnit} onChange={(e) => setPerUnit(e.target.checked)} className="h-5 w-5" />
           数量の枚数ぶん印刷する
         </label>
