@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { createAdminLinkCode, saveConditionRanks, saveLineChannel, savePriceBands, saveStoreInfo, unlinkAdminLine } from '@/actions/pos-settings'
+import { createAdminLinkCode, issueKioskLink, revokeKiosk, saveConditionRanks, saveLineChannel, savePriceBands, saveStoreInfo, unlinkAdminLine } from '@/actions/pos-settings'
 import { saveStorePricing } from '@/actions/pos-prices'
 import { ROUND_UNITS, pricingToInput, storeBuyPrice, storeSalePrice, validateStorePricing, type StorePricing } from '@/lib/pos-prices'
 import { formatYen, type ReceiptHeader } from '@/lib/pos-buyback'
@@ -39,6 +39,7 @@ export function SettingsScreen({
   lineChannel,
   checkinUrl,
   adminLineLinked,
+  kioskConfigured,
 }: {
   canEdit: boolean
   header: ReceiptHeader
@@ -56,6 +57,7 @@ export function SettingsScreen({
   lineChannel: { line_channel_id: string; line_channel_secret: string; line_liff_id: string; line_login_channel_id: string }
   checkinUrl: string
   adminLineLinked: boolean
+  kioskConfigured: boolean
 }) {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 p-4">
@@ -66,6 +68,7 @@ export function SettingsScreen({
       <StoreInfoSection canEdit={canEdit} header={header} fallback={fallback} tenantFields={tenantFields} />
       <LineChannelSection canEdit={canEdit} initial={lineChannel} checkinUrl={checkinUrl} />
       <AdminLineApprovalSection canEdit={canEdit} linked={adminLineLinked} channelConfigured={!!lineChannel.line_channel_id} />
+      <KioskSection canEdit={canEdit} configured={kioskConfigured} />
       <PricingSection canEdit={canEdit} initial={pricing} sourceName={priceSourceName} />
       <RanksSection canEdit={canEdit} initial={ranks} />
       <BandsSection canEdit={canEdit} initial={bands} />
@@ -143,6 +146,82 @@ function LineChannelSection({
             <Save className="h-4 w-4" />
             LINE設定を保存
           </Button>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 店頭の受付用の端末（LINE を使わないお客様が本人情報を入力するタブレット）
+// ---------------------------------------------------------------------------
+
+function KioskSection({ canEdit, configured }: { canEdit: boolean; configured: boolean }) {
+  const [pending, startTransition] = useTransition()
+  const [url, setUrl] = useState<string | null>(null)
+  const [on, setOn] = useState(configured)
+
+  function issue() {
+    startTransition(async () => {
+      const res = await issueKioskLink()
+      if (res.error || !res.url) {
+        toast.error(res.error ?? 'リンクを発行できませんでした')
+        return
+      }
+      setUrl(res.url)
+      setOn(true)
+    })
+  }
+
+  function revoke() {
+    startTransition(async () => {
+      const res = await revokeKiosk()
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      setUrl(null)
+      setOn(false)
+      toast.success('受付用の端末の登録を取り消しました')
+    })
+  }
+
+  return (
+    <section className="rounded-xl border bg-card p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="font-bold">受付用の端末</h2>
+        <span className={`rounded-full px-3 py-1 text-xs ${on ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-muted-foreground'}`}>
+          {on ? '登録用のリンクを発行済み' : '未設定'}
+        </span>
+      </div>
+      <p className="mt-2 text-sm text-muted-foreground">
+        LINE を使わないお客様に、店頭のタブレットでお名前・ご住所・ご職業・生年月日を入力してもらうための画面です。
+        POS にはログインしない専用の画面なので、お客様がほかの画面を開くことはありません。入力が終わると受付番号が表示され、「進行中の受付」に出ます。
+      </p>
+      {canEdit ? (
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={issue} disabled={pending} className="h-11">
+              {on ? '登録用のリンクを発行し直す' : '登録用のリンクを発行する'}
+            </Button>
+            {on ? (
+              <Button type="button" variant="outline" onClick={revoke} disabled={pending} className="h-11">
+                登録を取り消す
+              </Button>
+            ) : null}
+          </div>
+          {on && !url ? <p className="text-xs text-muted-foreground">発行し直すと、前に登録した端末は使えなくなります。端末を増やすときは、発行し直したリンクをすべての端末で開いてください。</p> : null}
+          {url ? (
+            <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+              <p className="font-medium">受付に使うタブレットで、次のリンクを 1 回開いてください。</p>
+              <p className="break-all rounded bg-white p-2 font-mono text-xs">{url}</p>
+              <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+                <li>このリンクは、いまこの画面にしか表示されません。画面を離れる前に端末で開いてください。</li>
+                <li>開いたあとは「買取の受付」の画面になります。ホーム画面に追加しておくと、次から 1 回押すだけで開けます。</li>
+                <li>リンクを知っている人は受付を作れてしまうので、お客様の目に触れる場所に貼らないでください。</li>
+              </ul>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>

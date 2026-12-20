@@ -145,7 +145,7 @@ export function IntakeScreen({
   useEffect(() => {
     if (!printerAddress) return
     for (const o of intakes) {
-      if (!o.line_checkin || o.ticket_printed_at || autoPrintedRef.current.has(o.id)) continue
+      if (!(o.line_checkin || o.kiosk_checkin) || o.ticket_printed_at || autoPrintedRef.current.has(o.id)) continue
       autoPrintedRef.current.add(o.id)
       void (async () => {
         const res = await sendIntakeTicket(printerAddress, {
@@ -437,7 +437,10 @@ export function IntakeScreen({
                       LINE
                     </span>
                   ) : null}
-                  {o.line_checkin && printerAddress ? (
+                  {o.kiosk_checkin ? (
+                    <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs text-orange-800">受付端末</span>
+                  ) : null}
+                  {(o.line_checkin || o.kiosk_checkin) && printerAddress ? (
                     <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                       {o.ticket_printed_at ? '受付票 印刷済み' : '受付票 印刷中…'}
                     </span>

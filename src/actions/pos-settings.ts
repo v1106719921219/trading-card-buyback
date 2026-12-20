@@ -17,6 +17,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
 import { signAdminLinkToken } from '@/lib/line-store'
+import { hashKioskKey, newKioskKey } from '@/lib/pos-kiosk'
 import {
   safeValidateConditionRanks,
   safeValidatePriceBands,
@@ -37,6 +38,44 @@ const SETTINGS_PATHS = ['/pos/settings', '/pos/standby', '/pos/buy']
 
 function revalidateSettings() {
   for (const p of SETTINGS_PATHS) revalidatePath(p)
+}
+
+// ---------------------------------------------------------------------------
+// 店頭の受付用の端末（お客様が本人情報を入力するタブレット）
+// ---------------------------------------------------------------------------
+
+/**
+ * 受付用の端末を登録するリンクを発行する。合言葉はこの 1 回だけ返し、DB にはハッシュだけを置く。
+ * 発行し直すと、前に登録した端末は使えなくなる（端末をなくしたとき・入れ替えるときに使う）。
+ */
+export async function issueKioskLink(): Promise<ActionResult<{ url: string }>> {
+  const { user, tenant, error } = await requirePosUser(['admin'])
+  if (error || !user) return { error }
+  const key = newKioskKey()
+  const admin = createAdminClient()
+  const { error: updErr } = await admin.from('tenants').update({ kiosk_token_hash: hashKioskKey(key) }).eq('id', tenant.id).eq('mode', 'store')
+  if (updErr) return { error: sanitizeError(updErr) }
+  await admin.from('security_audit_events').insert({
+    tenant_id: tenant.id, actor_id: user.id, action: 'store_settings_updated', record_id: tenant.id,
+    details: { section: 'kiosk', configured: true },
+  })
+  revalidateSettings()
+  return { url: `https://${tenant.slug}.kaitorisquare.com/kiosk/register?key=${key}` }
+}
+
+/** 受付用の端末の登録を取り消す（登録済みの端末は受付の画面を開けなくなる） */
+export async function revokeKiosk(): Promise<ActionResult> {
+  const { user, tenant, error } = await requirePosUser(['admin'])
+  if (error || !user) return { error }
+  const admin = createAdminClient()
+  const { error: updErr } = await admin.from('tenants').update({ kiosk_token_hash: null }).eq('id', tenant.id).eq('mode', 'store')
+  if (updErr) return { error: sanitizeError(updErr) }
+  await admin.from('security_audit_events').insert({
+    tenant_id: tenant.id, actor_id: user.id, action: 'store_settings_updated', record_id: tenant.id,
+    details: { section: 'kiosk', configured: false },
+  })
+  revalidateSettings()
+  return { ok: true }
 }
 
 // ---------------------------------------------------------------------------
