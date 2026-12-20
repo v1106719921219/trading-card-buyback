@@ -952,7 +952,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                             )}
                           </div>
                           <div className="flex-1">
-                            <p className="font-medium">{office.address?.trimStart().startsWith('千葉県') ? '千葉店' : office.address.match(/^.+?[都道府県]/)?.[0] ?? office.name}</p>
+                            <p className="font-medium">{office.address?.trimStart().startsWith('千葉県') ? '千葉' : office.address.match(/^.+?[都道府県]/)?.[0] ?? office.name}</p>
                             {!walkIn && office.id===selectedOfficeId && office.address?.trimStart().startsWith('千葉県') && <p role="note" className="mt-2 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm font-bold text-red-800">{chibaNotice}</p>}
                           </div>
                         </div>

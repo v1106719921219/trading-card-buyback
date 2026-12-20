@@ -58,8 +58,8 @@ assert.equal(logic.remap(selected,[...chibaProducts,chibaProducts[0]],true),null
 assert.equal(logic.remap(selected,[],true),null)
 assert.equal(logic.selection(products.map(p=>[p.id,1,p.price]),products).length,301)
 const id=randomUUID()
-assert.doesNotMatch(links.approvalText(id,'tokyo',selected),/千葉店|ヤマト/)
-assert.doesNotMatch(links.approvalText(id,'yamaguchi',selected),/千葉店|ヤマト/)
+assert.doesNotMatch(links.approvalText(id,'tokyo',selected),/千葉|ヤマト/)
+assert.doesNotMatch(links.approvalText(id,'yamaguchi',selected),/千葉|ヤマト/)
 const customer='U'+'b'.repeat(32)
 async function mainTest(){
  const request=new Request('https://example.invalid/api/public/line-estimate',{method:'POST',headers:{host:'example.invalid',origin:'https://example.invalid','content-type':'application/json'},body:JSON.stringify(cart)})
@@ -105,7 +105,9 @@ async function mainTest(){
  assert.deepEqual(pushes[0],pushes[1])
  assert.equal(pushes[0].body.to,customer)
  const msg=pushes[1].body.messages[0].text
- assert.match(msg,/千葉店[\s\S]*必ずヤマト運輸/)
+ assert.equal(logic.branches.chiba.name,'千葉')
+ assert.doesNotMatch(msg,/千葉店/)
+ assert.match(msg,/発送先　千葉\n買取・振込は千葉が担当します。[\s\S]*必ずヤマト運輸/)
  const url=new URL(msg.split('\n').find(l=>l.startsWith('https://')))
  assert(url.href.length<=1950&&!url.href.includes(customer))
  const data=await links.prefill(logic.chiba,url.searchParams.get('office_id'),url.searchParams.get('ks_prefill'))

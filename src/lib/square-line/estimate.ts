@@ -3,7 +3,7 @@ export const chiba = '8649ca8a-4393-4510-839f-3c08ead6ae21'
 export const branches = {
   tokyo: { name:'東京', region:'東京都', office:'a6247c88-df33-45f5-9c61-e9ccec79b720' },
   yamaguchi: { name:'山口', region:'山口県', office:'2b191f95-c34c-4249-a84f-98548ccf8a1f' },
-  chiba: { name:'千葉店', region:'千葉県', office:'dbcba9eb-69d6-4376-8f20-585034ac5a6a' },
+  chiba: { name:'千葉', region:'千葉県', office:'dbcba9eb-69d6-4376-8f20-585034ac5a6a' },
 } as const
 export type Branch = keyof typeof branches
 export const notice = '⚠️ 注意　必ずヤマト運輸で発送してください。日本郵便・佐川急便では届きません。'
