@@ -58,7 +58,7 @@ const sections = ['pickup', ...departments, 'all'] as const
 
 export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }: {initialSection?: Section; showPromoArt?: boolean}) {
 
-  const { products, categories, preview, setPreview, failed, retry, loading, checkedAt } = usePublicCatalog()
+  const { products, categories, preview, setPreview, failed, retry, loading } = usePublicCatalog()
   const [search, setSearch] = useState('')
   const [cat, setCat] = useState('all')
   const [section, setSection] = useState<Section>(initialSection)
@@ -158,10 +158,7 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
   return <div className="min-h-screen bg-white text-zinc-900">
     <Header />
     <main className="mx-auto max-w-6xl px-4 pt-5 pb-12 sm:px-5 sm:pt-8">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-black tracking-tight sm:text-3xl">買取価格を探す<span className="text-orange-500">.</span></h1>
-        {checkedAt && <span className="text-[11px] text-zinc-600 sm:text-xs">{checkedAt} 確認・毎分更新</span>}
-      </div>
+      <h1 className="text-2xl font-black tracking-tight sm:text-3xl">買取価格を探す<span className="text-orange-500">.</span></h1>
       <p className="mt-2 text-sm leading-relaxed">商品を見積に追加し、数量を確認して公式LINEへお送りください。</p>
       <div className="mt-5 flex flex-wrap gap-2">
         <div className="relative min-w-48 flex-1">

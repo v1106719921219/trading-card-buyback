@@ -27,7 +27,6 @@ export function usePublicCatalog() {
   const [preview, setPreview] = useState<ProductItem | null>(null)
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [checkedAt, setCheckedAt] = useState('')
 
   useEffect(() => {
     let active = true
@@ -47,14 +46,12 @@ export function usePublicCatalog() {
         setSubcategories(data.subcategories)
         setProducts(current)
         setPreview(previous => previous ? current.find(p => p.id === previous.id) ?? null : null)
-        setCheckedAt(new Date(data.checked_at ?? Date.now()).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo' }))
         setFailed(false)
       } catch {
         if (!active) return
         setFailed(true)
         setProducts([])
         setPreview(null)
-        setCheckedAt('')
       } finally {
         window.clearTimeout(timeout)
         request = null
@@ -73,6 +70,6 @@ export function usePublicCatalog() {
     }
   }, [revision])
 
-  return { categories, subcategories, products, loading, preview, setPreview, checkedAt, failed,
+  return { categories, subcategories, products, loading, preview, setPreview, failed,
     retry: () => { setLoading(true); setRevision(n => n + 1) } }
 }
