@@ -591,6 +591,8 @@ export interface OpenIntake {
   item_count: number
   /** LINEのチェックインから作られた受付か（受付票がまだ印刷されていない可能性が高い） */
   line_checkin: boolean
+  /** 店頭の受付用の端末でお客様が入力して作った受付か（LINE と同じく、受付票を自動で印刷する） */
+  kiosk_checkin: boolean
   /** 受付票を自動印刷済みか（LINEチェックインの受付を、受付画面を開いているiPadが自動で印刷したときに記録する） */
   ticket_printed_at: string | null
 }
@@ -601,7 +603,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
   const db = await createClient()
   const { data, error: dbError } = await db
     .from('orders')
-    .select('id, order_number, status, customer_name, intake_count, intake_kind, total_amount, created_at, line_push_user_id, ticket_printed_at, order_items(quantity)')
+    .select('id, order_number, status, customer_name, intake_count, intake_kind, total_amount, created_at, line_push_user_id, checkin_source, ticket_printed_at, order_items(quantity)')
     .eq('tenant_id', user.tenant_id)
     .eq('channel', 'store')
     .in('status', ['申込', '検品完了'])
@@ -621,6 +623,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
       created_at: o.created_at,
       item_count: ((o.order_items ?? []) as { quantity: number }[]).reduce((s, i) => s + i.quantity, 0),
       line_checkin: !!o.line_push_user_id,
+      kiosk_checkin: o.checkin_source === 'kiosk',
       ticket_printed_at: o.ticket_printed_at,
     }))
   return { intakes }

@@ -49,6 +49,7 @@ export default async function PosSettingsPage() {
       }}
       checkinUrl={`https://${tenant.slug}.kaitorisquare.com/checkin`}
       adminLineLinked={!!tenant.line_admin_user_id}
+      kioskConfigured={!!tenant.kiosk_token_hash}
     />
   )
 }

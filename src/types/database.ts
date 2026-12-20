@@ -131,6 +131,8 @@ export interface Order {
   line_push_user_id: string | null
   // LINEチェックインの受付票を、POS側が自動印刷済みか（docs/pos/design.md 6.3 節）
   ticket_printed_at?: string | null
+  /** お客様が自分で入力して作った受付の入口。kiosk: 店頭の受付用の端末 */
+  checkin_source?: 'kiosk' | null
   // 高額取引の遠隔承認（docs/pos/design.md 2.3 節・11 章。店舗POS専用）
   high_value_approval_status?: 'pending' | 'approved' | null
   high_value_approval_requested_at?: string | null

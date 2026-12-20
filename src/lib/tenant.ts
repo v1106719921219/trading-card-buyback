@@ -38,6 +38,8 @@ export interface Tenant {
   line_login_channel_id?: string | null
   // 高額承認の通知先（管理者個人のLINE userId）
   line_admin_user_id?: string | null
+  // 店頭の受付用の端末を登録する合言葉の SHA-256（src/lib/pos-kiosk.ts）
+  kiosk_token_hash?: string | null
 }
 
 /**
