@@ -19,6 +19,7 @@ export function parseRows(input: string, products: ProductItem[]): BulkRow[] {
     if (box) variants.push(name+'BOX', 'BOX'+name)
     return { id:p.id, names:variants.map(norm), box, search:norm(itemLabel(p)) }
   })
+  const titles = new Set(catalog.flatMap(p=>p.names))
   return input.normalize('NFKC').replace(/(\d),(?=\d{3}(?:箱|枚|個|点|BOX|\s|$))/gi,'$1')
     .replace(/(\d+\s*(?:箱|枚|個|点|BOX))\s+(?=[^\d\s])/gi,'$1\n')
     .split(/[\n、,;]+/).map(s=>s.trim().replace(/^[・●▪-]\s*/, '')).filter(Boolean)
@@ -28,9 +29,11 @@ export function parseRows(input: string, products: ProductItem[]): BulkRow[] {
       const match = line.length<=160 && line.match(/^(.*?)(?:\s*[×*✕:=]\s*|\s+[xX]\s*|\s+|(?=\d+\s*(?:箱|枚|個|点|BOX)$))(\d+)\s*(箱|枚|個|点|BOX)?$/i)
       const name = (match ? match[1] : line).trim().replace(/を$/, '').trim()
       const unit = match ? match[3] || '' : ''
-      const bad = !name || /[.\-+×*:/]$|(?:\d+\s*(?:箱|枚|個|点)|円|¥|@|https?:|\d{7,})/i.test(name)
-      const qty = match && !bad ? Number(match[2]) : 0
       const raw = norm(name)
+      // Counts inside a published title describe the contents of a set, not the customer's quantity.
+      const extraCount = /\d+\s*(?:箱|枚|個|点)/.test(name) && !titles.has(raw)
+      const bad = !name || extraCount || /[.\-+×*:/]$|円|¥|@|https?:|\d{7,}/i.test(name)
+      const qty = match && !bad ? Number(match[2]) : 0
       const terms = name.split(/\s+/).map(norm).filter(Boolean)
       if(!qty || qty>9999) return {source,name,qty,ids:[],id:''}
       const hits = catalog.filter(p=> (!/箱|box/i.test(unit) || p.box) && (unit!=='枚'||!p.box) &&

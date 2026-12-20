@@ -30,6 +30,12 @@ assert.equal(read('ミュウex SAR 347/190 1枚')[0].ids.length,2)
 assert.equal(read('ミュウex SAR 348/190 1枚')[0].ids.length,0)
 assert.equal(sum('PSA10 ミュウex SAR 1枚').total,70000)
 for(const bad of ['蒼空ストリーム -2箱','蒼空ストリーム 0','蒼空ストリーム 1.5箱','蒼空ストリーム','蒼空ストリーム 10000','ミュウex SAR 1枚','蒼空ストリーム 1枚','PSA10 ミュウex SAR 2枚','未登録 1箱','イーブイヒーローズ 1箱\n不明 2箱']) assert(sum(bad).error,bad)
+for (const name of ['30th CELEBRATION カードセット（全9種・プロモカード27枚のみ）','ニャース 192/SV-P 他3枚同封（未開封）']) {
+ const bundle=[{...products[0],name,subcategory:{name:'プロモカード'},price:3100}]
+ const result=combineRows(parseRows(name+' ×2',bundle),bundle,{})
+ assert.equal(result.total,6200)
+ assert.equal(result.count,2)
+}
 const row=read('蒼空ストリーム 1箱')
 assert(combineRows(row,products.slice(1),{}).error)
 assert.equal(combineRows(row,[{...products[0],price:1}],{}).total,1)
