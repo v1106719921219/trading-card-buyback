@@ -1,6 +1,7 @@
 import 'server-only'
 import { suppressTracing } from '@sentry/nextjs'
 import { getChannelAccessToken, getLineProfile } from '@/lib/line'
+import { detailRows, itemCount, receiptText } from './receipt'
 import { amount, reference, yen, type Item } from './estimate'
 
 const approvals = 'https://kaitorisquare.com/admin/orders#line-estimates'
@@ -25,20 +26,36 @@ export async function notifyPendingEstimate(id: string, uid: string, items: Item
   const ref = reference(id)
   try {
     const name = await displayName(uid)
-    const count = items.reduce((total, item) => total + item.qty, 0)
-    const content = [
+    const header = [
       '🟠 **LINE査定｜承認待ち**',
       'LINE名　`' + name + '`',
       '受付番号　**' + ref + '**',
-      '商品　' + items.length + '種類・計' + count + '点',
+      '商品　' + itemCount(items),
       '買取予定額　**' + yen(amount(items)) + '**',
       '[承認画面を開く](<' + approvals + '>)',
     ].join('\n')
-    const body = JSON.stringify({ content, allowed_mentions: { parse: [] } })
+    const rows = detailRows(items).map(row => row.replaceAll('`', '｀').replaceAll('@', '＠'))
+    const details = (lines: string[]) => header + '\n```\n' + lines.join('\n') + '\n```'
+    let content = details(rows)
+    const attach = content.length > 1950
+    if (attach) {
+      const preview = rows.slice(0, 5)
+      while (preview.length && details(preview).length > 1750) preview.pop()
+      content = (preview.length ? details(preview) : header) + '\n全' + items.length + '種類の明細は添付ファイルをご確認ください。'
+    }
+    const payload = JSON.stringify({ content, allowed_mentions: { parse: [] } })
+    // One post per receipt, including a complete plain text file for large carts.
+    const requestBody = () => {
+      if (!attach) return { body: payload, headers: { 'Content-Type': 'application/json' } }
+      const body = new FormData()
+      body.set('payload_json', payload)
+      body.set('files[0]', new Blob([receiptText(id, items)], { type: 'text/plain;charset=utf-8' }), 'estimate-' + ref + '.txt')
+      return { body }
+    }
     // The URL contains a credential. Never log it or the Discord response body.
     const post = () => suppressTracing(() => fetch(hook + '?wait=true', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error',
-      signal: AbortSignal.timeout(5000), body,
+      method: 'POST', ...requestBody(), redirect: 'error',
+      signal: AbortSignal.timeout(5000),
     }))
     let result = await post()
     // Retry only a confirmed rate limit, never an ambiguous delivery.

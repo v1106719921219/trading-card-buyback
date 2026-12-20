@@ -2,10 +2,11 @@ import {encryptSecret} from '@/lib/signed-payload'
 import 'server-only'
 import {createAdminClient,createChibaAdminClient} from '@/lib/supabase/admin'
 import {publicPriceCatalog} from '@/lib/public-price-catalog'
-import {sendTextMessage} from '@/lib/line'
+import {requestText,replyTexts} from './receipt'
+import {replyMessage,sendTextMessage} from '@/lib/line'
 import {notifyPendingEstimate} from './discord'
 import {getTenant} from '@/lib/tenant'
-import {quadra,chiba,branches,remap,summary,reference,codePattern,type Item,type Branch} from './estimate'
+import {quadra,chiba,branches,remap,summary,codePattern,type Item,type Branch} from './estimate'
 
 export const since=(hours:number)=>new Date(Date.now()-hours*3600000).toISOString()
 export async function available(){
@@ -17,13 +18,17 @@ export const sessions=()=>createAdminClient().from('line_sessions')
 // Prefix keeps drafts and approvals isolated from legacy conversations keyed by a real LINE user ID.
 export async function acceptEstimate(event:{source:{type:string;userId:string};mode:string;replyToken:string;message:{text:string}},tenant:string){
   // Accept unexpired QR codes and LINE drafts issued with the previous label.
-  const text=event.message.text.trim().replace('種類　概算合計 ','種類　買取予定額 ')
+  const text=event.message.text.trim().replace(/\r\n/g,'\n')
   const m=codePattern.exec(text)
   if(!m||tenant!==quadra||event.mode!=='active'||event.source?.type!=='user'||!event.replyToken||
     !/^U[a-f0-9]{32}$/i.test(event.source.userId)||process.env.LINE_CHANNEL_ID!=='2000740043'||process.env.DISABLE_LINE_ESTIMATES==='true')return false
   const key='ks:'+m[1]
   const {data,error}=await sessions().select('id,parsed_items,state').eq('tenant_id',tenant).eq('line_user_id',key).gt('created_at',since(1)).maybeSingle()
-  if(error||!data||data.state!=='ks_draft'||summary(data.parsed_items)!==m[2]){
+  const legacy=m[1].length===32
+  const valid=data && data.state==='ks_draft' && (legacy
+    ? text.replace('種類　概算合計 ','種類　買取予定額 ')==='査定申込\n見積番号 '+m[1]+'\n'+summary(data.parsed_items)
+    : text===requestText(m[1],data.parsed_items))
+  if(error||!data||!valid){
     await sendTextMessage(event.replyToken,'この見積番号は受付済み、期限切れ、または内容が異なります。受付済みの方は再送せず、スタッフの案内をお待ちください。')
     return true
   }
@@ -31,9 +36,12 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
     .eq('id',data.id).eq('tenant_id',tenant).eq('state','ks_draft').eq('line_user_id',key).select('id').maybeSingle()
   // Only the request that won the draft → pending transition may notify staff.
   try {
-    await sendTextMessage(event.replyToken,locked?
-      '【買取スクエア】査定のご依頼を受け付けました。\n受付番号 '+reference(data.id)+'\n'+m[2]+'\n\n買取価格と受付はまだ確定していません。スタッフが内容を確認し、このLINEでご案内します。承認後の申込手続きが完了するまで発送はお待ちください。':
-      '受付を確認できませんでした。このトークでスタッフにお問い合わせください。')
+    if(locked){
+      const texts=replyTexts(data.id,data.parsed_items)
+      await replyMessage(event.replyToken,texts.map(text=>({type:'text',text})))
+    }else{
+      await sendTextMessage(event.replyToken,'受付を確認できませんでした。このトークでスタッフにお問い合わせください。')
+    }
   } finally {
     if(locked)await notifyPendingEstimate(data.id,event.source.userId,data.parsed_items)
   }

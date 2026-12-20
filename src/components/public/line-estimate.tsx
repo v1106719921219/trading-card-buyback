@@ -172,7 +172,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
           </ul>
           {blocked ? <p role="alert">受付状況と数量をご確認ください。</p> : <>
             <p className="flex justify-between border-t pt-4 font-bold">買取予定額<span className="text-xl">{yen(total)}</span></p>
-            <p className="text-sm leading-relaxed">公式LINEに見積番号・種類数・買取予定額が入ります。内容を変えずに1時間以内に「送信」を押してください。</p>
+            <p className="text-sm leading-relaxed">公式LINEに見積番号・商品明細・買取予定額が入ります。内容を変えずに1時間以内に「送信」を押してください。明細が長い場合も、受付後の返信で全商品を確認できます。</p>
             <p className="text-sm">まだ買取は確定しません。スタッフからご案内する申込手続きが完了するまで、発送はお待ちください。</p>
             {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
             <SubmitButtons busy={busy} prepare={prepare} />

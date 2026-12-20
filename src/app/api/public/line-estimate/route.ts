@@ -1,8 +1,9 @@
+import {requestText} from '@/lib/square-line/receipt'
 import {randomUUID} from 'node:crypto'
 import {createAdminClient} from '@/lib/supabase/admin'
 import {limitPublicRequest} from '@/lib/shared-rate-limit'
 import {publicPriceCatalog} from '@/lib/public-price-catalog'
-import {quadra,selection,summary} from '@/lib/square-line/estimate'
+import {quadra,selection,reference} from '@/lib/square-line/estimate'
 import {available,sessions,since} from '@/lib/square-line/inbox'
 
 export async function GET(){
@@ -19,12 +20,20 @@ export async function POST(req:Request){
   const items=catalog&&selection(cart,catalog.products)
   if(!items)return new Response(null,{status:409})
   // Store only the requested products. No customer identifiers before the customer sends the message.
-  const key=randomUUID().replaceAll('-','')
-  const {error}=await sessions().insert({tenant_id:quadra,line_user_id:'ks:'+key,state:'ks_draft',parsed_items:items})
-  if(error)return new Response(null,{status:503})
+  // Use the same short reference as staff and LINE. The tenant/key uniqueness constraint
+  // arbitrates collisions, including concurrent requests. Never overwrite a previous draft.
+  let key=''
+  for(let attempt=0;attempt<4;attempt++){
+    const id=randomUUID()
+    const code=reference(id)
+    const {error}=await sessions().insert({id,tenant_id:quadra,line_user_id:'ks:'+code,state:'ks_draft',parsed_items:items})
+    if(!error){key=code;break}
+    if(error.code!=='23505')break
+  }
+  if(!key)return new Response(null,{status:503})
   await Promise.all([
     sessions().delete().eq('tenant_id',quadra).eq('state','ks_draft').like('line_user_id','ks:%').lt('created_at',since(1)),
     sessions().delete().eq('tenant_id',quadra).like('line_user_id','ks:%').lt('updated_at',since(48)),
   ])
-  return Response.json({text:'査定申込\n見積番号 '+key+'\n'+summary(items)},{headers:{'Cache-Control':'no-store'}})
+  return Response.json({text:requestText(key,items)},{headers:{'Cache-Control':'no-store'}})
 }

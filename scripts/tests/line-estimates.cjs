@@ -7,6 +7,7 @@ env.VERCEL_ENV='production'
 env.DISCORD_LINE_ESTIMATE_WEBHOOK_URL=hook
 let notices=[],discordStatus=200,displayName=' テスト利用者 🌸 '
 let profileCalls=0, profileError=false
+let collisions=1
 let staff=null, inbox=[], replies=[], pushes=[],fail=false
 function table(name){
   assert(['line_sessions','offices'].includes(name))
@@ -17,7 +18,7 @@ function table(name){
     lt(k,v){conditions.push(r=>r[k]<v);return query},like(k,v){conditions.push(r=>r[k].startsWith(v.slice(0,-1)));return query},
     in(k,values){conditions.push(r=>values.includes(r[k]));return query},order(){return query},limit(){return query},
     update(value){patch=value;return query},delete(){del=true;return query},
-    insert(data){inbox.push({...data,id:randomUUID(),created_at:new Date().toISOString()});return {error:null}},
+    insert(data){if(collisions>0){collisions--;return {error:{code:"23505"}}}inbox.push({id:randomUUID(),...data,created_at:new Date().toISOString()});return {error:null}},
     single(){return {data:{address:'千葉県見本',postal_code:'000',phone:'000'}}},
     async maybeSingle(){const x=await query;return {data:x.data[0]??null}},
     then(done){const hit=inbox.filter(r=>conditions.every(f=>f(r)));if(del)inbox=inbox.filter(r=>!hit.includes(r));if(patch)hit.forEach(r=>Object.assign(r,patch));done({data:structuredClone(hit)})}
@@ -35,7 +36,7 @@ const fixtures={
     assert.equal(options.token,'mock')
     if(profileError)throw Error('profile unavailable')
     return {displayName,pictureUrl:'not-for-browser'}
-  },sendTextMessage:async(t,m)=>replies.push(m)},
+  },replyMessage:async(t,m)=>replies.push(...m.map(x=>x.text)),sendTextMessage:async(t,m)=>replies.push(m)},
  '@/lib/public-price-catalog':{publicPriceCatalog:async client=>({products:client===main?products:chibaProducts})},
  '@/lib/shared-rate-limit':{limitPublicRequest:async()=>true}
 }
@@ -46,7 +47,9 @@ function load(name){
  const out={}
  new Function('exports','require','process','fetch',source)(out,key=>load(key.replace(/^\.\//,'@/lib/square-line/')),{env},async(url,req)=>{
    if(url===hook+'?wait=true'){
-     notices.push({body:JSON.parse(req.body),method:req.method,redirect:req.redirect})
+     const multipart=req.body instanceof FormData
+     const file=multipart?await req.body.get('files[0]').text():null
+     notices.push({body:JSON.parse(multipart?req.body.get('payload_json'):req.body),file,method:req.method,redirect:req.redirect})
      return new Response(null,{status:discordStatus})
    }
    assert.equal(url,'https://api.line.me/v2/bot/message/push')
@@ -75,7 +78,13 @@ async function mainTest(){
  const draft=await entry.POST(request.clone())
  assert.equal(draft.status,200)
  const {text}=await draft.json()
- assert.match(text,/60種類　買取予定額 27,540円$/)
+ const code=logic.reference(inbox[0].id)
+ assert.equal(collisions,0)
+ assert.match(text,/^査定申込\n見積番号 [A-F0-9]{8}\n/)
+ assert(text.includes(code))
+ assert.match(text,/60種類・計120点\n買取予定額 27,540円$/)
+ assert(text.includes('全明細は受付後に返信'))
+ assert(encodeURIComponent(text).length<=1350)
  const event={mode:'active',source:{type:'user',userId:customer},message:{text},replyToken:'mock'}
  for(const value of ['質問','連携 abc','見積番号 123','査定申込']){
    assert.equal(await handler.acceptEstimate({...event,message:{text:value}},logic.quadra),false)
@@ -89,7 +98,14 @@ async function mainTest(){
  assert.equal(notice.method,'POST')
  assert.equal(notice.redirect,'error')
  assert.deepEqual(notice.body.allowed_mentions,{parse:[]})
- assert(notice.body.content.includes(logic.reference(inbox[0].id)))
+ assert(notice.body.content.includes(code))
+ assert(replies[0].includes(code))
+ assert(notice.file.includes(code))
+ for(const item of selected){
+   const details=item.name+' M1'
+   assert(notice.file.includes(details))
+   assert(replies[0].includes(details))
+ }
  assert.match(notice.body.content,/LINE名　`テスト利用者 🌸`/)
  assert.match(notice.body.content,/60種類・計120点/)
  assert(notice.body.content.includes('27,540円'))
@@ -102,7 +118,7 @@ async function mainTest(){
  profileCalls=0
  console.log('PASS pending-only Discord notification, LINE name, total, staff link and duplicate prevention')
  assert.match(replies[0],/まだ確定していません/)
- assert.match(replies[0],/60種類　買取予定額 27,540円/)
+ assert.match(replies[0],/60種類・計120点\n買取予定額 27,540円/)
  assert(!JSON.stringify(inbox).includes(customer))
  assert.equal(await actions.getEstimates(),null)
  staff={id:'staff',tenant_id:logic.chiba}
@@ -142,7 +158,9 @@ async function mainTest(){
  assert((await actions.decideEstimate(ref,'chiba')).error)
  assert.equal(pushes.length,2)
  assert.equal((await actions.getEstimates()).length,0)
- const old=(await (await entry.POST(request.clone())).json()).text.replace('買取予定額','概算合計')
+ const legacyCode=randomUUID().replaceAll('-','')
+ table('line_sessions').insert({tenant_id:logic.quadra,line_user_id:'ks:'+legacyCode,state:'ks_draft',parsed_items:selected})
+ const old='査定申込\n見積番号 '+legacyCode+'\n60種類　概算合計 27,540円'
  await handler.acceptEstimate({...event,message:{text:old.replace('27,540円','27,541円')}},logic.quadra)
  assert.match(replies.at(-1),/内容が異なります/)
  assert.equal(notices.length,1)
@@ -161,7 +179,7 @@ async function mainTest(){
  assert(!JSON.stringify(errors).includes(hook))
  profileError=false
  discordStatus=200
- assert.match(replies.at(-1),/60種類　買取予定額 27,540円/)
+ assert.match(replies.at(-1),/60種類・計120点\n買取予定額 27,540円/)
  assert.doesNotMatch(replies.at(-1),/概算/)
  assert.equal((await actions.getEstimates()).length,1)
  const notify=load('@/lib/square-line/discord').notifyPendingEstimate
@@ -176,11 +194,45 @@ async function mainTest(){
  await notify(id,customer,selected)
  assert.equal(notices.length,3)
  assert(!notices[2].body.content.includes('@'))
- assert.equal(notices[2].body.content.split('\n').length,6)
+ assert.equal(notices[2].body.content.split('\n')[1],'LINE名　`｀ ＠everyone <＠123>`')
  console.log('PASS Discord isolation, safe name formatting and continued intake on notification failure')
- const concurrent={...event,message:await (await entry.POST(request)).json()}
+ const small=await entry.POST(new Request(request,{body:JSON.stringify(cart.slice(0,3))}))
+ const concurrent={...event,message:await small.json()}
+ const short=logic.reference(inbox.at(-1).id)
+ assert(concurrent.message.text.includes('見積番号 '+short))
+ assert(!concurrent.message.text.includes('ほか'))
+ const lines=['商品0 M1\n200円 × 2点 ＝ 400円','商品1 M1\n201円 × 2点 ＝ 402円','商品2 M1\n202円 × 2点 ＝ 404円']
+ await handler.acceptEstimate({...event,message:{text:concurrent.message.text.replace('商品0','商品X')}},logic.quadra)
+ assert.match(replies.at(-1),/内容が異なります/)
+ assert.equal(notices.length,3)
+ assert.equal(inbox.at(-1).state,'ks_draft')
  await Promise.all([handler.acceptEstimate(concurrent,logic.quadra),handler.acceptEstimate(concurrent,logic.quadra)])
  assert.equal(notices.length,4)
+ assert.equal(notices[3].file,null)
+ for(const body of [concurrent.message.text,notices[3].body.content,replies.find(x=>x.includes(short))]){
+   for(const line of lines)assert(body.includes(line))
+   assert(body.includes(short)&&body.includes('1,206円')&&body.includes('3種類・計6点'))
+ }
+ const details=load('@/lib/square-line/receipt')
+ const all=logic.selection(products.map(p=>[p.id,2,p.price]),products)
+ const pages=details.replyTexts(id,all)
+ assert(pages.length>1 && pages.length<=5 && pages.every(x=>x.length<5000))
+ assert(details.detailRows(all).every(x=>pages.join('\n').includes(x)))
+ const huge=Array.from({length:500},(_,i)=>({...all[0],name:'長い商品名'.repeat(20)+i}))
+ const largeId=randomUUID()
+ const result=details.replyTexts(largeId,huge)
+ const receipt=load('@/app/api/public/line-estimate/receipt/route')
+ const urlLarge=result[0].split('\n').at(-1)
+ assert.match(urlLarge,/^https:\/\/kaitorisquare.com\/api\/public\/line-estimate\/receipt\?t=/)
+ const entryLarge={id:largeId,tenant_id:logic.quadra,line_user_id:'ks:'+logic.reference(largeId),created_at:new Date().toISOString(),state:'ks_draft',parsed_items:huge}
+ inbox.push(entryLarge)
+ assert.equal((await receipt.GET(new Request(urlLarge))).status,404)
+ entryLarge.state='ks_sent_tokyo'
+ assert.equal((await receipt.GET(new Request(urlLarge+'x'))).status,404)
+ const largeResponse=await receipt.GET(new Request(urlLarge))
+ assert.equal(largeResponse.status,200)
+ assert.equal(await largeResponse.text(),details.receiptText(largeId,huge))
+ console.log('PASS consistent short reference, complete itemization, long receipts, legacy QR, collision retry and tamper rejection')
  assert.equal(inbox.filter(row=>row.state==='ks_pending').length,2)
  console.log('PASS single staff notification for concurrent LINE submissions')
  console.log('PASS new label, old QR compatibility and amount validation')
