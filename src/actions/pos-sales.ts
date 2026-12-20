@@ -343,6 +343,7 @@ export async function findSellable(query: string): Promise<ActionResult<{ items:
 const saleLineSchema = z.union([
   z.object({ inventory_item_id: uuid, quantity: z.number().int().min(1).max(10000), unit_price: z.number().int().min(0) }).strict(),
   z.object({ price_band_id: uuid, quantity: z.number().int().min(1).max(10000), unit_price: z.number().int().min(0) }).strict(),
+  z.object({ oripa_id: uuid, quantity: z.number().int().min(1).max(10000), unit_price: z.number().int().min(0) }).strict(),
 ])
 const completeSaleSchema = z.object({
   saleId: uuid,
@@ -374,6 +375,7 @@ export async function completeSale(input: z.input<typeof completeSaleSchema>): P
   revalidateStock()
   revalidatePath('/pos/register')
   revalidatePath('/pos/history/sales')
+  revalidatePath('/pos/oripa')
   return { saleId: r.sale_id, saleNumber: r.sale_number, total: r.total, changeDue: r.change_due }
 }
 

@@ -7,6 +7,7 @@ import {
   BarChart3,
   BookOpen,
   ClipboardList,
+  Gift,
   History,
   Home,
   LayoutGrid,
@@ -46,6 +47,8 @@ const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/sell', label: '販売', icon: ShoppingCart },
   { href: '/pos/stock', label: '在庫', icon: Package },
   { href: '/pos/prices', label: '価格表', icon: Tags },
+  // 作る・終了するのは admin / manager（仕入れ値と粗利が出る）。スタッフは販売画面のボタンから売る
+  { href: '/pos/oripa', label: 'オリパ', icon: Gift, figures: true },
   { href: '/pos/register', label: 'レジ', icon: Wallet },
   { href: '/pos/history', label: '履歴', icon: History },
   { href: '/pos/analytics', label: '分析', icon: BarChart3, figures: true },

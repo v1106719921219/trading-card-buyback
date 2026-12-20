@@ -77,6 +77,9 @@ export default async function PosStatusPage() {
           <Tile label="店頭在庫" value={`${stock.storeCount} 点`} sub={`売価合計 ${formatYen(stock.storeValue)}`} href="/pos/stock?tab=store" />
           <Tile label="売価未設定" value={`${stock.unpricedCount} 件`} sub="売価を付けるまで販売できません" href="/pos/stock?tab=store" warn={stock.unpricedCount > 0} />
           <Tile label="在庫の仕入原価" value={formatYen(stock.storeCost)} sub={stock.staleCount > 0 ? `60 日以上 ${stock.staleCount} 件` : '店頭在庫の合計'} href="/pos/analytics" />
+          {stock.oripaSlots > 0 ? (
+            <Tile label="販売中のオリパ" value={`残り ${stock.oripaSlots} 口`} sub={`売れ残りの仕入原価 約 ${formatYen(stock.oripaCost)}（店頭在庫とは別）`} href="/pos/oripa" />
+          ) : null}
         </section>
       ) : null}
 
