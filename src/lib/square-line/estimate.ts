@@ -6,6 +6,9 @@ export const branches = {
   chiba: { name:'千葉', region:'千葉県', office:'dbcba9eb-69d6-4376-8f20-585034ac5a6a' },
 } as const
 export type Branch = keyof typeof branches
+// Sent by the confirmation button only when the corresponding notice is displayed.
+export const intakeConsent = { individual:'intake-v1', corporate:'intake-corporate-v1' } as const
+export type IntakeConsent = typeof intakeConsent[keyof typeof intakeConsent]
 export const notice = '⚠️ 注意　必ずヤマト運輸で発送してください。日本郵便・佐川急便では届きません。'
 export type Item = { id:string; name:string; price:number; qty:number; category:string; sub:string; set:string; model:string }
 type Product = {id:string; name:string; price:number; max_quantity:number; category:{name:string}; subcategory:{name:string}|null; set_number:string|null; model_number:string|null}

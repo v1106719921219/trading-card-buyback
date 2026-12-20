@@ -1,5 +1,6 @@
 'use client'
-import { notice as chibaNotice } from '@/lib/square-line/estimate'
+import { LineIntakeTerms } from '@/components/public/line-intake-terms'
+import { notice as chibaNotice, intakeConsent, type IntakeConsent } from '@/lib/square-line/estimate'
 
 import { publicSubcategories } from '@/lib/public-subcategories'
 import { useEffect, useRef, useState } from 'react'
@@ -126,7 +127,6 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
   const [editingItems,setEditingItems]=useState(false)
   const [editedItems,setEditedItems]=useState<Item[]|null>(null)
   const [intakeDone, setIntakeDone] = useState(false)
-  const [allowChiba, setAllowChiba] = useState(false)
   const [prefillReady, setPrefillReady] = useState(!intake)
   const [loading, setLoading] = useState(false)
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
@@ -718,7 +718,8 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
     }
   }, [step, needsKyc, liff?.idToken, customerName, showKycDialog, kycRequestId, kycName])
 
-  async function handleSubmit() {
+  const confirmationLabel = intake ? '同意して申し込む' : '申込を確定する'
+  async function handleSubmit(consent: IntakeConsent | false) {
     if (submittingRef.current) return
     submittingRef.current = true
     setLoading(true)
@@ -758,7 +759,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
       }
 
       const register: (data:Parameters<typeof createOrder>[0])=>Promise<{error?:string; order_number?:string; office_id?:string}> =
-        intake ? data=>submitLineIntake(intake.token,data,allowChiba,!!editedItems) : createOrder
+        intake ? data=>submitLineIntake(intake.token,data,consent,!!editedItems) : createOrder
       const result = await register({
         quote_token: quoteToken,
         // 持ち込みは商品なしで送る（下書きから復元されたカートがあっても送らない）
@@ -947,7 +948,13 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           <button className="mb-3 w-full rounded-lg border border-orange-300 p-3 text-sm font-bold text-orange-900" disabled={loading}
             onClick={()=>{setEditingItems(true);window.scrollTo(0,0)}}>商品・数量を変更する</button>
           <p className="font-bold">受付 {intake.code}　{cart.length}種類・計{cart.reduce((n,i)=>n+i.quantity,0)}点　{totalAmount.toLocaleString()}円</p>
-          {step===2 && linePrefilled && <p className="mt-2 text-sm">前回のお客様情報と振込先を読み込みました。変更がある場合は「戻る」から修正できます。</p>}
+          {step===2 && linePrefilled && <div className="mt-2 text-sm">
+            <p>前回のお客様情報と振込先を読み込みました。</p>
+            <button type="button" className="mt-2 font-medium underline underline-offset-4" disabled={loading}
+              onClick={()=>{setStep(1);window.scrollTo(0,0)}}>
+              {corporateEnabled ? '個人・法人の切り替え、登録情報の変更' : '登録情報の変更'}
+            </button>
+          </div>}
           <p className="mt-1 text-sm">商品と数量は入力済みです。申込後、スタッフが承認したらLINEで発送先をご案内します。</p>
           {step===1&&<details className="mt-2 text-sm"><summary className="cursor-pointer font-bold">商品明細を見る</summary>
             {cart.map(i=><p key={i.product_id} className="mt-2 border-t pt-2">{i.product_name}<br/>{i.unit_price.toLocaleString()}円 × {i.quantity}点 ＝ {(i.unit_price*i.quantity).toLocaleString()}円</p>)}</details>}
@@ -962,7 +969,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           <p className="text-sm text-muted-foreground mt-1">
             {step === 0 && (walkIn ? '商品の入力は不要です。ご来店時にスタッフが確認します' : '買取を希望する商品を選んでカートに追加してください')}
             {step === 1 && '買取に必要なお客様情報をご入力ください'}
-            {step === 2 && '内容に問題がなければ「申込を確定する」を押してください'}
+            {step === 2 && `内容に問題がなければ「${confirmationLabel}」を押してください`}
           </p>
         </div>
 
@@ -1844,10 +1851,6 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
                 <h3 className="font-medium mb-3">{walkIn ? 'お持ち込み先' : '宛先'}</h3>
                 {intake ? <div className="space-y-3 text-sm">
                   <p>発送先は承認後にLINEでお知らせします。案内が届くまで発送しないでください。</p>
-                  {!isCorporate&&<label className="flex items-start gap-3 rounded-md border p-3">
-                    <input type="checkbox" checked={allowChiba} onChange={e=>setAllowChiba(e.target.checked)} className="mt-1" />
-                    <span><b>千葉への発送も可能（任意）</b><br/>千葉はヤマト運輸限定です。千葉に決まった場合は、別法人の千葉が買取・振込を担当し、申込情報・振込先・本人確認結果を共有することに同意します。チェックなしの場合は東京・山口のみです。</span>
-                  </label>}
                 </div> : (() => {
                   const selectedOffice = offices.find((o) => o.id === selectedOfficeId)
                   return selectedOffice ? (
@@ -2002,6 +2005,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           </div>
         )}
 
+        {intake && step === 2 && <div className="mx-auto mt-5 max-w-2xl"><LineIntakeTerms corporate={isCorporate} /></div>}
         {/* Navigation */}
         <div className="flex justify-between mt-8 max-w-2xl mx-auto">
           <Button
@@ -2023,10 +2027,10 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
             </Button>
           ) : (
             <Button
-              onClick={handleSubmit}
+              onClick={()=>handleSubmit(intake ? intakeConsent[isCorporate ? 'corporate' : 'individual'] : false)}
               disabled={loading || (needsKyc && !kycDone && !deferKyc) || (needsRegistryUpload && registryFiles.length === 0) || (!customerNotInvoiceIssuer && !invoiceNumberValid)}
               size="lg"
-              className="text-base px-8"
+              className="text-base px-3 sm:px-8"
             >
               {loading ? (
                 <>
@@ -2040,7 +2044,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
               ) : (
                 <>
                   <Send className="h-4 w-4 mr-2" />
-                  申込を確定する
+                  {confirmationLabel}
                 </>
               )}
             </Button>

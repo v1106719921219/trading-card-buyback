@@ -11,7 +11,8 @@ import { hasCorporateAccess, sameCorporate, findApprovedCorporateRegistration } 
 import { publicPriceCatalog } from '@/lib/public-price-catalog'
 import { contact, intakeId, editLink, type Application } from '@/lib/square-line/intake'
 import { available, sessions, since } from '@/lib/square-line/inbox'
-import { amount, quadra, reference, remap, selection, yen, type Item } from '@/lib/square-line/estimate'
+import { registrySnapshot } from '@/lib/square-line/chiba-registry'
+import { intakeConsent, type IntakeConsent, amount, quadra, reference, remap, selection, yen, type Item } from '@/lib/square-line/estimate'
 import { notifyPendingEstimate } from '@/lib/square-line/discord'
 import { checkKycForApply } from '@/actions/kyc'
 import { logChange } from '@/lib/square-line/change'
@@ -19,7 +20,7 @@ import { signature } from '@/lib/square-line/revisions'
 import {lineMessages} from '@/lib/square-line/menu'
 import { withDetails, itemCount } from '@/lib/square-line/receipt'
 
-export async function submitLineIntake(token:string, input:CreateOrderInput, allowChiba:boolean, edited=false):Promise<{
+export async function submitLineIntake(token:string, input:CreateOrderInput, consent: IntakeConsent | boolean, edited=false):Promise<{
   error?:string; success?:boolean; order_number?:string; office_id?:string
 }> {
   const id = intakeId(token)
@@ -59,6 +60,9 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, all
     .eq('line_push_user_id',push).not('line_user_id','is',null).order('created_at',{ascending:false}).limit(1).maybeSingle()
   if(reverse.error || reverse.data && reverse.data.line_user_id!==verified.userId)
     return {error:'公式LINEの登録情報が一致しません。スタッフにお問い合わせください。'}
+  const accepted=consent===intakeConsent[corp.data?'corporate':'individual']
+  if(typeof consent!=='boolean'&&!accepted)return {error:'申込内容を再度ご確認ください。'}
+  let registry:Application['registry']
   if(corp.data) {
     const c=corp.data
     const identity={corporate_name:c.corporate_name,prefecture:c.corporate_prefecture,address:c.corporate_address}
@@ -70,11 +74,18 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, all
         .eq('tenant_id',quadra).eq('registration_id',c.registration_id)
       if(!registration || !count || !sameCorporate(registration,identity) || registration.line_user_id && registration.line_user_id!==verified.userId)
         return {error:'登記簿と法人情報をご確認ください。'}
-    }else if(!await findApprovedCorporateRegistration(db,quadra,verified.userId,identity))return {error:'登記簿をご登録ください。'}
+    }
+    const regId=c.registration_id ?? (await findApprovedCorporateRegistration(db,quadra,verified.userId,identity))?.id
+    if(!regId)return {error:'登記簿をご登録ください。'}
+    if(accepted){
+      const snapshot=await registrySnapshot(db,regId,verified.userId,c)
+      if(!snapshot)return {error:'登記簿と申込情報を照合できません。登録内容をご確認ください。'}
+      registry=snapshot
+    }
   }
   const submitted=new Date().toISOString()
   const app:Application={v:1,editUrl:editLink(id),push,line:verified.userId,customer:customer.data,corporate:corp.data,
-    chibaAllowed:allowChiba===true&&!corp.data,submitted}
+    chibaAllowed:accepted || (consent===true && !corp.data),registry,submitted}
   // No access token, identity document, or unhashed profile in the staff list or URL.
   const {data:saved}=await sessions().update({state:'ks_pending',parsed_items:items,updated_at:submitted,
     raw_text:encryptSecret(JSON.stringify(app),'estimate:'+id)}).eq('id',id).eq('tenant_id',quadra)

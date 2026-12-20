@@ -7,6 +7,7 @@ import { runCorporateAiReviewAndApply } from '@/lib/corporate-ai-review'
 import { appendOrderToSheet } from '@/lib/google-sheets'
 import { amount, branches, quadra, chiba, reference, type Branch, type Item } from './estimate'
 import { destination, since } from './inbox'
+import { copyRegistry } from './chiba-registry'
 import { shippingTexts, type Application } from './intake'
 
 const docs: Record<string,string> = {
@@ -29,7 +30,7 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
   claim:()=>Promise<boolean>):Promise<{texts:string[];order:string}|{error:string}> {
   const cross=place==='chiba'
   const corp=app.corporate
-  if (cross && (!app.chibaAllowed || corp)) return {error:'このお申し込みは東京・山口のみ選択できます。'}
+  if (cross && (!app.chibaAllowed || (corp && !app.registry))) return {error:'このお申し込みは東京・山口のみ選択できます。'}
   const main=createAdminClient()
   const db=cross?createChibaAdminClient():main
   if (!db) return {error:'拠点に接続できません。'}
@@ -38,7 +39,7 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
   const c=app.customer
   const total=amount(items)
   const read=()=>db.from('orders')
-    .select('order_number,status,office_id,total_amount,line_user_id,line_push_user_id,kyc_request_id,identity_verified_at,order_items(product_id,product_name,quantity,unit_price)')
+    .select('applicant_type,corporate_registration_id,order_number,status,office_id,total_amount,line_user_id,line_push_user_id,kyc_request_id,identity_verified_at,order_items(product_id,product_name,quantity,unit_price)')
     .eq('tenant_id',tenant).eq('id',id).maybeSingle()
   const [office,prior,approval]=await Promise.all([
     db.from('offices').select('name,address,postal_code,phone').eq('tenant_id',tenant).eq('id',target.office).eq('is_active',true).single(),
@@ -51,6 +52,7 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
   if (prior.error) return uncertain
   const order=prior.data
   const matches=(row:NonNullable<typeof order>)=>row.line_user_id===app.line && row.line_push_user_id===app.push &&
+    (!corp || (row.applicant_type==='corporate' && row.corporate_registration_id && (!cross || row.corporate_registration_id===id))) &&
     row.office_id===target.office && row.total_amount===total && row.kyc_request_id && row.identity_verified_at && row.order_number
   if (order && (!retry || !matches(order) || !['申込','承認待ち'].includes(order.status))) return conflict
   const complete=order && order.order_items.length>0
@@ -73,17 +75,22 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
         await findApprovedCorporateRegistration(main,quadra,app.line,identity)
       if (!reg || (corp.registration_id && (!('corporate_name' in reg) || !sameCorporate(reg,identity) || reg.line_user_id && reg.line_user_id!==app.line)))
         return {error:'登記簿の登録状況をご確認ください。'}
-      corporateFields={applicant_type:'corporate',corporate_registration_id:reg.id,corporate_name:corp.corporate_name,
+      corporateFields={applicant_type:'corporate',corporate_registration_id:cross?id:reg.id,corporate_name:corp.corporate_name,
         corporate_number:corp.corporate_number||null,corporate_prefecture:corp.corporate_prefecture,
         corporate_address:corp.corporate_address,corporate_applicant_role:corp.applicant_role,
-        ...(!corp.registration_id?{corporate_verified_at:now}:{})}
+        ...(!cross && !corp.registration_id?{corporate_verified_at:now}:{})}
     }
   }
   if (!await claim()) return {error:'別の担当者が処理中です。一覧を更新してください。'}
   const identity=docs[approval.id_document_type]??'本人確認済み'
   if (!order) {
+    // Chiba reviews its own copy, even if Tokyo already approved the registry.
+    if (cross && corp && (!app.registry || !await copyRegistry(main,db,id,app.line,corp,app.registry))) {
+      return {error:'千葉への登記簿の連携が完了していません。発送案内は保留です。千葉で再試行してください。'}
+    }
     const proof=cross?await recordChibaApproval(main,app.line,approval):await recordSharedApproval(main,quadra,app.line,approval)
     const {error}=await db.from('orders').insert({
+      ...(cross?{notes:'LINE申込・千葉への情報提供に同意（'+(corp?'法人情報・登記簿画像を含む':'個人')+'） '+app.submitted}:{}),
       ...c,id,tenant_id:tenant,office_id:target.office,status:'承認待ち',customer_phone:c.customer_phone||null,
       customer_email:c.customer_email||null,bank_name:c.bank_name==='PayPay銀行'?'PayPay銀行（ペイペイ銀行）':c.bank_name,
       customer_identity_method:identity,kyc_request_id:proof,identity_verified_at:now,kyc_deferred:false,
@@ -99,7 +106,14 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
   const saved=(await read()).data
   if (!saved || !matches(saved) || !sameItems(items,saved.order_items,cross)) return conflict
   if (saved.status==='承認待ち') {
-    const registration=corp?.registration_id
+    if (cross && corp) {
+      const changed=await db.from('corporate_registrations').update({status:'pending',updated_at:now})
+        .eq('tenant_id',chiba).eq('id',id).eq('line_user_id',app.line).eq('status','draft').select('id').maybeSingle()
+      if (changed.error) return uncertain
+      if (!changed.data && !(await db.from('corporate_registrations').select('id').eq('id',id).eq('tenant_id',chiba)
+        .eq('line_user_id',app.line).in('status',['pending','approved']).maybeSingle()).data) return conflict
+    }
+    const registration=cross?undefined:corp?.registration_id
     if (registration) {
       const changed=await main.from('corporate_registrations').update({status:'pending',updated_at:now,line_user_id:app.line})
         .eq('tenant_id',quadra).eq('id',registration).eq('status','draft').select('id').maybeSingle()

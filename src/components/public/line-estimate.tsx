@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { LineIntakeTerms } from './line-intake-terms'
 import { QRCodeSVG } from 'qrcode.react'
 import { Minus, Plus, QrCode, Trash2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -72,7 +73,10 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
         <p className="text-xs text-zinc-600">このQRコードは他の方に共有しないでください。</p>
       </div>
       <p className="text-center text-sm leading-relaxed">スマホでQRコードを読み取ってください。<br />{sendGuide}</p>
-      {!draft.review && <p className="text-center text-xs text-zinc-600">登録済みの方は前回の情報で受け付けます。</p>}
+      {!draft.review && <>
+        <p className="text-center text-xs text-zinc-600">登録済みの方は前回の情報で受け付けます。</p>
+        <LineIntakeTerms viaLine />
+      </>}
     </>}
     <button className="rounded-lg border p-2 text-sm font-bold" onClick={back}>見積に戻る</button>
   </>
@@ -90,7 +94,6 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [review,setReview] = useState(false)
-  const [chiba,setChiba] = useState(false)
   const [qr,setQr] = useState<Draft|null>(null)
   const request = useRef<AbortController|null>(null)
   const entries = Object.entries(selected)
@@ -109,7 +112,6 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
   const visibleQr = qr && qr.cart===cart && !blocked ? qr : null
   function toggle(next:boolean){
     setQr(null)
-    setChiba(false)
     setReview(false)
     setError('')
     setOpen(next)
@@ -124,7 +126,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
     try{
       const response=await fetch('/api/public/line-estimate',{method:'POST',headers:{
           'Content-Type':'application/json',
-          'X-Square-Intake':review?'review':chiba?'repeat-chiba':'repeat',
+          'X-Square-Intake':review?'review':'repeat-chiba',
         },
         body:cart,signal:controller.signal})
       if(!response.ok){
@@ -179,23 +181,11 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
             <p className="text-sm leading-relaxed">
               {review ? '送信後に申込画面が開けます。' : '登録済みの方は、前回のお客様情報・振込先で受け付けます。'}
             </p>
-            <details className="rounded-lg border px-3 py-2 text-sm">
-              <summary className="cursor-pointer font-medium">{review ? '登録情報を確認・変更／法人申込' : chiba ? '千葉への発送も可能（同意済み）' : '登録情報の変更・法人申込・千葉への発送'}</summary>
-              <div className="mt-3 space-y-3">
-                <label className="flex cursor-pointer items-start gap-2 text-sm">
-                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-emerald-700" disabled={busy} checked={review}
-                    onChange={e=>{setReview(e.target.checked);setChiba(false)}} />
-                  登録情報を確認・変更する、または法人で申し込む
-                </label>
-                {!review && <label className="flex cursor-pointer items-start gap-2 text-sm">
-                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-emerald-700" disabled={busy} checked={chiba}
-                    onChange={e=>setChiba(e.target.checked)} />
-                  <span>千葉への発送も可能（任意・ヤマト運輸限定）
-                    <span className="mt-1 block text-xs leading-relaxed text-zinc-600">千葉に決まった場合は、別法人の千葉が買取・振込を担当し、申込情報・振込先・本人確認結果を共有することに同意します。</span>
-                  </span>
-                </label>}
-              </div>
-            </details>
+            <button type="button" className="justify-self-start text-sm underline underline-offset-4" disabled={busy}
+              aria-pressed={review} onClick={()=>setReview(!review)}>
+              {review ? '通常の申し込みに戻す' : '登録情報を変更する・法人で申し込む'}
+            </button>
+            {!review && <LineIntakeTerms viaLine />}
             <p className="text-center text-xs text-zinc-600">{sendGuide}</p>
             {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
             <SubmitButtons busy={busy} prepare={prepare} />

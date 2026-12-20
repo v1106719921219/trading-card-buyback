@@ -11,6 +11,7 @@ export type Application = {
   customer: CustomerInfoInput
   corporate?: CorporateInfoInput
   chibaAllowed: boolean
+  registry?: { registration: string; files: string[] }
   submitted: string
   editUrl?: string
 }

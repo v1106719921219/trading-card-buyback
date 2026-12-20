@@ -14,12 +14,13 @@ let staff=null, inbox=[], replies=[], pushes=[],fail=false
 let orders=[],linesDB=[],kyc=true,backup=[],failItems=false
 let kycExpiresAt=null
 const line='U'+'c'.repeat(32)
+const registryTables = {corporate_registrations:[],corporate_registration_files:[]}
 function table(name){
-  assert(['line_sessions','offices','orders','order_items'].includes(name))
+  assert(registryTables[name] || ['line_sessions','offices','orders','order_items'].includes(name))
   const conditions=[]
   const offices=Object.entries(logic.branches).map(([place,b])=>({id:b.office,tenant_id:place==='chiba'?logic.chiba:logic.quadra,
     address:b.region+'見本',postal_code:'000-0000',phone:'000-0000-0000',name:b.name,is_active:true}))
-  const rows=()=>name==='offices'?offices:name==='orders'?orders.map(r=>Object.assign(r,{order_items:linesDB.filter(l=>l.order_id===r.id).map(l=>({...l,product:[...products,...chibaProducts].find(p=>p.id===l.product_id)}))})):inbox
+  const rows=()=>registryTables[name] ? registryTables[name] : name==='offices'?offices:name==='orders'?orders.map(r=>Object.assign(r,{order_items:linesDB.filter(l=>l.order_id===r.id).map(l=>({...l,product:[...products,...chibaProducts].find(p=>p.id===l.product_id)}))})):inbox
   let patch,del=false,sortKey,descending,cap
   const query={
     select(){return query},is(k,v){conditions.push(r=>r[k]===v);return query},not(k){conditions.push(r=>r[k]!=null);return query},eq(k,v){conditions.push(r=>r[k]===v);return query},gt(k,v){conditions.push(r=>r[k]>v);return query},
@@ -27,6 +28,7 @@ function table(name){
     in(k,values){conditions.push(r=>values.includes(r[k]));return query},order(k,options){sortKey=k;descending=options?.ascending===false;return query},limit(n){cap=n;return query},
     update(value){patch=value;return query},delete(){del=true;return query},
     insert(data){
+      if(registryTables[name]){registryTables[name].push(data);return {error:null}}
       if(name==='orders'){
         assert(!orders.some(r=>r.id===data.id))
         orders.push({channel:"online",applicant_type:"individual",...data,tracking_number:null,updated_at:new Date().toISOString(),order_number:'BB-'+(orders.length+1),created_at:new Date().toISOString()})
@@ -44,7 +46,7 @@ function table(name){
       let hit=rows().filter(r=>conditions.every(f=>f(r)))
       if(sortKey)hit.sort((a,b)=>String(a[sortKey]).localeCompare(String(b[sortKey]))*(descending?-1:1))
       if(cap)hit=hit.slice(0,cap)
-      if(del)inbox=inbox.filter(r=>!hit.includes(r));if(patch)hit.forEach(r=>Object.assign(r,patch));done({data:structuredClone(hit)})}
+      if(del)inbox=inbox.filter(r=>!hit.includes(r));if(patch)hit.forEach(r=>Object.assign(r,patch));done({data:structuredClone(hit),count:hit.length})}
   };return query
 }
 let swaps=0
@@ -69,7 +71,9 @@ const fixtures={
  '@/actions/kyc':{checkKycForApply:async()=>kyc?'verified':'none'},
  '@/lib/kyc/shared-approval':{findApprovedKyc:async()=>kyc?{id:'proof',id_document_type:'passport',expires_at:kycExpiresAt}:null,
    recordSharedApproval:async()=>'proof',recordChibaApproval:async()=>'shared'},
- '@/lib/corporate':{},'@/lib/corporate-ai-review':{},
+ '@/lib/corporate':{hasCorporateAccess:async()=>true,MAX_REGISTRY_FILE_BYTES:10485760,MAX_REGISTRY_FILES_TOTAL:24,
+   sameCorporate:(a,b)=>a.corporate_name===b.corporate_name&&a.prefecture===b.prefecture&&a.address===b.address,
+   findApprovedCorporateRegistration:async(db,tenant,uid,c)=>registryTables.corporate_registrations.find(x=>x.status==='approved'&&x.tenant_id===tenant&&x.line_user_id===uid&&x.corporate_name===c.corporate_name)},'@/lib/corporate-ai-review':{},
  '@sentry/nextjs':{suppressTracing:fn=>fn()},
  'server-only':{},'@/lib/supabase/admin':{createAdminClient:()=>main,createChibaAdminClient:()=>other},
  '@/lib/security':{requireRole:async()=>({user:staff})},
@@ -458,7 +462,7 @@ async function mainTest(){
  assert((await actions.decideEstimate(ticket.id,'tokyo')).error)
  assert((await submitLineIntake(token,input,false)).error)
  const another=await collect()
- assert((await submitLineIntake(another.token,input,true)).success)
+ assert((await submitLineIntake(another.token,input,logic.intakeConsent.individual)).success)
  assert((await actions.getEstimates())[0].canChiba)
  failItems=true
  const beforeFail=pushes.length
@@ -656,6 +660,69 @@ async function mainTest(){
  await handler.acceptEstimate({...event,message:consent.message},logic.quadra)
  assert.equal(consent.row.state,'ks_pending')
  assert.equal(load('@/lib/square-line/intake').contact(consent.row.id,consent.row.raw_text).application.chibaAllowed,true)
+ // Registry images are transferred only on an authorized Chiba claim, never on submission.
+ {
+ const {corporate_registrations:regs,corporate_registration_files:files}=registryTables
+ const registration=randomUUID()
+ const company={corporate_name:'見本法人',corporate_number:'1234567890123',corporate_prefecture:'東京都',
+   corporate_address:'登記見本',applicant_role:'representative',registration_id:registration}
+ const src={id:registration,tenant_id:logic.quadra,line_user_id:line,status:'draft',corporate_name:company.corporate_name,
+   address:company.corporate_address,prefecture:company.corporate_prefecture,corporate_number:company.corporate_number}
+ regs.push(src)
+ const folder=logic.quadra+'/corporate/'+registration+'/registry-'
+ const makePage=()=>({id:randomUUID(),tenant_id:logic.quadra,registration_id:registration,storage_path:folder+randomUUID()+'.jpg'})
+ files.push(makePage(),makePage())
+ let writes=0,readPages=0
+ const uploaded=new Map()
+ main.storage={from(b){assert.equal(b,'kyc-documents');return {download:async path=>{
+   assert(path.startsWith(folder));readPages++
+   return {data:new Blob([new Uint8Array([255,216,0,255,217])])}
+ }}}}
+ other.storage={from(b){assert.equal(b,'kyc-documents');return {upload:async(path,data,opts)=>{
+   assert.equal(opts.upsert,false)
+   assert(path.startsWith(logic.chiba+'/corporate/'))
+   assert(!uploaded.has(path))
+   if(++writes===2)return {error:'test'}
+   uploaded.set(path,data)
+   return {error:null}
+ },download:async()=>({error:'test'})}}}
+ const corporateInput={...input,corporate:company}
+ const oldCompany=await collect()
+ assert((await submitLineIntake(oldCompany.token,corporateInput,true)).success)
+ assert((await actions.decideEstimate(oldCompany.ticket.id,'chiba')).error)
+ const business=await collect()
+ assert((await submitLineIntake(business.token,corporateInput,logic.intakeConsent.individual)).error)
+ const page=files[0],originalPath=page.storage_path
+ page.storage_path=logic.quadra+'/identity/private.jpg'
+ assert((await submitLineIntake(business.token,corporateInput,logic.intakeConsent.corporate)).error)
+ page.storage_path=originalPath
+ assert((await submitLineIntake(business.token,corporateInput,logic.intakeConsent.corporate)).success)
+ const tid=business.ticket.id
+ assert((await actions.getEstimates()).find(r=>r.id===tid).canChiba)
+ assert.equal(readPages,0)
+ for(const o of orders)o.created_at='2025-01-01'
+ const nPush=pushes.length
+ assert((await actions.decideEstimate(tid,'chiba')).error)
+ assert.equal(pushes.length,nPush)
+ assert.equal(uploaded.size,1)
+ assert(!orders.some(o=>o.id===tid))
+ business.ticket.updated_at=new Date(Date.now()-60000).toISOString()
+ assert((await actions.decideEstimate(tid,'chiba')).success)
+ assert.equal(uploaded.size,2)
+ assert.equal(pushes.length,nPush+1)
+ assert.equal(regs.find(r=>r.id===tid).status,'pending')
+ assert.equal(files.filter(f=>f.registration_id===tid&&f.tenant_id===logic.chiba).length,2)
+ const result=orders.find(o=>o.id===tid)
+ assert.equal(result.tenant_id,logic.chiba)
+ assert.equal(result.applicant_type,'corporate')
+ assert.equal(result.corporate_registration_id,tid)
+ assert.equal(result.corporate_verified_at,undefined)
+ assert.equal(result.corporate_name,company.corporate_name)
+ assert.match(pushes.at(-1).body.messages[0].text,/必ずヤマト運輸/)
+ assert(!JSON.stringify([pushes.at(-1),notices.at(-1)]).includes(registration))
+ assert((await actions.decideEstimate(tid,'chiba')).error)
+ console.log('PASS combined consent, legacy exclusion, isolated corporate registry, partial copy retry, independent Chiba review and one shipping notice')
+ }
  console.log('PASS repeat LINE submission, missing information, manual review, KYC, unique binding, price check, encrypted details, duplicate handling and explicit Chiba consent')
  console.log('PASS new label, old QR compatibility and amount validation')
  console.log('PASS 301 selections, isolated chat, staff access, private contact, single approval, retry key, Chiba 60-item prefill and delivery notice')
