@@ -46,6 +46,15 @@ for (const bad of [null, '', '62', '62x', 'x29', '10x29', '62x5', '200x30', '62�
 assert.ok(l.LABEL_SIZE_PRESETS.every((p) => l.parseLabelSize(p.key) && p.size.width === l.parseLabelSize(p.key).width));
 // 1 モジュールの幅: 40mm 幅でも 0.25mm（203dpi の 2 ドット）を下回らない
 for (const p of l.LABEL_SIZE_PRESETS) assert.ok(l.barcodeModuleWidth(p.size, l.labelFontSizes(p.size).padding) >= 0.25, p.key);
+// 印字できない左右 3mm: 文字はその内側、バーコードの棒（余白 10 モジュールの先）もその内側
+for (const p of l.LABEL_SIZE_PRESETS) {
+  const f = l.labelFontSizes(p.size);
+  assert.ok(f.paddingX > l.LABEL_EDGE_UNPRINTABLE, p.key);
+  assert.ok(f.barcodeInset + 10 * l.barcodeModuleWidth(p.size, f.barcodeInset) > l.LABEL_EDGE_UNPRINTABLE, p.key);
+  assert.ok(l.barcodeModuleWidth(p.size, f.barcodeInset) >= 0.25, p.key);
+}
+assert.equal(l.labelFontSizes({ width: 42, height: 29 }).barcodeInset, 1.5);
+assert.equal(l.labelFontSizes({ width: 20, height: 29 }).barcodeInset, 3.5);
 assert.equal(l.labelFontSizes({ width: 62, height: 20 }).showDetail, false);
 assert.equal(l.labelFontSizes({ width: 62, height: 29 }).nameLines, 2);
 // 商品名の行: 型番と PSA 番号をかっこで付ける。名前に型番があれば重ねない。小さいラベルは名前だけ

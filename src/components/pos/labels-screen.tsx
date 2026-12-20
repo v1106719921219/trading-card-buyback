@@ -141,9 +141,10 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
   return (
     <div
       className="pos-label flex flex-col overflow-hidden rounded border bg-white text-black shadow-sm"
-      style={{ width: `${size.width}mm`, height: `${size.height}mm`, padding: `${font.padding}mm`, boxSizing: 'border-box', fontFamily: 'system-ui, -apple-system, "Hiragino Sans", sans-serif' }}
+      style={{ width: `${size.width}mm`, height: `${size.height}mm`, padding: `${font.padding}mm ${font.paddingX}mm`, boxSizing: 'border-box', fontFamily: 'system-ui, -apple-system, "Hiragino Sans", sans-serif' }}
     >
-      <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex' }}>
+      {/* 文字は印字できない左右の帯（3mm）の内側。バーコードは白い余白を帯に重ねて、棒の幅を保つ */}
+      <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', marginInline: `${font.barcodeInset - font.paddingX}mm` }}>
         {code ? (
           // 余白（左右 10 モジュール）つき。棒は縦いっぱいに伸ばし、にじまないよう輪郭をくっきり出す
           <svg viewBox={`0 0 ${code.width} 10`} preserveAspectRatio="none" shapeRendering="crispEdges" style={{ width: '100%', height: '100%' }} role="img" aria-label={`バーコード ${item.barcode}`}>

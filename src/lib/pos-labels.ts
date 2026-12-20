@@ -33,12 +33,29 @@ export function barcodeModuleWidth(size: LabelSize, padding: number, modules = 1
   return (size.width - padding * 2) / modules
 }
 
-/** ラベルの大きさに合わせた文字の大きさ（mm）。小さいラベルでは商品名の後ろの補足（型番・PSA 番号）を省く */
-export function labelFontSizes(size: LabelSize): { padding: number; name: number; nameLines: number; detail: number; price: number; showDetail: boolean } {
+/**
+ * ラベルの左右の端で、プリンタが印字できない帯（mm）。
+ * ブラザー QL の型抜きラベル（DK-1215・DK-1209 など）は送り方向の前後 3mm が印字されない。
+ * 2026-12-20 の店舗での試し印刷で、左右 3mm の文字（「税込」の 1 文字目、売価の最後の桁、状態）が欠けた。
+ */
+export const LABEL_EDGE_UNPRINTABLE = 3
+
+/**
+ * ラベルの大きさに合わせた文字の大きさ（mm）。小さいラベルでは商品名の後ろの補足（型番・PSA 番号）を省く。
+ * paddingX は文字を置く左右の余白で、印字できない帯より内側にする。
+ * barcodeInset はバーコードの絵の左右の余白。絵の両端 10 モジュールは白い余白なので、印字できない帯に重ねて棒の幅を保つ。
+ * 幅が狭くて棒が帯にかかるときは、バーコードも文字と同じ余白まで下げる。
+ */
+export function labelFontSizes(size: LabelSize): { padding: number; paddingX: number; barcodeInset: number; name: number; nameLines: number; detail: number; price: number; showDetail: boolean } {
   const small = size.height < 25
   const tall = size.height >= 35
+  const padding = size.width < 45 ? 1.5 : 2
+  const paddingX = LABEL_EDGE_UNPRINTABLE + 0.5
+  const firstBar = padding + 10 * barcodeModuleWidth(size, padding)
   return {
-    padding: size.width < 45 ? 1.5 : 2,
+    padding,
+    paddingX,
+    barcodeInset: firstBar >= paddingX ? padding : paddingX,
     name: tall ? 3.4 : small ? 2.4 : 2.8,
     nameLines: small ? 1 : 2,
     detail: tall ? 2.4 : 2,
