@@ -1,4 +1,5 @@
 'use client'
+import { notice as chibaNotice } from '@/lib/square-line/estimate'
 
 import { publicSubcategories } from '@/lib/public-subcategories'
 import { useEffect, useRef, useState } from 'react'
@@ -951,7 +952,8 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                             )}
                           </div>
                           <div className="flex-1">
-                            <p className="font-medium">{office.address.match(/^.+?[都道府県]/)?.[0] ?? office.name}</p>
+                            <p className="font-medium">{office.address?.trimStart().startsWith('千葉県') ? '千葉店' : office.address.match(/^.+?[都道府県]/)?.[0] ?? office.name}</p>
+                            {!walkIn && office.id===selectedOfficeId && office.address?.trimStart().startsWith('千葉県') && <p role="note" className="mt-2 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm font-bold text-red-800">{chibaNotice}</p>}
                           </div>
                         </div>
                       </div>
@@ -1791,6 +1793,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                   return selectedOffice ? (
                     <div className="text-sm space-y-1">
                       <p className="font-medium">買取スクエア</p>
+                      {!walkIn && selectedOffice.address?.trimStart().startsWith('千葉県') && <p role="note" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm font-bold text-red-800">{chibaNotice}</p>}
                       <p className="text-muted-foreground">〒{selectedOffice.postal_code}</p>
                       <p className="text-muted-foreground">{selectedOffice.address}</p>
                       {selectedOffice.phone && (

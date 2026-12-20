@@ -32,6 +32,7 @@ const db = { from(table) {
   return q;
 } };
 const deps = {
+  '@/lib/walk-in': { isValidWalkInToken: () => false },
   'zod': require('zod'),
   '@/lib/kyc/reverification': { approvalAfterCutoff: (created, cutoff) => !cutoff || Date.parse(created) >= Date.parse(cutoff), kycReverificationKey: () => 'fixture-key' },
   '@/lib/kyc/shared-approval': {

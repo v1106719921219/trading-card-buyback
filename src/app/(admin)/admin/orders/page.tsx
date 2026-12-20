@@ -3,6 +3,7 @@
 import { corporateRoleLabel, corporateUnverified, isCorporateOrder } from '@/lib/corporate-display'
 import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
+import { LineEstimates } from '@/components/admin/line-estimates'
 import { AdminHeader } from '@/components/admin/header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -545,6 +546,8 @@ export default function OrdersPage() {
           </>
         }
       />
+
+      {!isChiba && <LineEstimates />}
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">

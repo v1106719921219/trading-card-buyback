@@ -23,7 +23,7 @@ interface LineAction {
 // チャンネルアクセストークンをChannel ID＋Secretから発行してキャッシュする（30日有効・自動更新）
 // LINE Developersにログインできなくても、Channel ID＋Secretさえあれば送信できる
 let tokenCache: { token: string; expiresAt: number } | null = null
-async function getChannelAccessToken(): Promise<string | null> {
+export async function getChannelAccessToken(): Promise<string | null> {
   const channelId = process.env.LINE_CHANNEL_ID
   const channelSecret = process.env.LINE_CHANNEL_SECRET
 

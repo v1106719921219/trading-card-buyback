@@ -17,7 +17,11 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withSentryConfig(nextConfig, {
+// Keep runtime monitoring. No release, source-map or telemetry uploads at build time.
+export default process.env.OFFLINE_BUILD === '1' ? nextConfig : withSentryConfig(nextConfig, {
+  telemetry: false,
+  sourcemaps: { disable: true },
+  release: { create: false, finalize: false },
   silent: true,
   org: "kaitorisquare",
   project: "javascript-nextjs",

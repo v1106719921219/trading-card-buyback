@@ -245,6 +245,25 @@ export default async function ApplyPage({
     }
   }
 
+  // This is only a cart shortcut. Identity, eKYC, pricing and order creation use the existing flow.
+  if (params.ks_prefill !== undefined) {
+    const { prefill } = await import('@/lib/square-line/handoff')
+    const listed = typeof params.ks_prefill === 'string' && !showAll && !priceAt && !priceDate && !walkInParam && !luParam && !lineItemsParam &&
+      offices.some(o=>o.id===officeIdParam) ? await prefill(tenantId,officeIdParam,params.ks_prefill) : null
+    const unique = new Set<string>()
+    for (const i of listed ?? []) {
+      const product = products.find(p=>p.id===i.id)
+      if (!product || product.price!==i.price || unique.has(i.id) || !Number.isInteger(i.qty) || i.qty<1 ||
+        i.qty>(product.subcategory?.name==='PSA10'?1:9999) || product.auto_closed_at) break
+      unique.add(i.id)
+      initialCart.push({product_id:i.id,product_name:product.name,unit_price:product.price,quantity:i.qty,category_name:product.category?.name??''})
+    }
+    if (!listed?.length || unique.size!==listed.length) return <main className="mx-auto max-w-lg p-6">
+      <h1 className="text-lg font-bold">お申し込み内容をご確認ください</h1>
+      <p className="mt-3">リンクの有効期限、買取価格または受付状況が変わりました。発送せず、公式LINEでスタッフにお問い合わせください。</p>
+    </main>
+  }
+
   // 美品査定受付の設定を取得
   const { data: arQualitySetting } = await supabase
     .from('app_settings')

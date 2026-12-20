@@ -1,4 +1,5 @@
 'use client'
+import { notice as chibaNotice } from '@/lib/square-line/estimate'
 
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useState } from 'react'
@@ -565,6 +566,7 @@ function CompleteContent() {
 
                 <div className="bg-muted p-4 rounded-md text-sm text-left">
                   <p className="font-medium mb-1">送付先</p>
+                  {office?.address?.trimStart().startsWith('千葉県') && <p role="note" className="mb-3 rounded-lg border border-amber-400 bg-amber-50 p-3 font-bold text-red-800">千葉店　{chibaNotice}</p>}
                   {office ? (
                     <>
                       <p>〒{office.postal_code}</p>

@@ -1,0 +1,58 @@
+'use server'
+import {requireRole} from '@/lib/security'
+import {available,sessions,since,destination} from '@/lib/square-line/inbox'
+import {branches,quadra,reference,type Branch,type Item} from '@/lib/square-line/estimate'
+import {approvalText} from '@/lib/square-line/handoff'
+import {getChannelAccessToken} from '@/lib/line'
+import {decryptSecret} from '@/lib/signed-payload'
+
+async function operator(){
+  const {user}=await requireRole(['admin','manager','staff'])
+  return user?.tenant_id===quadra && await available()?user:null
+}
+const destinations=Object.keys(branches) as Branch[]
+export async function getEstimates(){
+  if(!await operator())return null
+  const {data,error}=await sessions().select('id,parsed_items,state,updated_at').eq('tenant_id',quadra)
+    .like('line_user_id','ks:%').in('state',['ks_pending',...destinations.map(p=>'ks_sending_'+p)])
+    .gt('updated_at',since(23)).order('updated_at').limit(100)
+  if(error)throw Error('受付一覧を取得できません。')
+  return data.map(row=>({id:row.id as string,items:row.parsed_items as Item[],time:row.updated_at as string,
+    retry:destinations.find(p=>row.state==='ks_sending_'+p)}))
+}
+export async function decideEstimate(id:string,place:Branch|'close'){
+  const staff=await operator()
+  if(!staff||typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||typeof place!=='string'||(place!=='close'&&!Object.hasOwn(branches,place)))
+    return {error:'権限と受付番号をご確認ください。'}
+  const base=()=>sessions().select('state,parsed_items,raw_text,updated_at').eq('tenant_id',quadra).like('line_user_id','ks:%').eq('id',id)
+  const {data:row}=await base().gt('updated_at',since(23)).maybeSingle()
+  const sending='ks_sending_'+place
+  if(!row||(row.state!=='ks_pending'&&row.state!==sending))return {error:'処理済みか期限切れです。一覧を更新してください。'}
+  const change=(state:string,old:string,clear=false)=>sessions().update({state,updated_at:new Date().toISOString(),
+    ...(clear?{raw_text:null}:{})}).eq('tenant_id',quadra).eq('id',id).like('line_user_id','ks:%').eq('state',old).select('id').maybeSingle()
+  if(place==='close'){
+    const {data}=await change('ks_closed','ks_pending',true)
+    return data?{success:true}:{error:'受付が更新されました。一覧を更新してください。'}
+  }
+  const user=decryptSecret(row.raw_text,'estimate:'+id)
+  if(!/^U[a-f0-9]{32}$/i.test(user))return {error:'LINEでの連絡先を確認してください。'}
+  const items=await destination(place,row.parsed_items)
+  if(!items)return {error:branches[place].name+'の受付商品・価格・配送先と一致しません。公式LINEで個別にご確認ください。'}
+  const message=approvalText(id,place,items)
+  if(!message)return {error:'申込リンクが長すぎます。公式LINEで個別にご案内ください。'}
+  const token=await getChannelAccessToken()
+  if(!token)return {error:'公式LINEに接続できません。'}
+  if(row.state==='ks_pending'){
+    const {data}=await change(sending,'ks_pending')
+    if(!data)return {error:'別の担当者が処理しています。一覧を更新してください。'}
+  }
+  // The same immutable ticket keeps the same LINE retry key, even after a timeout.
+  const response=await fetch('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(7500),
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Line-Retry-Key':id},
+    body:JSON.stringify({to:user,messages:[{type:'text',text:message}]})}).catch(()=>null)
+  if(!response?.ok&&!(response?.status===409&&response.headers.get('x-line-accepted-request-id')))
+    return {error:'送信を確認できません。トークを確認し、同じ拠点で再試行してください。'}
+  const {data}=await change('ks_sent_'+place,sending,true)
+  console.info('LINE査定承認',reference(id),place,staff.id)
+  return data?{success:true}:{error:'LINE送信済みです。受付の記録を確認してください。'}
+}

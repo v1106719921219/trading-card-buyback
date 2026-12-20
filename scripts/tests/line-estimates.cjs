@@ -1,0 +1,98 @@
+// Offline test of the new, opt-in inbox. No real messages or production writes.
+const assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript')
+const {randomUUID}=require('node:crypto')
+const env={LINE_CHANNEL_ID:'2000740043',LINE_CHANNEL_SECRET:'mock',NEXT_PUBLIC_LIFF_ID:'2011335597-TeRNC7Jm',ORDER_ACCESS_SECRET:'a'.repeat(40)}
+let staff=null, inbox=[], replies=[], pushes=[],fail=false
+function table(name){
+  assert(['line_sessions','offices'].includes(name))
+  const conditions=[]
+  let patch,del=false
+  const query={
+    select(){return query},eq(k,v){conditions.push(r=>r[k]===v);return query},gt(k,v){conditions.push(r=>r[k]>v);return query},
+    lt(k,v){conditions.push(r=>r[k]<v);return query},like(k,v){conditions.push(r=>r[k].startsWith(v.slice(0,-1)));return query},
+    in(k,values){conditions.push(r=>values.includes(r[k]));return query},order(){return query},limit(){return query},
+    update(value){patch=value;return query},delete(){del=true;return query},
+    insert(data){inbox.push({...data,id:randomUUID(),created_at:new Date().toISOString()});return {error:null}},
+    single(){return {data:{address:'千葉県見本',postal_code:'000',phone:'000'}}},
+    async maybeSingle(){const x=await query;return {data:x.data[0]??null}},
+    then(done){const hit=inbox.filter(r=>conditions.every(f=>f(r)));if(del)inbox=inbox.filter(r=>!hit.includes(r));if(patch)hit.forEach(r=>Object.assign(r,patch));done({data:structuredClone(hit)})}
+  };return query
+}
+const main={from:table},other={from:table}
+const fixtures={
+ 'server-only':{},'@/lib/supabase/admin':{createAdminClient:()=>main,createChibaAdminClient:()=>other},
+ '@/lib/security':{requireRole:async()=>({user:staff})},
+ '@/lib/tenant':{getTenant:async()=>({id:logic.quadra,slug:'quadra'})},
+ '@/lib/line':{getChannelAccessToken:async()=>'mock',sendTextMessage:async(t,m)=>replies.push(m)},
+ '@/lib/public-price-catalog':{publicPriceCatalog:async client=>({products:client===main?products:chibaProducts})},
+ '@/lib/shared-rate-limit':{limitPublicRequest:async()=>true}
+}
+function load(name){
+ if(fixtures[name])return fixtures[name]
+ if(!name.startsWith('@/'))return require(name)
+ const source=ts.transpileModule(fs.readFileSync('src/'+name.slice(2)+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+ const out={}
+ new Function('exports','require','process','fetch',source)(out,key=>load(key.replace(/^\.\//,'@/lib/square-line/')),{env},async(url,req)=>{
+   assert.equal(url,'https://api.line.me/v2/bot/message/push')
+   pushes.push({body:JSON.parse(req.body),key:req.headers['X-Line-Retry-Key']})
+   return new Response(null,{status:fail?503:200})
+ })
+ return fixtures[name]=out
+}
+const logic=load('@/lib/square-line/estimate'),handler=load('@/lib/square-line/inbox'),links=load('@/lib/square-line/handoff')
+const actions=load('@/actions/line-estimates'),entry=load('@/app/api/public/line-estimate/route')
+const products=Array.from({length:301},(_,i)=>({name:'商品'+i,category:{name:'カード'},subcategory:{name:'シュリンク付きBOX'},model_number:null,set_number:'M1',max_quantity:100,price:200+i,id:randomUUID()}))
+const chibaProducts=products.slice(0,60).map(p=>({...p,id:randomUUID(),set_number:null}))
+const cart=products.slice(0,60).map(p=>[p.id,2,p.price])
+const selected=logic.selection(cart,products)
+assert.equal(logic.selection([cart[0],cart[0]],products),null)
+assert.equal(logic.selection([[products[0].id,2,99]],products),null)
+assert.equal(logic.remap(selected,[...chibaProducts,chibaProducts[0]],true),null)
+assert.equal(logic.remap(selected,[],true),null)
+assert.equal(logic.selection(products.map(p=>[p.id,1,p.price]),products).length,301)
+const id=randomUUID()
+assert.doesNotMatch(links.approvalText(id,'tokyo',selected),/千葉店|ヤマト/)
+assert.doesNotMatch(links.approvalText(id,'yamaguchi',selected),/千葉店|ヤマト/)
+const customer='U'+'b'.repeat(32)
+async function mainTest(){
+ const request=new Request('https://example.invalid/api/public/line-estimate',{method:'POST',headers:{host:'example.invalid',origin:'https://example.invalid','content-type':'application/json'},body:JSON.stringify(cart)})
+ const draft=await entry.POST(request)
+ assert.equal(draft.status,200)
+ const {text}=await draft.json()
+ const event={mode:'active',source:{type:'user',userId:customer},message:{text},replyToken:'mock'}
+ for(const value of ['質問','連携 abc','見積番号 123','査定申込']){
+   assert.equal(await handler.acceptEstimate({...event,message:{text:value}},logic.quadra),false)
+ }
+ assert.equal(await handler.acceptEstimate(event,logic.chiba),false)
+ assert.equal(await handler.acceptEstimate({...event,source:{...event.source,type:'group'}},logic.quadra),false)
+ assert.equal(replies.length,0)
+ await handler.acceptEstimate(event,logic.quadra)
+ assert.match(replies[0],/まだ確定していません/)
+ assert(!JSON.stringify(inbox).includes(customer))
+ assert.equal(await actions.getEstimates(),null)
+ staff={id:'staff',tenant_id:logic.quadra}
+ const rows=await actions.getEstimates()
+ assert.equal(rows.length,1)
+ assert(!JSON.stringify(rows).includes('raw_text'))
+ fail=true
+ const ref=rows[0].id
+ assert((await actions.decideEstimate(ref,'chiba')).error)
+ assert((await actions.decideEstimate(ref,'tokyo')).error)
+ fail=false
+ assert((await actions.decideEstimate(ref,'chiba')).success)
+ assert.equal(pushes.length,2)
+ assert.deepEqual(pushes[0],pushes[1])
+ assert.equal(pushes[0].body.to,customer)
+ const msg=pushes[1].body.messages[0].text
+ assert.match(msg,/千葉店[\s\S]*必ずヤマト運輸/)
+ const url=new URL(msg.split('\n').find(l=>l.startsWith('https://')))
+ assert(url.href.length<=1950&&!url.href.includes(customer))
+ const data=await links.prefill(logic.chiba,url.searchParams.get('office_id'),url.searchParams.get('ks_prefill'))
+ assert.deepEqual(data,chibaProducts.map(p=>({id:p.id,qty:2,price:p.price})))
+ assert.equal(inbox[0].raw_text,null)
+ assert((await actions.decideEstimate(ref,'chiba')).error)
+ assert.equal(pushes.length,2)
+ assert.equal((await actions.getEstimates()).length,0)
+ console.log('PASS 301 selections, isolated chat, staff access, private contact, single approval, retry key, Chiba 60-item prefill and delivery notice')
+}
+mainTest().catch(e=>{console.error(e);process.exitCode=1})

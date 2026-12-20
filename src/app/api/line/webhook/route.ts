@@ -68,6 +68,12 @@ async function handleTextMessage(event: any, tenantId: string, tenantSlug: strin
     return
   }
 
+  if (tenantSlug === 'quadra' && userMessage.startsWith('査定申込') && userMessage.includes('見積番号 ')) {
+    const { acceptEstimate } = await import('@/lib/square-line/inbox')
+    await acceptEstimate(event, tenantId)
+    return
+  }
+
   // それ以外のメッセージは手動運用のため自動応答しない（スタッフがチャットで対応）
 }
 

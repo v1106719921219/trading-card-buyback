@@ -1,0 +1,67 @@
+'use client'
+import {useEffect,useState,useCallback,useRef} from 'react'
+import {getEstimates,decideEstimate} from '@/actions/line-estimates'
+import {amount,branches,reference,yen,type Branch} from '@/lib/square-line/estimate'
+import {toast} from 'sonner'
+
+export function LineEstimates(){
+  const [rows,setRows]=useState<Awaited<ReturnType<typeof getEstimates>>>(null)
+  const [busy,setBusy]=useState(false)
+  const [failed,setFailed]=useState(false)
+  const [pending,setPending]=useState<{id:string;place:Branch;left:number}|null>(null)
+  const lock=useRef(false)
+  const refresh=useCallback(async()=>{
+    try{setRows(await getEstimates());setFailed(false)}
+    catch{setFailed(true)}
+  },[])
+  useEffect(()=>{
+    void refresh()
+    const timer=setInterval(()=>{if(!document.hidden&&!lock.current)void refresh()},60000)
+    return ()=>clearInterval(timer)
+  },[refresh])
+  const submit=useCallback(async(id:string,place:Branch|'close')=>{
+    if(lock.current)return
+    lock.current=true
+    setBusy(true)
+    try{
+      const result=await decideEstimate(id,place)
+      if(result.error)toast.error(result.error)
+      else toast.success(place==='close'?'個別対応に変更しました。':branches[place].name+'の申込案内をLINEに送信しました。')
+    }catch{toast.error('処理結果をご確認ください。')}
+    finally{await refresh();setBusy(false);lock.current=false}
+  },[refresh])
+  useEffect(()=>{
+    if(!pending)return
+    const timer=setTimeout(()=>{
+      if(pending.left>1)setPending({...pending,left:pending.left-1})
+      else {setPending(null);void submit(pending.id,pending.place)}
+    },1000)
+    return ()=>clearTimeout(timer)
+  },[pending,submit])
+  if(!rows&&!failed)return null
+  return <section className="mb-4 rounded-xl border bg-white p-4 text-zinc-900" id="line-estimates">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-bold">LINE査定　{failed?'取得エラー':'承認待ち '+rows?.length+'件'}</h2>
+      <div className="flex items-center gap-4 text-sm">
+        <a className="underline" href="/line-estimate" target="_blank" rel="noopener">お客様用の見積ページ</a>
+        <button className="rounded-lg border px-3 py-2" disabled={busy||!!pending} onClick={refresh}>一覧を更新</button>
+      </div>
+    </div>
+    {rows && !failed && <p className="mt-2 text-sm text-zinc-600">専用の見積ページからLINEで届いた依頼を23時間表示します。通常のトークは従来どおり個別にご対応ください。</p>}
+    {failed&&<p role="alert">受付を取得できません。一覧を更新してください。</p>}
+    {!failed&&rows?.map(r=><div key={r.id} className="mt-3 space-y-2 border-t pt-3 text-sm">
+      <div className="flex flex-wrap justify-between"><b>受付 {reference(r.id)}　{new Date(r.time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})}</b><b>{yen(amount(r.items))}</b></div>
+      <ul className="max-h-56 overflow-auto">{r.items.map(i=><li key={i.id}>{i.sub}　{i.name} {i.set} {i.model}　{yen(i.price)} × {i.qty}点</li>)}</ul>
+      {pending?.id===r.id?<div role="status">{branches[pending.place].name}で承認　{pending.left}秒後にLINE送信
+        <button className="ml-2 rounded-lg border p-3 font-bold" onClick={()=>setPending(null)}>取り消す</button></div>:
+        <><p>{r.retry?'送信結果をトークでご確認ください。':'選択から3秒後に申込リンクを送信します。千葉店は別法人で、ヤマト運輸限定です。'}</p>
+        <div className="flex flex-wrap gap-2">
+          {(Object.keys(branches) as Branch[]).filter(p=>!r.retry||r.retry===p).map(place=>
+            <button key={place} disabled={busy||!!pending} className="rounded-lg bg-zinc-900 px-4 py-3 font-bold text-white disabled:opacity-50" onClick={()=>setPending({id:r.id,place,left:3})}>{branches[place].name}で{r.retry?'再試行':'承認'}</button>)}
+          {!r.retry&&<button className="rounded-lg border px-3 py-2" disabled={busy||!!pending} onClick={()=>{
+            if(confirm('受付 '+reference(r.id)+' を一覧から外して個別対応にしますか？ LINEは送信されません。'))void submit(r.id,'close')
+          }}>個別対応にする</button>}
+        </div></>}
+    </div>)}
+  </section>
+}
