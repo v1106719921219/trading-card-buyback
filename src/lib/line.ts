@@ -23,7 +23,7 @@ interface LineAction {
 // チャンネルアクセストークンをChannel ID＋Secretから発行してキャッシュする（30日有効・自動更新）
 // LINE Developersにログインできなくても、Channel ID＋Secretさえあれば送信できる
 let tokenCache: { token: string; expiresAt: number } | null = null
-export async function getChannelAccessToken(): Promise<string | null> {
+export async function getChannelAccessToken(signal?: AbortSignal): Promise<string | null> {
   const channelId = process.env.LINE_CHANNEL_ID
   const channelSecret = process.env.LINE_CHANNEL_SECRET
 
@@ -32,6 +32,7 @@ export async function getChannelAccessToken(): Promise<string | null> {
     if (tokenCache && tokenCache.expiresAt > Date.now() + 60_000) return tokenCache.token
     try {
       const res = await fetch('https://api.line.me/v2/oauth/accessToken', {
+        signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -108,11 +109,12 @@ export async function pushTextMessage(lineUserId: string, text: string): Promise
 }
 
 // 手動でLINEトークを探す際に使う表示名を取得（ブロック・未フレンドだと404で取得できない）
-export async function getLineProfile(lineUserId: string): Promise<{ displayName: string } | null> {
-  const channelAccessToken = await getChannelAccessToken()
+export async function getLineProfile(lineUserId: string, options?: { token: string; signal: AbortSignal }): Promise<{ displayName: string } | null> {
+  const channelAccessToken = options?.token ?? await getChannelAccessToken()
   if (!channelAccessToken) return null
 
   const res = await fetch(`https://api.line.me/v2/bot/profile/${lineUserId}`, {
+    cache: 'no-store', signal: options?.signal,
     headers: { Authorization: `Bearer ${channelAccessToken}` },
   })
   if (!res.ok) return null

@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript')
 const {randomUUID}=require('node:crypto')
 const env={LINE_CHANNEL_ID:'2000740043',LINE_CHANNEL_SECRET:'mock',NEXT_PUBLIC_LIFF_ID:'2011335597-TeRNC7Jm',ORDER_ACCESS_SECRET:'a'.repeat(40)}
+let profileCalls=0, profileError=false
 let staff=null, inbox=[], replies=[], pushes=[],fail=false
 function table(name){
   assert(['line_sessions','offices'].includes(name))
@@ -23,7 +24,13 @@ const fixtures={
  'server-only':{},'@/lib/supabase/admin':{createAdminClient:()=>main,createChibaAdminClient:()=>other},
  '@/lib/security':{requireRole:async()=>({user:staff})},
  '@/lib/tenant':{getTenant:async()=>({id:logic.quadra,slug:'quadra'})},
- '@/lib/line':{getChannelAccessToken:async()=>'mock',sendTextMessage:async(t,m)=>replies.push(m)},
+ '@/lib/line':{getChannelAccessToken:async()=>'mock',getLineProfile:async(uid,options)=>{
+    profileCalls++
+    assert.equal(uid,customer)
+    assert.equal(options.token,'mock')
+    if(profileError)throw Error('profile unavailable')
+    return {displayName:' テスト利用者 🌸 ',pictureUrl:'not-for-browser'}
+  },sendTextMessage:async(t,m)=>replies.push(m)},
  '@/lib/public-price-catalog':{publicPriceCatalog:async client=>({products:client===main?products:chibaProducts})},
  '@/lib/shared-rate-limit':{limitPublicRequest:async()=>true}
 }
@@ -72,10 +79,22 @@ async function mainTest(){
  assert.match(replies[0],/60種類　買取予定額 27,540円/)
  assert(!JSON.stringify(inbox).includes(customer))
  assert.equal(await actions.getEstimates(),null)
+ staff={id:'staff',tenant_id:logic.chiba}
+ assert.equal(await actions.getEstimates(),null)
+ assert.equal(profileCalls,0)
  staff={id:'staff',tenant_id:logic.quadra}
  const rows=await actions.getEstimates()
  assert.equal(rows.length,1)
  assert(!JSON.stringify(rows).includes('raw_text'))
+ assert.equal(rows[0].lineName,'テスト利用者 🌸')
+ assert(!JSON.stringify(rows).includes(customer))
+ assert(!JSON.stringify(rows).includes('not-for-browser'))
+ assert.equal(profileCalls,1)
+ profileError=true
+ assert.equal((await actions.getEstimates())[0].lineName,null)
+ profileError=false
+ assert.equal(pushes.length,0)
+ console.log('PASS pending LINE name, tenant isolation, minimal fields and fallback')
  fail=true
  const ref=rows[0].id
  assert((await actions.decideEstimate(ref,'chiba')).error)

@@ -50,11 +50,21 @@ export function LineEstimates(){
     {rows && !failed && <p className="mt-2 text-sm text-zinc-600">専用の見積ページからLINEで届いた依頼を23時間表示します。通常のトークは従来どおり個別にご対応ください。</p>}
     {failed&&<p role="alert">受付を取得できません。一覧を更新してください。</p>}
     {!failed&&rows?.map(r=><div key={r.id} className="mt-3 space-y-2 border-t pt-3 text-sm">
-      <div className="flex flex-wrap justify-between"><b>受付 {reference(r.id)}　{new Date(r.time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})}</b><b>{yen(amount(r.items))}</b></div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-1 text-emerald-900">
+            <span className="shrink-0 text-xs font-medium">LINE名</span>
+            <bdi className="min-w-0 font-bold wrap-anywhere">{r.lineName??'未取得'}</bdi>
+          </span>
+          <b>受付 {reference(r.id)}</b>
+          <span className="text-xs text-zinc-600">{new Date(r.time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})}</span>
+        </div>
+        <b className="tabular-nums">{yen(amount(r.items))}</b>
+      </div>
       <ul className="max-h-56 overflow-auto">{r.items.map(i=><li key={i.id}>{i.sub}　{i.name} {i.set} {i.model}　{yen(i.price)} × {i.qty}点</li>)}</ul>
       {pending?.id===r.id?<div role="status">{branches[pending.place].name}で承認　{pending.left}秒後にLINE送信
         <button className="ml-2 rounded-lg border p-3 font-bold" onClick={()=>setPending(null)}>取り消す</button></div>:
-        <><p>{r.retry?'送信結果をトークでご確認ください。':'選択から3秒後に申込リンクを送信します。千葉店は別法人で、ヤマト運輸限定です。'}</p>
+        <>{r.retry&&<p>送信結果をトークでご確認ください。</p>}
         <div className="flex flex-wrap gap-2">
           {(Object.keys(branches) as Branch[]).filter(p=>!r.retry||r.retry===p).map(place=>
             <button key={place} disabled={busy||!!pending} className="rounded-lg bg-zinc-900 px-4 py-3 font-bold text-white disabled:opacity-50" onClick={()=>setPending({id:r.id,place,left:3})}>{branches[place].name}で{r.retry?'再試行':'承認'}</button>)}

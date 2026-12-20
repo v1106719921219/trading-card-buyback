@@ -3,7 +3,7 @@ import {requireRole} from '@/lib/security'
 import {available,sessions,since,destination} from '@/lib/square-line/inbox'
 import {branches,quadra,reference,type Branch,type Item} from '@/lib/square-line/estimate'
 import {approvalText} from '@/lib/square-line/handoff'
-import {getChannelAccessToken} from '@/lib/line'
+import {getChannelAccessToken,getLineProfile} from '@/lib/line'
 import {decryptSecret} from '@/lib/signed-payload'
 
 async function operator(){
@@ -11,13 +11,43 @@ async function operator(){
   return user?.tenant_id===quadra && await available()?user:null
 }
 const destinations=Object.keys(branches) as Branch[]
+// Resolve names only for the authorized, pending list. Never return or persist the profile or user ID.
+async function pendingNames(rows: {id:string;raw_text:string|null}[]){
+  const names=new Map<string,string>()
+  const refs=new Map<string,string[]>()
+  for(const row of rows){
+    if(!row.raw_text)continue
+    try{
+      const uid=decryptSecret(row.raw_text,'estimate:'+row.id)
+      if(/^U[a-f0-9]{32}$/i.test(uid))refs.set(uid,[...(refs.get(uid)??[]),row.id])
+    }catch{ /* One unreadable contact must not block the rest of the list. */ }
+  }
+  if(!refs.size)return names
+  const signal=AbortSignal.timeout(3500)
+  const token=await getChannelAccessToken(signal).catch(()=>null)
+  if(!token)return names
+  const queue=refs.entries()
+  async function worker(){
+    for(const [uid,ids] of queue){
+      if(!token||signal.aborted)return
+      const profile=await getLineProfile(uid,{token,signal}).catch(()=>null)
+      if(typeof profile?.displayName!=='string')continue
+      const name=profile.displayName.replace(/[\u202a-\u202e\u2066-\u2069]/g,'').trim()
+      if(name)for(const id of ids)names.set(id,name)
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(refs.size,6)},worker))
+  return names
+}
+
 export async function getEstimates(){
   if(!await operator())return null
-  const {data,error}=await sessions().select('id,parsed_items,state,updated_at').eq('tenant_id',quadra)
+  const {data,error}=await sessions().select('id,parsed_items,state,updated_at,raw_text').eq('tenant_id',quadra)
     .like('line_user_id','ks:%').in('state',['ks_pending',...destinations.map(p=>'ks_sending_'+p)])
     .gt('updated_at',since(23)).order('updated_at').limit(100)
   if(error)throw Error('受付一覧を取得できません。')
-  return data.map(row=>({id:row.id as string,items:row.parsed_items as Item[],time:row.updated_at as string,
+  const names=await pendingNames(data)
+  return data.map(row=>({id:row.id as string,lineName:names.get(row.id)??null,items:row.parsed_items as Item[],time:row.updated_at as string,
     retry:destinations.find(p=>row.state==='ks_sending_'+p)}))
 }
 export async function decideEstimate(id:string,place:Branch|'close'){
