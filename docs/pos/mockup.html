@@ -270,7 +270,7 @@ function stepPresent(){
 }
 function stepIdentity(){
   const c=state.customer,i=state.idc;const a=age(i.birth);
-  const types=['運転免許証','マイナンバーカード','パスポート','在留カード','健康保険証','その他'];
+  const types=['運転免許証','マイナンバーカード','パスポート','在留カード','その他'];
   return `${c?`<div class="card"><h2>前回の本人確認</h2><div class="row" style="justify-content:space-between"><div><b>${c.name}</b> ・ ${c.last} に ${c.idType} で確認<br><small class="muted">${c.address} ・ ${c.birth} 生 ・ ${c.job}</small></div><button class="btn" id="reuse">前回の内容を使う</button></div><div class="muted" style="margin-top:6px">使う場合も書類の提示は受け、変更がないか確認します。</div></div>`:''}
   <div class="card"><h2>確認方法</h2>
    <div class="row"><button class="chip ${!i.hand?'on':''}" id="m-doc">身分証の提示</button><button class="chip ${i.hand?'on':''}" id="m-hand">書類がない（面前で手書き）</button></div>

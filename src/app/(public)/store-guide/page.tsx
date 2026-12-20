@@ -37,7 +37,7 @@ const STORE_LOGOS: Record<string, { src: string; width: number; height: number }
   'yamaguchi-cardshop': { src: '/images/stores/yamaguchi-cardshop-logo.png', width: 1200, height: 605 },
 }
 
-const DOCUMENTS = ['運転免許証', 'マイナンバーカード', 'パスポート', '在留カード', '健康保険証']
+const DOCUMENTS = ['運転免許証', 'マイナンバーカード', 'パスポート', '在留カード']
 
 export default async function StoreGuidePage() {
   const tenant = await getTenant()

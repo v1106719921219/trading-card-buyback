@@ -162,18 +162,23 @@ export function formatIntakeDateTime(iso: string): string {
 
 export type IdentityMethod = 'id_document' | 'handwritten'
 
-/** 店頭で受け付ける本人確認書類（docs/pos/design.md 5.2 節）。保険証は記号・番号を保存しないため撮影不可 */
+/** 店頭で受け付ける本人確認書類（docs/pos/design.md 5.2 節）。健康保険証は受け付けない（2026-12-21） */
 export const IDENTITY_DOCUMENT_TYPES: { value: string; label: string; photoAllowed: boolean; note?: string }[] = [
   { value: 'drivers_license', label: '運転免許証', photoAllowed: true },
   { value: 'mynumber_card', label: 'マイナンバーカード', photoAllowed: true, note: '表面だけを確認する。裏面（個人番号）は見ない・控えない' },
   { value: 'passport', label: 'パスポート', photoAllowed: true },
   { value: 'residence_card', label: '在留カード', photoAllowed: true },
-  { value: 'health_insurance', label: '健康保険証', photoAllowed: false, note: '記号・番号は控えない' },
   { value: 'other', label: 'その他', photoAllowed: true },
 ]
 
+/** 今は選べないが、過去の記録に残っている書類の表記（台帳・申込書の表示用） */
+const RETIRED_IDENTITY_DOCUMENT_LABELS: Record<string, string> = {
+  health_insurance: '健康保険証',
+}
+
 export function identityDocumentLabel(value: string | null | undefined): string {
-  return IDENTITY_DOCUMENT_TYPES.find((d) => d.value === value)?.label ?? (value || '')
+  if (!value) return ''
+  return IDENTITY_DOCUMENT_TYPES.find((d) => d.value === value)?.label ?? RETIRED_IDENTITY_DOCUMENT_LABELS[value] ?? value
 }
 
 /** 台帳に書く確認方法の表記 */
