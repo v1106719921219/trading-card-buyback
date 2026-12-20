@@ -87,22 +87,31 @@ export default async function StoreGuidePage() {
 
         <section className="rounded-xl border border-[#e6ded7] bg-white p-5">
           <h2 className="text-lg font-bold">お持ちいただくもの</h2>
-          <ul className="mt-3 flex flex-col gap-3 text-sm leading-6">
-            <li>
-              <p className="font-bold text-base">売りたい商品</p>
+          <ul className="mt-3 flex flex-col gap-4 text-sm leading-6">
+            <li className="flex gap-3">
+              <span aria-hidden className="mt-2 h-3 w-3 shrink-0 rounded-sm bg-[#e97829]" />
+              <div className="min-w-0">
+                <p className="font-bold text-base">売りたい商品</p>
+              </div>
             </li>
-            <li>
-              <p className="font-bold text-base">身分証の原本（いずれか 1 点）</p>
-              <ul className="mt-1 flex flex-wrap gap-2">
-                {DOCUMENTS.map((d) => (
-                  <li key={d} className="rounded-full border border-[#f0c9a8] bg-[#fdf3ea] px-3 py-1">{d}</li>
-                ))}
-              </ul>
-              <p className="mt-2 text-[#5c6064]">有効期限内で、現在のご住所が確認できるものをお持ちください。コピーや写真の画面では受け付けできません。</p>
+            <li className="flex gap-3">
+              <span aria-hidden className="mt-2 h-3 w-3 shrink-0 rounded-sm bg-[#e97829]" />
+              <div className="min-w-0">
+                <p className="font-bold text-base">身分証の原本（いずれか 1 点）</p>
+                <ul className="mt-1 flex flex-wrap gap-2">
+                  {DOCUMENTS.map((d) => (
+                    <li key={d} className="rounded-full border border-[#f0c9a8] bg-[#fdf3ea] px-3 py-1">{d}</li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[#5c6064]">有効期限内で、現在のご住所が確認できるものをお持ちください。コピーや写真の画面では受け付けできません。</p>
+              </div>
             </li>
-            <li>
-              <p className="font-bold text-base">LINE アプリの入ったスマートフォン</p>
-              <p className="text-[#5c6064]">お持ちでない方は、スタッフにお声がけください。</p>
+            <li className="flex gap-3">
+              <span aria-hidden className="mt-2 h-3 w-3 shrink-0 rounded-sm bg-[#e97829]" />
+              <div className="min-w-0">
+                <p className="font-bold text-base">LINE アプリの入ったスマートフォン</p>
+                <p className="text-[#5c6064]">お持ちでない方は、スタッフにお声がけください。</p>
+              </div>
             </li>
           </ul>
         </section>
