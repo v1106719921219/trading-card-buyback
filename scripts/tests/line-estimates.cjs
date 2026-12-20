@@ -9,6 +9,7 @@ const discordMessages=new Map()
 let notices=[],discordStatus=200,displayName=' テスト利用者 🌸 '
 let profileCalls=0, profileError=false
 let collisions=1
+let replyBatch=[]
 let staff=null, inbox=[], replies=[], pushes=[],fail=false
 let orders=[],linesDB=[],kyc=true,backup=[],failItems=false
 const line='U'+'c'.repeat(32)
@@ -74,7 +75,7 @@ const fixtures={
     assert.equal(options.token,'mock')
     if(profileError)throw Error('profile unavailable')
     return {displayName,pictureUrl:'not-for-browser'}
-  },replyMessage:async(t,m)=>replies.push(...m.map(x=>x.text)),sendTextMessage:async(t,m)=>replies.push(m)},
+  },replyMessage:async(t,m)=>{replyBatch=m;replies.push(...m.filter(x=>x.type==='text').map(x=>x.text))},sendTextMessage:async(t,m)=>replies.push(m)},
  '@/lib/public-price-catalog':{publicPriceCatalog:async client=>({products:client===main?products:chibaProducts})},
  '@/lib/shared-rate-limit':{limitPublicRequest:async()=>true}
 }
@@ -338,6 +339,27 @@ async function mainTest(){
    customer:{customer_name:'テスト太郎',customer_line_name:'テスト',customer_birth_date:'1990-01-01',customer_occupation:'会社員',
     customer_prefecture:'東京都',customer_address:'見本住所',customer_not_invoice_issuer:true,invoice_issuer_number:'',
     bank_name:'テスト銀行',bank_branch:'見本支店',bank_account_type:'普通',bank_account_number:'1234567',bank_account_holder:'テストタロウ'}}
+ const {lineMessages}=load('@/lib/square-line/menu')
+ const editLabel='📋 申込内容を確認・変更する',trackLabel='🚚 追跡番号を登録する',helpLabel='💬 スタッフに相談する'
+ function buttons(batch,labels){
+   assert(batch.length<=5)
+   const last=batch.at(-1)
+   assert.equal(last.type,'template')
+   assert.equal(last.template.type,'buttons')
+   assert(last.altText.length<=400 && last.template.text.length<=60 && last.template.title.length<=40)
+   const actions=last.template.actions
+   assert.deepEqual(actions.map(a=>a.label),labels)
+   assert(actions.every(a=>a.type==='uri' && a.label.length<=20 && a.uri.length<=1000 && new URL(a.uri).protocol==='https:'))
+   assert(!JSON.stringify(batch).includes(customer))
+   assert(!batch.some(m=>m.text?.includes('liff.line.me')))
+   return actions.map(a=>new URL(a.uri))
+ }
+ const five=lineMessages(id,['1','2','3','4','5'],{stage:'approved',place:'tokyo',order:'BB-1'})
+ assert.equal(five.length,5)
+ assert.equal(five.at(-1).quickReply.items.length,3)
+ assert.equal(five.map(x=>x.text).join(''),'12345')
+ const {saveTracking}=load('@/lib/order-tracking')
+ const shipment=(o,input,owner=line)=>saveTracking(main,{column:'line_user_id',value:owner},o.order_number,input)
  async function collect(){
    const before=notices.length
    const message=await (await entry.POST(new Request(request.clone().url,{method:'POST',headers:request.headers,body:JSON.stringify(cart.slice(0,3))}))).json()
@@ -345,7 +367,7 @@ async function mainTest(){
    await handler.acceptEstimate({...event,message},logic.quadra)
    assert.equal(ticket.state,'ks_collect')
    assert.equal(notices.length,before)
-   const url=new URL(replies.at(-1).split('\n').find(s=>s.startsWith('https://')))
+   const [url]=buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
    assert(!url.href.includes(customer))
    return {ticket,token:url.searchParams.get('ks_start')}
  }
@@ -362,6 +384,8 @@ async function mainTest(){
  assert.equal(ticket.state,'ks_pending')
  assert.equal(notices.length,before+1)
  for(const row of lines)assert(pushes.at(-1).body.messages[0].text.includes(row))
+ const [pendingLink]=buttons(pushes.at(-1).body.messages,[editLabel,helpLabel])
+ assert.equal(load('@/lib/square-line/intake').editId(pendingLink.searchParams.get('ks_edit')),ticket.id)
  const list=await actions.getEstimates()
  assert(list[0].submitted&&!list[0].canChiba)
  for(const secret of [customer,line,'テスト銀行','見本住所','1234567']){
@@ -394,6 +418,10 @@ async function mainTest(){
  assert.deepEqual(pushes.at(-1),pushes.at(-2))
  assert.equal(orders.length,1)
  assert.equal(backup.length,1)
+ const [approvedLink,track,help]=buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])
+ assert.equal(track.searchParams.get('view'),'track')
+ assert.equal(track.searchParams.get('shipment'),'tokyo-BB-1')
+ assert(decodeURIComponent(help.href).includes('注文番号 BB-1'))
  const shipping=pushes.at(-1).body.messages[0].text
  for(const row of [...lines,'東京都見本','BB-1','3種類・計6点','買取予定額 1,206円','追跡番号'])assert(shipping.includes(row))
  assert.doesNotMatch(shipping,/ks_prefill|ks_start|テスト銀行|見本住所/)
@@ -419,6 +447,7 @@ async function mainTest(){
  assert.equal(linesDB[3].product_id,chibaProducts[0].id)
  assert.equal(backup.length,1)
  assert.match(pushes.at(-1).body.messages[0].text,/必ずヤマト運輸[\s\S]*千葉県見本/)
+ assert.equal(buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])[1].searchParams.get('shipment'),'chiba-BB-2')
  const {shippingTexts}=load('@/lib/square-line/intake')
  const delivery=shippingTexts(id,'BB-5','yamaguchi',{address:'山口県見本',phone:'000',postal_code:'000'},all)
  assert(delivery.length<=5&&delivery.every(s=>s.length<=5000))
@@ -428,7 +457,7 @@ async function mainTest(){
  const {editLink}=load('@/lib/square-line/intake')
  const {revise,quantities,signature}=load('@/lib/square-line/revisions')
  const codeFor=id=>new URL(editLink(id)).searchParams.get('ks_edit')
- const tokenA=codeFor(ticket.id)
+ const tokenA=approvedLink.searchParams.get('ks_edit')
  assert.match([...discordMessages.values()].find(m=>m.content.includes(logic.reference(ticket.id))).content,/🗼 東京で承認済み/)
  assert.match([...discordMessages.values()].find(m=>m.content.includes(logic.reference(another.ticket.id))).content,/🥜 千葉で承認済み/)
  assert((await edit.loadRevision(tokenA,'other')).error)
@@ -446,6 +475,8 @@ async function mainTest(){
  assert(!revise(fresh.before,fresh.catalog,[target[0],target[0]],true))
  assert(!revise(fresh.before,fresh.catalog,[[products[0].id,10000]],true))
  assert((await edit.submitRevision(tokenA,'valid',fresh.version,target,signature(after))).notice)
+ buttons(pushes.at(-1).body.messages,[helpLabel])
+ assert((await shipment(orders[0],'123456789012')).error)
  assert.equal(orders[0].status,'承認待ち')
  assert.equal(orders[0].total_amount,1206)
  assert((await edit.submitRevision(tokenA,'valid',fresh.version,target,signature(after))).error)
@@ -467,6 +498,7 @@ async function mainTest(){
  assert((await edit.decideRevision(ticket.id,ticket.updated_at,false)).error)
  assert((await edit.decideRevision(ticket.id,ticket.updated_at,true)).success)
  assert.equal(swaps,1)
+ buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])
  assert.equal(orders[0].status,'申込')
  assert.equal((await edit.revisionHistory(ticket.id)).length,1)
  assert([...discordMessages.values()].filter(m=>m.content.includes(logic.reference(ticket.id))).every(m=>m.content.includes('東京で承認済み')))
@@ -477,7 +509,27 @@ async function mainTest(){
  assert((await edit.decideRevision(ticket.id,ticket.updated_at,false)).success)
  assert.equal(orders[0].total_amount,1074)
  assert.equal((await edit.revisionHistory(ticket.id)).length,2)
- orders[0].status='発送済'
+ buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])
+ const shipmentOrder=orders[0]
+ assert((await shipment(shipmentOrder,'123456789012','other')).error)
+ assert((await shipment(shipmentOrder,'123456789012\n1234-5678-9012')).error)
+ assert((await shipment(shipmentOrder,'123456789012\ninvalid')).error)
+ assert.equal(shipmentOrder.status,'申込')
+ assert.equal(shipmentOrder.tracking_number,null)
+ const firstBatch=await shipment(shipmentOrder,'０１２３-４５６７-８９０１\r\n123456789012')
+ assert.equal(firstBatch.count,2)
+ assert.equal(shipmentOrder.status,'発送済')
+ assert.equal(shipmentOrder.tracking_number,'012345678901\n123456789012')
+ assert((await shipment(shipmentOrder,'012345678901')).error)
+ const extra=await Promise.all(['222233334444','333344445555'].map(number=>shipment(shipmentOrder,number)))
+ assert(extra.every(result=>result.success))
+ assert.deepEqual(shipmentOrder.tracking_number.split('\n').sort(),['012345678901','123456789012','222233334444','333344445555'])
+ assert.equal(shipmentOrder.total_amount,1074)
+ assert((await edit.loadRevision(tokenA,'valid')).error)
+ shipmentOrder.status='検品完了'
+ assert((await shipment(shipmentOrder,'444455556666')).error)
+ assert.equal((await shipment(orders[1],'123456789999,987654321001')).count,2)
+ console.log('PASS LINE menus, owner-scoped multi-parcel submission, duplicates, concurrent append, Chiba and status locks')
  assert((await edit.loadRevision(tokenA,'valid')).error)
  products[0].price=200
  const pendingTest=await collect()

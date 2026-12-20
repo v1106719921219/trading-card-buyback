@@ -26,7 +26,10 @@ export default async function ApplyPage({
   // LIFFの単一アプリで他ページも開けるよう、?view= で転送（エンドポイント=/apply想定）
   if (typeof params.ks_edit === 'string') return <RevisionPage token={params.ks_edit} />
   if (params.view === 'orders') redirect('/my-orders')
-  if (params.view === 'track') redirect('/track')
+  if (params.view === 'track') {
+    const target = typeof params.shipment === 'string' ? params.shipment : ''
+    redirect(target ? '/track?shipment=' + encodeURIComponent(target) : '/track')
+  }
   const priceDateParam = typeof params.price_date === 'string' ? params.price_date : undefined
   const priceAtParam = typeof params.price_at === 'string' ? params.price_at : undefined
   const requester = params.show_all === 'true' ? await getCurrentUser() : null

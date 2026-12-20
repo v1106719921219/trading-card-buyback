@@ -40,7 +40,8 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ProductSearchList, PRODUCT_OPTION_COLUMNS, type ProductOption } from '@/components/admin/product-search-list'
 import { ArrowLeft, ClipboardCheck, Clock, MapPin, Truck, ShieldCheck, ExternalLink, FileDown, Trash2, AlertTriangle, Pencil, Plus, ChevronsUpDown, IdCard, Sparkles, ArrowRightLeft } from 'lucide-react'
-import { addTrackingNumber, deleteOrder, updateOrderItemQuantities, updateBuybackType, updateOrderOffice, addOrderItem, approveOrder } from '@/actions/orders'
+import { ParcelTracking } from '@/components/public/parcel-tracking'
+import { appendStaffTracking, deleteOrder, updateOrderItemQuantities, updateBuybackType, updateOrderOffice, addOrderItem, approveOrder } from '@/actions/orders'
 import { getOrderKycInfo } from '@/actions/kyc'
 import { downloadInspectionPdf } from '@/actions/payments'
 import { PaperKycPanel } from '@/components/admin/paper-kyc-panel'
@@ -74,8 +75,6 @@ export default function OrderDetailPage() {
   const [newStatus, setNewStatus] = useState<string>('')
   const [notes, setNotes] = useState('')
   const [savingNotes, setSavingNotes] = useState(false)
-  const [newTrackingNumber, setNewTrackingNumber] = useState('')
-  const [addingTracking, setAddingTracking] = useState(false)
   const [changingStatus, setChangingStatus] = useState(false)
   const [revertingStatus, setRevertingStatus] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -296,20 +295,6 @@ export default function OrderDetailPage() {
       return
     }
     toast.success('メモを保存しました')
-  }
-
-  async function handleAddTrackingNumber() {
-    if (!order || !newTrackingNumber.trim()) return
-    setAddingTracking(true)
-    const result = await addTrackingNumber(order.order_number, newTrackingNumber.trim())
-    setAddingTracking(false)
-    if (result.error) {
-      toast.error(result.error)
-      return
-    }
-    toast.success('追跡番号を追加しました')
-    setNewTrackingNumber('')
-    fetchOrder()
   }
 
   async function handleDownloadPdf() {
@@ -1025,22 +1010,10 @@ export default function OrderDetailPage() {
                     })}
                   </div>
                 )}
-                {order.status !== '申込' && (
-                  <div className="flex gap-2">
-                    <Input
-                      value={newTrackingNumber}
-                      onChange={(e) => setNewTrackingNumber(e.target.value)}
-                      placeholder="追跡番号を追加"
-                      className="flex-1"
-                    />
-                    <Button
-                      onClick={handleAddTrackingNumber}
-                      disabled={addingTracking || !newTrackingNumber.trim()}
-                      size="sm"
-                    >
-                      {addingTracking ? '追加中...' : '追加'}
-                    </Button>
-                  </div>
+                {order.status === '発送済' && (
+                  <ParcelTracking existing={order.tracking_number} status={order.status} showSaved={false}
+                    save={value => appendStaffTracking(order.order_number, value)}
+                    onSaved={() => { void fetchOrder() }} />
                 )}
               </CardContent>
             </Card>

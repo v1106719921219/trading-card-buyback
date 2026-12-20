@@ -7,7 +7,7 @@ import {getChannelAccessToken} from '@/lib/line'
 import {markDiscord,placeLabel} from './discord'
 import {sessions} from './inbox'
 import {amount,branches,chiba,quadra,reference,selection,yen,type Branch,type Item} from './estimate'
-import {editLink} from './intake'
+import {lineMessages,type Menu} from './menu'
 import {itemCount,withDetails} from './receipt'
 import {quantities,revise,signature} from './revisions'
 
@@ -51,7 +51,7 @@ export async function owned(id:string,place:Branch,line:string) {
   if(amount(before)!==data.total_amount||before.some(i=>!i.id||!i.category))return null
   return {before,status:data.status,number:data.order_number,push:data.line_push_user_id,version:data.updated_at}
 }
-export async function sendNotice(id:string,to:string,text:string,items:Item[],key=randomUUID() as string){
+export async function sendNotice(id:string,to:string,text:string,items:Item[],menu:Menu,key=randomUUID() as string){
   const token=await getChannelAccessToken()
   if(!token)return false
   const header=text+'\n'+itemCount(items)+'　買取予定額 '+yen(amount(items))
@@ -62,7 +62,7 @@ export async function sendNotice(id:string,to:string,text:string,items:Item[],ke
     if(saved.error)return false
     pages=withDetails(copy,items,header)
   }
-  const messages=pages.map(text=>({type:'text',text}))
+  const messages=lineMessages(id,pages,menu)
   const res=await fetch('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(7500),
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Line-Retry-Key':key},
     body:JSON.stringify({to,messages})}).catch(()=>null)
@@ -124,9 +124,9 @@ export async function resolveChange(id:string,version:string,approve:boolean,sta
   const msg=['【買取スクエア】'+(approve?'変更を承認しました。':'変更はお受けできませんでした。元の申込内容が有効です。'),
     '注文番号 '+c.number+'　受付番号 '+reference(id),'発送先は先にご案内した'+branches[c.place].name+'です。',
     ...(c.place==='chiba'?['必ずヤマト運輸で発送してください。']:[]),
-    '内容に相違がある場合は発送前にこのトークでご相談ください。','▼ 申込内容を確認・変更する',c.editUrl??editLink(id),
-    '▼ 発送後の追跡番号登録','https://liff.line.me/2011335597-TeRNC7Jm?view=orders'].join('\n')
-  if(!await sendNotice(id,c.push,msg,final,c.key))return {error:'注文処理済みです。LINE通知を再試行してください。'}
+    '内容に相違がある場合は発送前にこのトークでご相談ください。'].join('\n')
+  const menu:Menu={stage:'approved',order:c.number,place:c.place,editUrl:c.editUrl}
+  if(!await sendNotice(id,c.push,msg,final,menu,c.key))return {error:'注文処理済みです。LINE通知を再試行してください。'}
   const {data}=await transition(id,state,lock.updated_at,{state:'ks_done_'+c.place,parsed_items:final,raw_text:null})
   if(!data)return changed
   const updated=await markDiscord(id,placeLabel[c.place]+(approve?'（変更承認）':'（変更見送り・元の内容で受付）'))

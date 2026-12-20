@@ -1,4 +1,5 @@
-import {intakeLink,contact} from './intake'
+import {lineMessages} from './menu'
+import {contact} from './intake'
 import {encryptSecret} from '@/lib/signed-payload'
 import 'server-only'
 import {createAdminClient,createChibaAdminClient} from '@/lib/supabase/admin'
@@ -29,7 +30,7 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   const collecting=data?.state==='ks_new'
   if(!error&&data?.state==='ks_collect'&&text===requestText(m[1],data.parsed_items)&&
      contact(data.id,data.raw_text).push===event.source.userId){
-    await sendTextMessage(event.replyToken,'お客様情報を確認してお申し込みください。\n'+intakeLink(data.id))
+    await replyMessage(event.replyToken,lineMessages(data.id,[],{stage:'estimate'}))
     return true
   }
   const valid=data && (collecting||data.state==='ks_draft') && (legacy
@@ -44,8 +45,8 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   // Only the request that won the draft → pending transition may notify staff.
   try {
     if(locked){
-      const texts=replyTexts(data.id,data.parsed_items,collecting?intakeLink(data.id):undefined)
-      await replyMessage(event.replyToken,texts.map(text=>({type:'text',text})))
+      const texts=replyTexts(data.id,data.parsed_items,collecting)
+      await replyMessage(event.replyToken,lineMessages(data.id,texts,collecting?{stage:'estimate'}:undefined))
     }else{
       await sendTextMessage(event.replyToken,'受付を確認できませんでした。このトークでスタッフにお問い合わせください。')
     }

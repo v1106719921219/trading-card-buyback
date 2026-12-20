@@ -43,7 +43,7 @@ export function editId(token:string) {
   return id && /^[a-f0-9-]{36}$/.test(id) ? id : null
 }
 export type Office = { name:string; address:string; postal_code:string; phone:string }
-export function shippingTexts(id:string, order:string, place:Branch, office:Office, items:Item[], url=editLink(id)) {
+export function shippingTexts(id:string, order:string, place:Branch, office:Office, items:Item[]) {
   const header = [
     '【買取スクエア】お申し込みを承認しました。',
     '注文番号 ' + order + '　受付番号 ' + reference(id),
@@ -56,10 +56,7 @@ export function shippingTexts(id:string, order:string, place:Branch, office:Offi
     office.address, '買取スクエア 宛', '電話 ' + office.phone,
     '',
     '再申込は不要です。内容を変更する場合は再承認まで発送をお待ちください。',
-    '▼ 申込内容を確認・変更する（発送前）',url,
-    '▼ 追跡番号を登録する（発送後）',
-    'https://liff.line.me/2011335597-TeRNC7Jm?view=orders',
-    '▼ スタッフに相談する', 'https://line.me/R/oaMessage/%40215txiig/?'+encodeURIComponent('注文番号 '+order+' について相談です。'),
+    '発送後は追跡番号を登録してください。複数口の場合は、荷物ごとに登録できます。',
   ].join('\n')
   return withDetails(id,items,header+'\n\n■ 商品明細（単価 × 数量 ＝ 小計）')
 }

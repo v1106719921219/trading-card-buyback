@@ -47,12 +47,11 @@ export function receiptLink(id:string) {
   return 'https://kaitorisquare.com/api/public/line-estimate/receipt?t=' + signPayload('line-estimate-receipt', { id }, 24 * 3600)
 }
 
-export function replyTexts(id: string, items: Item[], link?:string) {
+export function replyTexts(id: string, items: Item[], collecting=false) {
   const ref = '受付番号 ' + reference(id)
-  const intro = link ? '【買取スクエア】お見積もりを受け取りました。\n' + ref +
-    '\n\n▼ お客様情報を確認して申し込む（1時間有効）\n' + link +
-    '\n商品・数量は入力済みです。ご本人専用のためリンクは共有しないでください。' : '【買取スクエア】査定のご依頼を受け付けました。\n' + ref
-  const note = link ? 'まだ申込は完了していません。上のリンクから申込を確定し、発送先の案内が届くまでお待ちください。' : '買取価格と受付はまだ確定していません。スタッフが内容を確認し、このLINEでご案内します。承認後の申込手続きが完了するまで発送はお待ちください。'
+  const intro = collecting ? '【買取スクエア】お見積もりを受け取りました。\n' + ref +
+    '\n商品・数量は入力済みです。申込画面で変更できます。' : '【買取スクエア】査定のご依頼を受け付けました。\n' + ref
+  const note = collecting ? 'まだ申込は完了していません。ボタンから申込を確定し、発送先の案内が届くまでお待ちください。' : '買取価格と受付はまだ確定していません。スタッフが内容を確認し、このLINEでご案内します。承認後の申込手続きが完了するまで発送はお待ちください。'
   const footer = '\n\n' + total(items) + '\n\n' + note
   return withDetails(id,items,intro,footer)
 }

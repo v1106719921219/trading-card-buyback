@@ -75,8 +75,8 @@ export async function submitRevision(token:string,auth:string,version:string,car
     if(!data)return changed
     notice='変更を申請しました。まだ確定していません。再承認のご案内が届くまで発送をお待ちください。'
   }
-  const header=['【買取スクエア】'+notice,'受付番号 '+reference(id),c.order?'注文番号 '+c.order:'▼ 申込内容を確認・変更する\n'+editLink(id)].join('\n')
-  const sent=await sendNotice(id,push,header,after).catch(()=>false)
+  const header=['【買取スクエア】'+notice,'受付番号 '+reference(id),c.order?'注文番号 '+c.order:''].filter(Boolean).join('\n')
+  const sent=await sendNotice(id,push,header,after,c.approved?{stage:'review',order:c.order}:{stage:'pending'}).catch(()=>false)
   await markDiscord(id,c.approved?'🟠 '+branches[place].name+'・変更の再承認待ち':'📝 内容変更・最新の通知を確認')
   await notifyPendingEstimate(id,push,after,{before,order:c.order})
   return {notice:notice+(sent?'':' LINEの通知を確認できませんでした。再送せずスタッフにご相談ください。')}

@@ -8,6 +8,7 @@ import {contact} from '@/lib/square-line/intake'
 import {registerEstimate} from '@/lib/square-line/register'
 import {markDiscord,placeLabel} from '@/lib/square-line/discord'
 import {unpackChange,waiting} from '@/lib/square-line/change'
+import {lineMessages, type Menu} from '@/lib/square-line/menu'
 import {withDetails} from '@/lib/square-line/receipt'
 
 function flags(id:string,raw:string) {
@@ -96,6 +97,7 @@ export async function decideEstimate(id:string,place:EstimateDecision,version?:s
   if(!token)return {error:'公式LINEに接続できません。'}
   if(!/^U[a-f0-9]{32}$/i.test(user))return {error:'LINEでの連絡先を確認してください。'}
   let messages:string[]
+  let menu:Menu|undefined
   if(place==='reject'){
     // A rejection never creates a handoff, even if the catalog is now closed.
     messages=[rejectionText(id)]
@@ -112,6 +114,7 @@ export async function decideEstimate(id:string,place:EstimateDecision,version?:s
       const result=await registerEstimate(id,application,place,row.parsed_items,retry,claim)
       if('error' in result)return result
       messages=result.texts
+      menu={stage:'approved',order:result.order,place,editUrl:application.editUrl}
     }catch{return {error:'本人確認または注文登録の確認が必要です。発送案内は保留です。一覧を更新してください。'}}
   }else{
     const items=await destination(place,row.parsed_items)
@@ -127,7 +130,7 @@ export async function decideEstimate(id:string,place:EstimateDecision,version?:s
   // The same immutable ticket keeps the same LINE retry key, even after a timeout.
   const response=await fetch('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(7500),
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Line-Retry-Key':id},
-    body:JSON.stringify({to:user,messages:messages.map(text=>({type:'text',text}))})}).catch(()=>null)
+    body:JSON.stringify({to:user,messages:lineMessages(id,messages,menu)})}).catch(()=>null)
   if(!response?.ok&&!(response?.status===409&&response.headers.get('x-line-accepted-request-id')))
     return {error:place==='reject'?'非承認の通知結果が不明です。LINEのトークをご確認のうえ、非承認通知を再試行してください。':'送信を確認できません。トークを確認し、同じ拠点で再試行してください。'}
   const {data}=await change(place==='reject'?'ks_rejected_notified':(application?'ks_done_':'ks_sent_')+place,sending,true)

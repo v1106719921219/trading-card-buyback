@@ -1,4 +1,5 @@
 'use client'
+import { ParcelTracking } from '@/components/public/parcel-tracking'
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -67,8 +68,6 @@ export default function MyOrdersPage() {
   const [inLine, setInLine] = useState(true)
   const [orders, setOrders] = useState<MyOrder[]>([])
   const [idToken, setIdToken] = useState<string | null>(null)
-  const [trackingInput, setTrackingInput] = useState<Record<string, string>>({})
-  const [submittingTracking, setSubmittingTracking] = useState<string | null>(null)
   const [submittingDecision, setSubmittingDecision] = useState<string | null>(null)
 
   async function loadOrders(token: string) {
@@ -96,21 +95,6 @@ export default function MyOrdersPage() {
       setLoading(false)
     })
   }, [])
-
-  async function handleSubmitTracking(orderNumber: string, db?: string) {
-    const value = (trackingInput[orderNumber] ?? '').trim()
-    if (!value || !idToken) return
-    setSubmittingTracking(orderNumber)
-    const result = await submitTrackingByIdToken(idToken, orderNumber, value, db)
-    setSubmittingTracking(null)
-    if (result.error) {
-      toast.error(result.error)
-      return
-    }
-    toast.success('追跡番号を登録しました')
-    setTrackingInput((prev) => ({ ...prev, [orderNumber]: '' }))
-    await loadOrders(idToken)
-  }
 
   async function handleReductionDecision(orderNumber: string, decision: 'accept_discount' | 'return_items', db?: string) {
     if (!idToken) return
@@ -382,31 +366,10 @@ export default function MyOrdersPage() {
                         <p>発送後の変更はスタッフにご相談ください。</p>}
                       <a className="text-center underline" href={'https://line.me/R/oaMessage/%40215txiig/?'+encodeURIComponent('注文番号 '+o.order_number+' について相談です。')}>スタッフに相談する</a>
                     </div>}
-                    {/* 発送待ち（追跡番号未登録）の注文には入力欄を表示 */}
-                    {o.status === '申込' && !o.tracking_number && (
-                      <div className="space-y-1.5 rounded-md bg-muted/50 p-2">
-                        <p className="text-xs text-muted-foreground">
-                          商品を発送したら、追跡番号（お問い合わせ番号）をご登録ください
-                        </p>
-                        <div className="flex gap-2">
-                          <Input
-                            value={trackingInput[o.order_number] ?? ''}
-                            onChange={(e) =>
-                              setTrackingInput((prev) => ({ ...prev, [o.order_number]: e.target.value }))
-                            }
-                            placeholder="追跡番号を入力"
-                            className="h-9 bg-white text-sm"
-                          />
-                          <Button
-                            size="sm"
-                            onClick={() => handleSubmitTracking(o.order_number, o._db)}
-                            disabled={submittingTracking === o.order_number || !(trackingInput[o.order_number] ?? '').trim()}
-                          >
-                            {submittingTracking === o.order_number ? '登録中...' : '登録'}
-                          </Button>
-                        </div>
-                      </div>
-                    )}
+                    <ParcelTracking existing={o.tracking_number} status={o.status}
+                      save={value => submitTrackingByIdToken(idToken!, o.order_number, value, o._db)}
+                      onSaved={value => setOrders(current => current.map(row => row._db === o._db && row.order_number === o.order_number
+                        ? { ...row, tracking_number: value, status: '発送済', editUrl: null } : row))} />
 
                     {/* 検品前の注文は、あとから商品を追加できる */}
                     {!o.managed&&ADDABLE_STATUSES.includes(o.status) && (

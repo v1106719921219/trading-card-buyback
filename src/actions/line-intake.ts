@@ -16,6 +16,7 @@ import { notifyPendingEstimate } from '@/lib/square-line/discord'
 import { checkKycForApply } from '@/actions/kyc'
 import { logChange } from '@/lib/square-line/change'
 import { signature } from '@/lib/square-line/revisions'
+import {lineMessages} from '@/lib/square-line/menu'
 import { withDetails, itemCount } from '@/lib/square-line/receipt'
 
 export async function submitLineIntake(token:string, input:CreateOrderInput, allowChiba:boolean, edited=false):Promise<{
@@ -81,13 +82,13 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, all
   if(!saved)return {error:'受付の状態が変わりました。LINEのトークをご確認ください。'}
   if(signature(original)!==signature(items))await logChange(id,randomUUID(),original,items,'見積から変更',submitted)
   const text=['【買取スクエア】お申し込みを受け付けました。','受付番号 '+reference(id),itemCount(items)+'　買取予定額 '+yen(amount(items)),
-    'スタッフの承認待ちです。買取はまだ確定していません。発送先の案内が届くまで発送はお待ちください。','▼ 申込内容を確認・変更する',app.editUrl].join('\n')
+    'スタッフの承認待ちです。買取はまだ確定していません。発送先の案内が届くまで発送はお待ちください。'].join('\n')
   const send=async()=>{
     const access=await getChannelAccessToken(AbortSignal.timeout(3500))
     if(!access)throw Error()
     const result=await fetch('https://api.line.me/v2/bot/message/push',{method:'POST',signal:AbortSignal.timeout(5000),
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+access,'X-Line-Retry-Key':randomUUID()},
-      body:JSON.stringify({to:push,messages:withDetails(id,items,text).map(text=>({type:'text',text}))})})
+      body:JSON.stringify({to:push,messages:lineMessages(id,withDetails(id,items,text),{stage:'pending',editUrl:app.editUrl})})})
     if(!result.ok)throw Error()
   }
   await Promise.all([send().catch(()=>console.error('申込受付LINE送信失敗',reference(id))),notifyPendingEstimate(id,push,items)])

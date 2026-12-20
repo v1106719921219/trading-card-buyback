@@ -1,4 +1,5 @@
 'use client'
+import { ParcelTracking } from '@/components/public/parcel-tracking'
 import { notice as chibaNotice } from '@/lib/square-line/estimate'
 
 import { useSearchParams } from 'next/navigation'
@@ -7,7 +8,6 @@ import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Dialog,
   DialogContent,
@@ -44,8 +44,6 @@ function CompleteContent() {
   // 持ち込み買取（商品なしの申込）。発送・追跡番号・商品編集の案内は出さず、来店の案内だけにする
   const isWalkIn = searchParams.get('walkin') === '1'
   const [office, setOffice] = useState<Office | null>(null)
-  const [trackingNumber, setTrackingNumber] = useState('')
-  const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
   const [orderStatus, setOrderStatus] = useState<string | null>(null)
@@ -124,41 +122,6 @@ function CompleteContent() {
       })
     }
   }, [orderNumber])
-
-  const trackingNumbers = existingTrackingNumber
-    ? existingTrackingNumber.split('\n').filter(Boolean)
-    : []
-
-  async function handleSubmitTracking(e: React.FormEvent) {
-    e.preventDefault()
-    if (!orderNumber || !trackingNumber.trim()) return
-
-    setSubmitting(true)
-    setError('')
-
-    const isFirst = orderStatus === '申込' && trackingNumbers.length === 0
-    const result = isFirst
-      ? await submitTrackingNumber(orderNumber, trackingNumber.trim())
-      : await addTrackingNumber(orderNumber, trackingNumber.trim())
-
-    setSubmitting(false)
-
-    if (result.error) {
-      setError(result.error)
-      return
-    }
-
-    if (isFirst) {
-      setSubmitted(true)
-      setOrderStatus('発送済')
-    }
-
-    const updated = existingTrackingNumber
-      ? `${existingTrackingNumber}\n${trackingNumber.trim()}`
-      : trackingNumber.trim()
-    setExistingTrackingNumber(updated)
-    setTrackingNumber('')
-  }
 
   // Order items editing
   const isEditable = !managed && (orderStatus === '申込' || orderStatus === '承認待ち')
@@ -291,10 +254,6 @@ function CompleteContent() {
       )
     : products
 
-  const isFirstTracking = orderStatus === '申込' && trackingNumbers.length === 0
-  const showTrackingForm = isFirstTracking || (orderStatus === '発送済')
-  const showTrackingInfo = trackingNumbers.length > 0
-
   if (isWalkIn) {
     return (
       <div className="min-h-screen bg-muted/50 flex flex-col">
@@ -386,55 +345,14 @@ function CompleteContent() {
               </div>
             )}
 
-            {showTrackingInfo && (
-              <div className="bg-muted p-4 rounded-md">
-                <div className="flex items-center justify-center gap-2 mb-2">
-                  <Package className="h-5 w-5 text-muted-foreground" />
-                  <p className="text-sm text-muted-foreground">登録済み追跡番号</p>
-                </div>
-                <ul className="space-y-1">
-                  {trackingNumbers.map((tn, i) => (
-                    <li key={i} className="font-bold font-mono">{tn}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {showTrackingForm && (
-              <form onSubmit={handleSubmitTracking} className="space-y-3 text-left">
-                <div className="space-y-2">
-                  <Label htmlFor="tracking_number">追跡番号</Label>
-                  <Input
-                    id="tracking_number"
-                    value={trackingNumber}
-                    onChange={(e) => setTrackingNumber(e.target.value)}
-                    placeholder="追跡番号を入力してください"
-                  />
-                </div>
-                {error && (
-                  <p className="text-sm text-destructive">{error}</p>
-                )}
-                <Button type="submit" className="w-full" disabled={submitting || !trackingNumber.trim()}>
-                  {submitting
-                    ? '送信中...'
-                    : isFirstTracking
-                      ? '追跡番号を登録して発送済みにする'
-                      : '追跡番号を追加する'}
-                </Button>
-                {isFirstTracking && (
-                  <>
-                    <p className="text-xs text-muted-foreground text-center">
-                      複数の荷物がある場合は、登録後に追加で入力できます
-                    </p>
-                    <div className="bg-blue-50 border border-blue-200 p-3 rounded-md">
-                      <p className="text-xs text-blue-700 text-center">
-                        💡 今すぐ追跡番号がわからない場合は、公式LINEの<strong>「査定状況」</strong>からいつでも入力できます
-                      </p>
-                    </div>
-                  </>
-                )}
-              </form>
-            )}
+            {error && <p className="text-sm text-destructive">{error}</p>}
+            {orderNumber && <ParcelTracking existing={existingTrackingNumber} status={orderStatus}
+              save={value => orderStatus === '申込' ? submitTrackingNumber(orderNumber, value) : addTrackingNumber(orderNumber, value)}
+              onSaved={value => {
+                setExistingTrackingNumber(value)
+                setOrderStatus('発送済')
+                setSubmitted(true)
+              }} />}
 
             {/* Order Items Section - inline */}
             {!itemsLoading && orderItems.length > 0 && (

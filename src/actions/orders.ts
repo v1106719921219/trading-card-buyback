@@ -746,40 +746,13 @@ export async function submitTrackingByIdToken(
   trackingNumber: string,
   db?: string
 ) {
-  if (!orderNumber || !trackingNumber.trim()) {
-    return { error: '追跡番号を入力してください' }
-  }
   const userId = await resolveLineUserId(idToken)
   if (!userId) return { error: 'LINEの本人確認に失敗しました' }
-
-  const supabase = clientForDb(db)
-  // 本人のLINEに紐付いた注文であることを確認（他人の注文には登録できない）
-  const { data: order } = await supabase
-    .from('orders')
-    .select('id, status, tracking_number')
-    .eq('order_number', orderNumber)
-    .eq('line_user_id', userId)
-    .maybeSingle()
-
-  if (!order) return { error: '注文が見つかりません' }
-  if (order.status === '承認待ち') {
-    return { error: 'この注文はまだ受付確認中です。確認後に追跡番号を登録してください。' }
-  }
-
-  const update: Record<string, unknown> =
-    order.status === '申込'
-      ? { tracking_number: trackingNumber.trim(), status: '発送済' }
-      : {
-          tracking_number: order.tracking_number
-            ? `${order.tracking_number}\n${trackingNumber.trim()}`
-            : trackingNumber.trim(),
-        }
-
-  const { data:savedTracking,error } = await supabase.from('orders').update(update).eq('id',order.id)
-    .eq('status',order.status).select('id').maybeSingle()
-  if(!savedTracking&&!error)return {error:'注文状況が変わりました。最新の案内をご確認ください。'}
-  if (error) return { error: sanitizeError(error) }
-  return { success: true }
+  const primary = process.env.NEXT_PUBLIC_SUPABASE_URL?.includes('fqbtulaerxrnekbkjlhu') ? 'chiba' : 'tokyo'
+  const client = !db || db === primary ? createAdminClient() : db === 'chiba' ? createChibaAdminClient() : null
+  if (!client) return { error: '該当の注文を開き直してください。' }
+  const { saveTracking } = await import('@/lib/order-tracking')
+  return saveTracking(client, { column: 'line_user_id', value: userId }, orderNumber, trackingNumber)
 }
 
 // 検品完了後に減額があった注文で、お客様が「減額されても買取」か「着払いで返送」かを選ぶ
@@ -846,58 +819,8 @@ export async function submitTrackingNumber(orderNumber: string, trackingNumber: 
     return { error: 'テナント情報の取得に失敗しました' }
   }
   if (!await hasOrderAccess(tenantId, orderNumber, idToken)) return { error: '公式LINEの「査定状況」から本人確認してお開きください' }
-  const supabase = createAdminClient()
-
-  // テナント絞り込みで検索
-  const { data: order, error: fetchError } = await supabase
-    .from('orders')
-    .select('id, status, tracking_number')
-    .eq('order_number', orderNumber)
-    .eq('tenant_id', tenantId)  // テナント境界
-    .single()
-
-  if (fetchError || !order) {
-    return { error: '注文が見つかりません' }
-  }
-
-  if (order.status === '承認待ち') {
-    return { error: 'この注文はまだ承認されていません。承認後に追跡番号を登録してください。' }
-  }
-
-  if (order.status === '申込') {
-    const { data:savedTracking,error: updateError } = await supabase
-      .from('orders')
-      .update({
-        tracking_number: trackingNumber,
-        status: '発送済',
-      })
-      .eq('id', order.id)
-      .eq('tenant_id', tenantId)  // 念のため二重チェック
-
-      .eq('status','申込').select('id').maybeSingle()
-    if(!savedTracking&&!updateError)return {error:'注文状況が変わりました。最新の案内をご確認ください。'}
-    if (updateError) {
-      return { error: sanitizeError(updateError) }
-    }
-    return { success: true }
-  }
-
-  if (order.tracking_number) {
-    const existing = order.tracking_number as string
-    const newValue = `${existing}\n${trackingNumber}`
-    const { error: updateError } = await supabase
-      .from('orders')
-      .update({ tracking_number: newValue })
-      .eq('id', order.id)
-      .eq('tenant_id', tenantId)
-
-    if (updateError) {
-      return { error: sanitizeError(updateError) }
-    }
-    return { success: true }
-  }
-
-  return { error: 'この注文には追跡番号を追加できません' }
+  const { saveTracking } = await import('@/lib/order-tracking')
+  return saveTracking(createAdminClient(), { column: 'tenant_id', value: tenantId }, orderNumber, trackingNumber)
 }
 
 export async function addTrackingNumber(orderNumber: string, trackingNumber: string, idToken?: string) {
@@ -907,38 +830,15 @@ export async function addTrackingNumber(orderNumber: string, trackingNumber: str
 
   const tenantId = await requireTenantId()
   if (!await hasOrderAccess(tenantId, orderNumber, idToken)) return { error: '公式LINEの「査定状況」から本人確認してお開きください' }
-  const supabase = createAdminClient()
+  const { saveTracking } = await import('@/lib/order-tracking')
+  return saveTracking(createAdminClient(), { column: 'tenant_id', value: tenantId }, orderNumber, trackingNumber, true)
+}
 
-  const { data: order, error: fetchError } = await supabase
-    .from('orders')
-    .select('id, status, tracking_number')
-    .eq('order_number', orderNumber)
-    .eq('tenant_id', tenantId)
-    .single()
-
-  if (fetchError || !order) {
-    return { error: '注文が見つかりません' }
-  }
-
-  if (order.status === '申込'||order.status==='承認待ち') {
-    return { error: 'この注文はまだ発送されていません' }
-  }
-
-  const existing = (order.tracking_number as string) || ''
-  const newValue = existing ? `${existing}\n${trackingNumber}` : trackingNumber
-
-  const { error: updateError } = await supabase
-    .from('orders')
-    .update({ tracking_number: newValue })
-    .eq('id', order.id)
-    .eq('tenant_id', tenantId)
-
-  if (updateError) {
-    return { error: `更新に失敗しました: ${updateError.message}` }
-  }
-
-  revalidatePath(`/admin/orders/${order.id}`)
-  return { success: true }
+export async function appendStaffTracking(orderNumber: string, numbers: string) {
+  const { user, error } = await requireRole(['admin', 'manager', 'staff'])
+  if (!user?.tenant_id) return { error: error || '権限がありません。' }
+  const { saveTracking } = await import('@/lib/order-tracking')
+  return saveTracking(await createClient(), { column: 'tenant_id', value: user.tenant_id }, orderNumber, numbers, true)
 }
 
 export async function updateOrderNotes(orderId: string, notes: string) {

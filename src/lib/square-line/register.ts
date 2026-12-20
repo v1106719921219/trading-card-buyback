@@ -26,7 +26,7 @@ function sameItems(items:Item[], lines:Line[], cross:boolean) {
 // Only the staff action may call this. Lock the branch on the main DB before any write.
 // The ticket UUID is also the order PK so an ambiguous insert can be resumed without a second order.
 export async function registerEstimate(id:string, app:Application, place:Branch, items:Item[], retry:boolean,
-  claim:()=>Promise<boolean>):Promise<{texts:string[]}|{error:string}> {
+  claim:()=>Promise<boolean>):Promise<{texts:string[];order:string}|{error:string}> {
   const cross=place==='chiba'
   const corp=app.corporate
   if (cross && (!app.chibaAllowed || corp)) return {error:'このお申し込みは東京・山口のみ選択できます。'}
@@ -126,5 +126,5 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
       }).catch(()=>console.error('LINE注文控え',reference(id)))
     })
   } else if (saved.status!=='申込') return conflict
-  return {texts:shippingTexts(id,saved.order_number,place,o,items,app.editUrl)}
+  return {order:saved.order_number,texts:shippingTexts(id,saved.order_number,place,o,items)}
 }
