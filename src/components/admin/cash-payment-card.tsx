@@ -71,7 +71,11 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
         ? await recordCashPaymentWithSignature(order.id, numericAmount, date, order.updated_at, request.current.id, signature!, partialCash ? plan : null)
         : await recordPayment(order.id, effectiveMethod, numericAmount, date, order.updated_at, request.current.id)
       if (result.error) toast.error(result.error)
-      else { toast.success('支払いを記録しました'); setAmount(''); setPlan(null); setSignature(null); setSigOpen(false); onSaved() }
+      else {
+        if ('warning' in result && result.warning) toast.warning('支払いを記録しました。' + result.warning)
+        else toast.success('支払いを記録しました')
+        setAmount(''); setPlan(null); setSignature(null); setSigOpen(false); onSaved()
+      }
     } catch { toast.error('結果を確認できませんでした。再読み込みして支払履歴を確認してください') }
     finally { setSaving(false) }
   }

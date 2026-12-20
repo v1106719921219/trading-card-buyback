@@ -1,9 +1,9 @@
 import 'server-only'
-import { createAdminClient } from '@/lib/supabase/admin'
+import { createAdminClient, createChibaAdminClient } from '@/lib/supabase/admin'
 import { customerInfoSchema } from '@/lib/validators/order'
 import { findApprovedKyc } from '@/lib/kyc/shared-approval'
 import { publicPriceCatalog } from '@/lib/public-price-catalog'
-import { quadra, remap, type Item } from './estimate'
+import { quadra, chiba, branches, remap, type Item } from './estimate'
 import { editLink, type Application } from './intake'
 
 // LINE's Messaging API and LIFF can issue different IDs. Only a prior verified
@@ -15,22 +15,39 @@ const fields = `line_push_user_id,applicant_type,status,kyc_deferred,identity_ve
 
 async function verifiedCustomer(push: string) {
   const db = createAdminClient()
-  const byPush = () => db.from('orders').select('line_user_id')
-    .eq('tenant_id', quadra).eq('line_push_user_id', push)
-  const link = await byPush().order('created_at', { ascending: false }).limit(1).maybeSingle()
-  const line = link.data?.line_user_id
-  if (link.error || typeof line !== 'string' || !/^U[a-f0-9]{32}$/i.test(line)) return null
-
-  const [otherLine, otherPush, latest] = await Promise.all([
-    byPush().neq('line_user_id', line).limit(1),
-    db.from('orders').select('id').eq('tenant_id', quadra).eq('line_user_id', line)
-      .neq('line_push_user_id', push).limit(1),
-    db.from('orders').select(fields)
-      .eq('tenant_id', quadra).eq('line_user_id', line).eq('channel', 'online')
-      .order('created_at', { ascending: false }).limit(1).maybeSingle(),
-  ])
-  if (otherLine.error || otherPush.error || otherLine.data?.length || otherPush.data?.length || latest.error) return null
-  const order = latest.data
+  const peer = createChibaAdminClient()
+  if (!peer) return null
+  const sites = [{client: db, tenant: quadra}, {client: peer, tenant: chiba}]
+  // Check both directions across both sites before reading the latest personal details.
+  const links = await Promise.all(sites.map(({client, tenant}) =>
+    client.from('orders').select('line_user_id').eq('tenant_id', tenant)
+      .eq('line_push_user_id', push).not('line_user_id', 'is', null).limit(1).maybeSingle()))
+  if (links.some(r => r.error)) return null
+  const line = links.find(r => r.data)?.data?.line_user_id
+  if (typeof line !== 'string' || !/^U[a-f0-9]{32}$/i.test(line)) return null
+  const history = await Promise.all(sites.map(async ({client, tenant}) => {
+    const base = () => client.from('orders').select('id').eq('tenant_id', tenant)
+    const lookup = client.from('orders').select('id,created_at,line_push_user_id,office_id')
+      .eq('tenant_id', tenant).eq('line_user_id', line)
+    // Chiba has no channel column. Only opt-in LINE orders can supply reusable data.
+    const postal = tenant === quadra ? lookup.eq('channel','online') : lookup.eq('office_id',branches.chiba.office)
+    const [otherLine,otherPush,latest] = await Promise.all([
+      base().eq('line_push_user_id',push).neq('line_user_id',line).limit(1),
+      base().eq('line_user_id',line).neq('line_push_user_id',push).limit(1),
+      postal.order('created_at',{ascending:false}).limit(1).maybeSingle(),
+    ])
+    if (otherLine.error || otherPush.error || otherLine.data?.length || otherPush.data?.length || latest.error)
+      throw Error('Ambiguous LINE binding')
+    return {client,tenant,row:latest.data}
+  }))
+  const [source,other] = history.filter(x => x.row).sort((a,b) => Date.parse(b.row!.created_at) - Date.parse(a.row!.created_at))
+  if (!source?.row || source.row.line_push_user_id !== push ||
+      (other?.row && Date.parse(other.row.created_at) === Date.parse(source.row.created_at))) return null
+  const query = source.client.from('orders').select(fields)
+    .eq('tenant_id',source.tenant).eq('id',source.row.id).eq('line_user_id',line).eq('line_push_user_id',push)
+  const {data:order,error} = await (source.tenant === chiba
+    ? query.like('notes','LINE申込・千葉への情報提供に同意%') : query.eq('channel','online')).maybeSingle()
+  if (error) return null
   if (!order || order.line_push_user_id !== push || order.applicant_type !== 'individual' ||
       !['申込','発送済','検品完了','振込済','振込確認済','精算済'].includes(order.status) ||
       !order.kyc_request_id || !order.identity_verified_at || order.kyc_deferred ||

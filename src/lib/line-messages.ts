@@ -57,7 +57,7 @@ export function paymentCompletedMessage(orderNumber: string, amount: number): st
     '【買取スクエア】',
     'お振込みが完了しました。ご利用ありがとうございました。',
     `注文番号: ${orderNumber}`,
-    `お振込み金額: ${amount.toLocaleString()}円`,
+    `銀行振込合計　${amount.toLocaleString('ja-JP')}円`,
     '',
     '査定結果の明細は「査定状況」からダウンロードできます。',
   ].join('\n')

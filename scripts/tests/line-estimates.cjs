@@ -63,7 +63,12 @@ async function rpc(name,{p_tenant,p_order,p_items}){
  found.total_amount=p_items.reduce((n,i)=>n+i.unit_price*i.quantity,0)
  return {error:null}
 }
-const main={from:table,rpc},other={from:table,rpc}
+const main={from:table,rpc},other={from:table,rpc:async(name,params)=>{
+ if(name!=='square_line_products')return rpc(name,params)
+ assert(params.p_catalog.every(p=>products.some(q=>q.id===p.id&&q.price===p.price)))
+ if(params.p_order)return rpc('replace_owned_order_items',{p_order:params.p_order,p_items:params.p_lines,p_tenant:logic.chiba})
+ return {data:params.p_catalog.length}
+}}
 const fixtures={
  'next/server':{after:fn=>fn()},
  '@/lib/google-sheets':{appendOrderToSheet:async o=>backup.push(o)},
@@ -476,7 +481,7 @@ async function mainTest(){
  assert.equal(orders.length,2)
  assert.equal(orders[1].tenant_id,logic.chiba)
  assert.equal(orders[1].kyc_request_id,'shared')
- assert.equal(linesDB[3].product_id,chibaProducts[0].id)
+ assert.equal(linesDB[3].product_id,products[0].id)
  assert.equal(backup.length,1)
  assert.match(pushes.at(-1).body.messages[0].text,/必ずヤマト運輸[\s\S]*千葉県見本/)
  assert.equal(buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])[1].searchParams.get('shipment'),'chiba-BB-2')
@@ -596,6 +601,20 @@ async function mainTest(){
    assert(!load('@/lib/square-line/intake').contact(row.id,row.raw_text).application)
    buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
  }
+ // A verified Chiba-only returning customer can also use quick intake.
+ const allOrders=orders
+ orders=allOrders.filter(o=>o.tenant_id===logic.chiba)
+ const chibaOnly=await issue('repeat-chiba')
+ await handler.acceptEstimate({...event,message:chibaOnly.message},logic.quadra)
+ assert.equal(chibaOnly.row.state,'ks_pending')
+ const priorConsent=orders[0].notes
+ orders[0].notes='unrelated'
+ await fallback('repeat-chiba')
+ orders[0].notes=priorConsent
+ orders.push({...orders[0],id:randomUUID(),tenant_id:logic.quadra,line_user_id:'U'+'7'.repeat(32)})
+ await fallback('repeat-chiba')
+ orders=allOrders
+ console.log('PASS Chiba repeat with consent, no unrelated reuse and cross-site conflict')
  await fallback('review')
  await fallback('repeat','U'+'e'.repeat(32))
  const prevOrder=orders.at(-1)

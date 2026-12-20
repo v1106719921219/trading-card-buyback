@@ -6,7 +6,7 @@ assert.equal(display.paymentTotal({ status: '検品完了', total_amount: 3000, 
 let authError = null, rpcCalls = [];
 const db = { rpc: async (name, args) => { rpcCalls.push({ name, args }); return { data: args.p_request }; } };
 const actions = load('src/actions/payments.ts', {
- 'next/cache': { revalidatePath() {} }, '@/lib/supabase/server': { createClient: async () => db },
+ '@/lib/square-line/payment': { notifyBankPayment:async()=>undefined }, 'next/cache': { revalidatePath() {} }, '@/lib/supabase/server': { createClient: async () => db },
  '@/lib/security': { requireRole: async () => ({ user: authError ? null : { tenant_id: 'tenant-a' }, error: authError }) },
  '@/lib/supabase/admin': {}, '@/lib/pdf': {}, '@/lib/payment-display': display,
  '@/lib/corporate-display': load('src/lib/corporate-display.ts', {}),

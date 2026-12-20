@@ -13,7 +13,7 @@ const {proxy} = load('src/proxy.ts', {
   '@/lib/rate-limit': limiter,
   '@/lib/tenant-slug': {resolveTenantSlug: () => 'fixture'},
   '@/lib/tenant-mode': {getTenantMode: async () => 'online'},
-  '@/lib/store-mode': {isOnlineOnlyPath: () => true, POS_HOME: '/pos'},
+  '@/lib/store-mode': {isStoreHiddenPath: () => true, POS_HOME: '/pos'},
   '@/lib/supabase/middleware': {updateSession: async () => {sessions++; return {status: 200, headers: new Map()};}},
 });
 const purposeCounts = new Map();
@@ -26,7 +26,8 @@ const {createOrder} = load('src/actions/orders.ts', {
     if(purpose === 'order-create') {assert.equal(limit, 30); assert.equal(seconds, 3600);}
     const n = (purposeCounts.get(purpose) || 0) + 1; purposeCounts.set(purpose, n); return n <= limit;
   }},
-  '@/lib/order-access': {assertOrderAccessConfigured() {}},
+  '@/lib/walk-in':{isValidWalkInToken:()=>false},
+    '@/lib/order-access': {assertOrderAccessConfigured() {}},
   '@/lib/supabase/admin': {createAdminClient: () => ({from() {dbWrites++; throw Error('No writes in test');}})},
   '@/lib/order-quote': {verifyOrderQuote() {throw Error('Synthetic stop before DB');}},
 });

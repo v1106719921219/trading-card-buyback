@@ -1,6 +1,7 @@
 'use server'
 
 import { corporateUnverified, orderPartyName } from '@/lib/corporate-display'
+import { notifyBankPayment } from '@/lib/square-line/payment'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -60,12 +61,19 @@ export async function bulkMarkAsPaid(payments: { id: string; amount: number; upd
   if (authError) return { error: authError }
   if (!Array.isArray(payments) || payments.length < 1 || payments.length > 100) return { error: '1〜100件を選択してください' }
   const errors: string[] = []
-  for (const p of payments) {
-    const result = await markAsPaid(p.id, p.amount, p.updatedAt, p.requestId)
-    if (result.error) errors.push(result.error)
+  const warnings: string[] = []
+  if (new Set(payments.map(p => p.id)).size !== payments.length) return { error: '同じ注文が重複しています' }
+  for (let i = 0; i < payments.length; i += 5) {
+    const batch = await Promise.all(payments.slice(i, i + 5).map(p =>
+      markAsPaid(p.id, p.amount, p.updatedAt, p.requestId)))
+    for (const result of batch) {
+      if (result.error) errors.push(result.error)
+      if (result.warning) warnings.push(result.warning)
+    }
   }
-  if (errors.length) return { error: `一部の支払登録に失敗しました: ${errors.join(' / ')}` }
-  return { success: true }
+  const warning = warnings.join(' / ')
+  if (errors.length) return { error: ['一部の支払登録に失敗しました', ...errors, warning].filter(Boolean).join(' / ') }
+  return warning ? { success: true, warning } : { success: true }
 }
 
 export async function getOrderPayments(orderId: string) {
@@ -135,7 +143,9 @@ export async function recordPayment(orderId: string, method: 'cash' | 'bank_tran
   })
   if (result.error) return { error: result.error.code === 'P0001' ? result.error.message : '支払いを登録できませんでした。再読み込みして履歴を確認してください' }
   for (const path of ['/admin', '/admin/orders', `/admin/orders/${orderId}`, '/admin/payments', '/admin/payment-verification']) revalidatePath(path)
-  return { success: true }
+  const warning = method === 'bank_transfer'
+    ? await notifyBankPayment(db, user.tenant_id, orderId, result.data) : undefined
+  return { success: true, warning }
 }
 
 export async function voidPayment(orderId: string, paymentId: string, reason: string, expectedUpdatedAt: string) {

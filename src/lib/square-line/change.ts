@@ -32,9 +32,8 @@ export function target(place:Branch) {
   if(!db)throw Error('接続に失敗しました')
   return {db,tenant:place==='chiba'?chiba:quadra}
 }
-export async function catalogFor(place:Branch){
-  const {db,tenant}=target(place)
-  const cat=await publicPriceCatalog(db,tenant)
+export async function catalogFor(){
+  const cat=await publicPriceCatalog(createAdminClient(),quadra)
   if(!cat)throw Error('価格表を取得できません')
   return cat.products.map(p=>selection([[p.id,1,p.price]],[p])![0])
 }
@@ -88,15 +87,21 @@ export async function resolveChange(id:string,version:string,approve:boolean,sta
   if(!order||order.number!==c.number||order.push!==c.push||(!retry&&order.status!=='承認待ち')||
      !['申込','承認待ち'].includes(order.status)||(!matches(order.before,c.before)&&!(retry&&matches(order.before,final))))return changed
   const applying=approve&&!matches(order.before,final)
+  let additions:Item[]=[]
   if(applying){
-    const check=revise(c.before,await catalogFor(c.place),Array.from(quantities(final)),true)
+    const catalog=await catalogFor()
+    const check=revise(c.before,catalog,Array.from(quantities(final)),true)
+    const old=quantities(c.before), next=quantities(final)
+    additions=catalog.filter(i=>(next.get(i.id)??0)>(old.get(i.id)??0))
     if(!check||!matches(final,check))return {error:'追加分の単価・受付状況が変わりました。変更を見送り、再度申請をお願いしてください。'}
   }
   const {data:lock}=await transition(id,row.state,version,{state})
   if(!lock)return changed
   if(applying){
-    const {error}=await db.rpc('replace_owned_order_items',{p_tenant:tenant,p_order:id,
-      p_items:final.map(i=>({product_id:i.id,unit_price:i.price,quantity:i.qty}))})
+    const lines=final.map(i=>({product_id:i.id,unit_price:i.price,quantity:i.qty}))
+    const {error}=c.place==='chiba'
+      ? await db.rpc('square_line_products',{p_order:id,p_catalog:additions,p_lines:lines})
+      : await db.rpc('replace_owned_order_items',{p_tenant:tenant,p_order:id,p_items:lines})
     if(error){
       const now=await get()
       if(now&&now.status==='承認待ち'&&matches(now.before,c.before)&&error.code==='P0001')
@@ -110,8 +115,8 @@ export async function resolveChange(id:string,version:string,approve:boolean,sta
     const old=quantities(c.before)
     const psa=final.filter(i=>i.sub==='PSA10'&&!old.has(i.id)).map(i=>i.id)
     if(psa.length){
-      const {error}=await db.from('products').update({show_in_price_list:false,auto_closed_at:new Date().toISOString()})
-        .eq('tenant_id',tenant).in('id',psa)
+      const {error}=await createAdminClient().from('products').update({show_in_price_list:false,auto_closed_at:new Date().toISOString()})
+        .eq('tenant_id',quadra).in('id',psa)
       if(error)return {error:'PSA10の受付終了を確認できません。再試行してください。'}
     }
   }

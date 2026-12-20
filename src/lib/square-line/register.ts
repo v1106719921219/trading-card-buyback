@@ -59,7 +59,7 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
   if (complete && !sameItems(items,order.order_items,cross)) return conflict
   if (!complete && order?.status==='申込') return conflict
   // A registered order may have already closed a PSA listing. Never reprice it on a delivery retry.
-  const mapped=complete?items:await destination(place,items)
+  const mapped=complete?items:await destination(place,items,true)
   if (!mapped) return {error:target.name+'の受付商品・単価・数量と一致しません。発送案内は送信していません。'}
   const now=new Date().toISOString()
   let corporateFields={}
@@ -80,6 +80,12 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
         corporate_address:corp.corporate_address,corporate_applicant_role:corp.applicant_role,
         ...(!cross && !corp.registration_id?{corporate_verified_at:now}:{})}
     }
+  }
+  if (cross && !complete) {
+    // Mirror only centrally validated products. This RPC never publishes a local listing.
+    const synced = await db.rpc('square_line_products',{p_catalog:mapped})
+    if (synced.error || synced.data !== mapped.length)
+      return {error:'千葉の商品連携に失敗しました。注文登録・発送案内は行っていません。'}
   }
   if (!await claim()) return {error:'別の担当者が処理中です。一覧を更新してください。'}
   const identity=docs[approval.id_document_type]??'本人確認済み'
@@ -128,8 +134,8 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
     const psa=saved.order_items.filter((line:Line)=>items.some(i=>i.sub==='PSA10' &&
       (cross ? i.name===line.product_name && i.price===line.unit_price : i.id===line.product_id)))
     if (psa.length) {
-      const closed=await db.from('products').update({show_in_price_list:false,auto_closed_at:now})
-        .eq('tenant_id',tenant).in('id',psa.map((i:Line)=>i.product_id))
+      const closed=await main.from('products').update({show_in_price_list:false,auto_closed_at:now})
+        .eq('tenant_id',quadra).in('id',items.filter(i=>i.sub==='PSA10').map(i=>i.id))
       if (closed.error) console.error('PSA10締切',reference(id))
     }
     if (!cross) after(async()=>{

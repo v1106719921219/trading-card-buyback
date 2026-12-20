@@ -24,14 +24,14 @@ async function context(token:string,auth:string){
     const {application}=contact(id,row.raw_text)
     if(!application||application.line!==line)return unavailable
     return {id,version,line,state:row.state,place:'tokyo' as Branch,order:'',push:application.push,
-      before:row.parsed_items as Item[],catalog:await catalogFor('tokyo'),approved:false,orderVersion:''}
+      before:row.parsed_items as Item[],catalog:await catalogFor(),approved:false,orderVersion:''}
   }
   const place=(Object.keys(branches) as Branch[]).find(p=>row.state==='ks_done_'+p)
   if(!place)return waiting.includes(row.state)?{error:'変更申請を確認中です。再承認のご案内が届くまで発送をお待ちください。'}:unavailable
   const order=await owned(id,place,line)
   if(!order||order.status!=='申込')return unavailable
   return {id,version,line,state:row.state,place,order:order.number,push:order.push,before:order.before,
-    catalog:await catalogFor(place),approved:true,orderVersion:order.version}
+    catalog:await catalogFor(),approved:true,orderVersion:order.version}
 }
 
 export async function loadRevision(token:string,auth:string){

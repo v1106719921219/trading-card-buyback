@@ -266,7 +266,7 @@ export default async function ApplyPage({
       .eq('id',id).like('line_user_id','ks:%').gt('updated_at',since(1)).maybeSingle()
     if (!row || row.state!=='ks_collect') return <main className="mx-auto max-w-lg p-6">受付 {reference(id)} は手続き済み、または期限切れです。再度申し込まず、公式LINEの案内をご確認ください。</main>
     const {catalogFor}=await import('@/lib/square-line/change')
-    const catalog=await catalogFor('tokyo')
+    const catalog=await catalogFor()
     for (const item of row.parsed_items) {
       initialCart.push({product_id:item.id,product_name:item.name,unit_price:item.price,quantity:item.qty,category_name:item.sub||item.category})
     }

@@ -70,7 +70,7 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   }
   return true
 }
-export async function destination(place:Branch,items:Item[]){
+export async function destination(place:Branch,items:Item[],central=false){
   const other=place==='chiba'
   const db=other?createChibaAdminClient():createAdminClient()
   if(!db)return null
@@ -78,9 +78,9 @@ export async function destination(place:Branch,items:Item[]){
   const target=branches[place]
   const [office,cat]=await Promise.all([
     db.from('offices').select('address,phone,postal_code').eq('id',target.office).eq('tenant_id',tenant).eq('is_active',true).single(),
-    publicPriceCatalog(db,tenant)
+    other && central ? publicPriceCatalog(createAdminClient(),quadra) : publicPriceCatalog(db,tenant)
   ])
   const o=office.data
   if(!o?.address?.trimStart().startsWith(target.region)||!o.phone||!o.postal_code||!cat)return null
-  return remap(items,cat.products,other)
+  return remap(items,cat.products,other && !central)
 }

@@ -33,6 +33,7 @@ async function attempt(token, {visible=false,active=true,tenant='tenant-a'}={}) 
     '@/lib/validators/order':{createOrderSchema:{safeParse:data=>({success:true,data})}},
     '@/lib/tenant':{requireTenantId:async()=>'tenant-a'},
     '@/lib/shared-rate-limit':{limitPublicRequest:async()=>true},
+    '@/lib/walk-in':{isValidWalkInToken:()=>false},
     '@/lib/order-access':{assertOrderAccessConfigured(){}},
     '@/lib/supabase/admin':{createAdminClient:()=>db},
     '@/lib/order-quote':quotes,
