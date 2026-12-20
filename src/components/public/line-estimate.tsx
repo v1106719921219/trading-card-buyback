@@ -9,6 +9,7 @@ import { OFFICIAL_LINE_BASIC_ID } from '@/lib/constants'
 
 
 export type Estimate = Record<string, { name: string; qty: number; price: number }>
+const sendGuide = 'LINEが開いたら、内容を変えずに「送信」を押してください。'
 const yen = (n: number) => n.toLocaleString('ja-JP') + '円'
 
 function Quantity({ qty, max, name, update }: {qty:number; max:number; name:string; update:(n:number)=>void}) {
@@ -67,10 +68,10 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
           aria-label="買取スクエア公式LINEにこの見積を引き継ぐQRコード" className="h-auto max-w-[68vw]" />
       </div>
       <div className="space-y-1 text-center text-sm">
-        <p className="font-bold text-emerald-800">有効期限　{until}まで（発行から1時間）</p>
+        <p className="font-bold text-emerald-800">有効期限　{until}まで</p>
         <p className="text-xs text-zinc-600">このQRコードは他の方に共有しないでください。</p>
       </div>
-      <p className="text-center text-sm leading-relaxed">スマホで読み取り、公式LINEで<strong>そのまま送信</strong>してください。</p>
+      <p className="text-center text-sm leading-relaxed">スマホでQRコードを読み取ってください。<br />{sendGuide}</p>
       {!draft.review && <p className="text-center text-xs text-zinc-600">登録済みの方は前回の情報で受け付けます。</p>}
     </>}
     <button className="rounded-lg border p-2 text-sm font-bold" onClick={back}>見積に戻る</button>
@@ -195,7 +196,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
                 </label>}
               </div>
             </details>
-            <p className="text-center text-xs text-zinc-600">LINEで1時間以内にそのまま送信してください。</p>
+            <p className="text-center text-xs text-zinc-600">{sendGuide}</p>
             {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
             <SubmitButtons busy={busy} prepare={prepare} />
           </>}
