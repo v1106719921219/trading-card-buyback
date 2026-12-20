@@ -41,7 +41,7 @@ ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 CREATE POLICY profiles_select ON profiles FOR SELECT TO authenticated USING(id=auth.uid());
 CREATE POLICY profiles_update_admin ON profiles FOR UPDATE TO authenticated USING(get_user_role(auth.uid())='admin') WITH CHECK(get_user_role(auth.uid())='admin');
 `);
-for(const f of ['20260913000002_security_workflow_guards.sql','20260913000003_shared_security_controls.sql','20260913000004_staff_access_revocation.sql','20261006000001_cash_payment_method.sql','20261006000002_partial_payments.sql','20261013000001_deferred_kyc.sql','20261013000002_paper_kyc.sql','20261024000001_paper_kyc_documents.sql','20261024000002_paper_kyc_document_types.sql','20261104000001_planned_payment_method.sql','20261108000001_remaining_payment_plan.sql'])await db.exec(fs.readFileSync('supabase/migrations/'+f,'utf8'));
+for(const f of ['20260913000002_security_workflow_guards.sql','20260913000003_shared_security_controls.sql','20260913000004_staff_access_revocation.sql','20261006000001_cash_payment_method.sql','20261006000002_partial_payments.sql','20261013000001_deferred_kyc.sql','20261013000002_paper_kyc.sql','20261024000001_paper_kyc_documents.sql','20261024000002_paper_kyc_document_types.sql','20261104000001_planned_payment_method.sql','20261108000001_remaining_payment_plan.sql','20261220000002_bank_transfer_for_undecided_order.sql'])await db.exec(fs.readFileSync('supabase/migrations/'+f,'utf8'));
 await test('paper KYC document rows readable only by own-tenant staff or MFA admins; browser roles cannot write',async()=>{
  await session('service_role');await db.query("INSERT INTO order_paper_kyc_documents(tenant_id,order_id,label,storage_path,uploaded_by) VALUES($1,$2,'front','fixture/paper/front.jpg',$3)",[A,order,staff]);
  await session('authenticated',staff);assert.equal((await db.query('SELECT id FROM order_paper_kyc_documents')).rows.length,1);
@@ -90,13 +90,12 @@ await test('cash 1000000 leaves 696500, idempotent retry and stale second reques
  await fails("INSERT INTO order_payments(id,tenant_id,order_id,method,amount,paid_on,prior_status) VALUES(gen_random_uuid(),$1,$2,'cash',1,'2026-01-02','検品完了')",[A,order]);
  await fails('DELETE FROM order_payments WHERE id=$1',[partial]);
 });
-await test('undecided remainder blocks bank transfer until the plan is set to bank transfer; cash history no longer blocks it',async()=>{
+await test('undecided remainder stays off the transfer list; cash plan blocks bank transfer until the plan is changed; cash history no longer blocks it',async()=>{
  await session('authenticated',manager,'aal2');
  await db.query("UPDATE orders SET planned_payment_method='undecided',planned_payment_note='客が未定' WHERE id=$1",[order]);
  await fails('UPDATE orders SET payment_checked=true WHERE id=$1',[order]);
- let stamp=(await snapshot()).updated_at;await assert.rejects(()=>pay(final,696500,stamp,'bank_transfer'),/支払予定が現金・未定/);
  await db.query("UPDATE orders SET planned_payment_method='cash',planned_payment_note='後日現金' WHERE id=$1",[order]);
- stamp=(await snapshot()).updated_at;await assert.rejects(()=>pay(final,696500,stamp,'bank_transfer'));
+ let stamp=(await snapshot()).updated_at;await assert.rejects(()=>pay(final,696500,stamp,'bank_transfer'),/支払予定が現金手渡し/);
  await session('authenticated',staff);await fails("UPDATE orders SET planned_payment_method='bank_transfer',planned_payment_note='スタッフが変更' WHERE id=$1",[order]);
  await session('authenticated',manager,'aal2');await db.query("UPDATE orders SET planned_payment_method='bank_transfer',planned_payment_note='残りは振込' WHERE id=$1",[order]);
  const after=await snapshot();assert.equal(after.payment_method,'cash');assert.equal(after.planned_payment_method,'bank_transfer');
@@ -137,10 +136,15 @@ await test('deferred KYC blocks cash/bank partial payments and status bypass unt
  await session('service_role');await db.query("UPDATE kyc_requests SET status='approved' WHERE id=$1",[kyc]);
  await session('authenticated',admin,'aal2');await payDeferred('cash');
  let planned=(await db.query('SELECT planned_payment_method,planned_payment_note FROM orders WHERE id=$1',[d])).rows[0];assert.equal(planned.planned_payment_method,'undecided');assert.match(planned.planned_payment_note,/残り 900 円は未定/);
- await assert.rejects(()=>payDeferred('bank_transfer'));
+ // 支払予定が「未定」のままでも銀行振込を記録できる。支払予定は変わらず、振込対象にも選べない
+ await payDeferred('bank_transfer');
+ planned=(await db.query('SELECT planned_payment_method,paid_amount,bank_paid_amount,payment_method,status FROM orders WHERE id=$1',[d])).rows[0];
+ assert.equal(planned.planned_payment_method,'undecided');assert.equal(Number(planned.paid_amount),200);assert.equal(Number(planned.bank_paid_amount),100);assert.equal(planned.payment_method,'mixed');assert.equal(planned.status,'申込');
+ await fails('UPDATE orders SET payment_checked=true WHERE id=$1',[d]);
+ await db.query("UPDATE orders SET planned_payment_method='cash',planned_payment_note='残りは現金に決定' WHERE id=$1",[d]);await assert.rejects(()=>payDeferred('bank_transfer'),/支払予定が現金手渡し/);
  await db.query("UPDATE orders SET planned_payment_method='bank_transfer',planned_payment_note='残りは振込に決定' WHERE id=$1",[d]);await payDeferred('bank_transfer');
  const actual=(await db.query('SELECT paid_amount,kyc_deferred FROM orders WHERE id=$1',[d])).rows[0];
- assert.equal(Number(actual.paid_amount),200);assert.equal(actual.kyc_deferred,true);
+ assert.equal(Number(actual.paid_amount),300);assert.equal(actual.kyc_deferred,true);
 });
 const paperOrder='abcdef00-0000-4000-8000-000000000001';
 const paperSnapshot=async()=> (await db.query('SELECT * FROM orders WHERE id=$1',[paperOrder])).rows[0];

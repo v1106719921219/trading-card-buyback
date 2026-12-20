@@ -30,7 +30,10 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
   const [plan, setPlan] = useState<PlannedPaymentMethod | null>(null)
   const [bankOnly, setBankOnly] = useState(false)
   const cashRoute = isCashPaymentOrder(order)
-  const effectiveMethod = cashRoute ? 'cash' : bankOnly ? 'bank_transfer' : method
+  const undecidedRoute = isUndecidedPaymentOrder(order)
+  // 銀行振込を記録できないのは、支払予定が「現金手渡し」のときだけ。「未定」は現金も振込も記録できる（DB 側のトリガーと同じ条件）
+  const cashOnly = cashRoute && !undecidedRoute
+  const effectiveMethod = cashOnly ? 'cash' : bankOnly ? 'bank_transfer' : method
   const [saving, setSaving] = useState(false)
   const [history, setHistory] = useState<OrderPayment[]>([])
   const [historyError, setHistoryError] = useState(false)
@@ -45,7 +48,7 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
   const canRecord = !kycWaiting && !corporateWaiting && ['admin', 'manager'].includes(role || '') && ['申込', '発送済', '検品完了'].includes(order.status) && remaining > 0
   const numericAmount = Number(amount)
   const partialCash = effectiveMethod === 'cash' && Number.isSafeInteger(numericAmount) && numericAmount > 0 && numericAmount < remaining
-  const valid = !(cashRoute && bankOnly) && /^\d+$/.test(amount) && Number.isSafeInteger(numericAmount) && numericAmount > 0 && numericAmount <= remaining && !!date && (!partialCash || plan !== null)
+  const valid = !(cashOnly && bankOnly) && /^\d+$/.test(amount) && Number.isSafeInteger(numericAmount) && numericAmount > 0 && numericAmount <= remaining && !!date && (!partialCash || plan !== null)
   useEffect(() => {
     let active = true
     setHistoryLoading(true)
@@ -86,7 +89,7 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
     <CardHeader><CardTitle>支払状況</CardTitle></CardHeader>
     <CardContent className="space-y-4">
       {!paid && order.status !== 'キャンセル' && ['admin', 'manager'].includes(role || '') && <PaymentRouteControl key={`${order.id}:${order.updated_at}`} order={order} onSaved={onSaved} />}
-      {cashRoute && <p className="rounded border border-orange-300 bg-orange-50 p-3 text-sm font-semibold">支払予定が「{plannedPaymentLabel(order.planned_payment_method)}」の注文です。振込一覧・振込CSV・一括振込の対象には入りません。{isUndecidedPaymentOrder(order) ? '残りの受け取り方法が決まったら、上の支払予定で選んでください。' : '残りを振込にする場合は、上の支払予定を銀行振込にしてください。'}</p>}
+      {cashRoute && <p className="rounded border border-orange-300 bg-orange-50 p-3 text-sm font-semibold">支払予定が「{plannedPaymentLabel(order.planned_payment_method)}」の注文です。振込一覧・振込CSV・一括振込の対象には入りません。{undecidedRoute ? '振り込んだ分は、下の「支払いを追加」で銀行振込として記録できます。残りの受け取り方法が決まったら、上の支払予定で選んでください。' : '残りを振込にする場合は、上の支払予定を銀行振込にしてください。'}</p>}
       {corporateWaiting && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">法人申込の登記簿が未確認です。「法人情報」で確認済みにするまで、振込・現金払いは登録できません。</p>}
       {kycWaiting && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">本人確認待ちの仮受付です。承認完了まで、一部払いを含む振込・現金払いは登録できません。</p>}
       {bankOnly && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm">紙の本人確認承認済みです。確認した本人名義口座への銀行振込に限ります（現金不可）。</p>}
@@ -108,7 +111,7 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
       {canRecord && <div className="space-y-3 border-t pt-3">
         <p className="text-sm font-semibold">支払いを追加</p>
         <label className="block text-sm" htmlFor="payment-method">支払方法</label>
-        <select id="payment-method" className="w-full rounded-md border bg-white p-2" value={effectiveMethod} onChange={e => setMethod(e.target.value as 'cash' | 'bank_transfer')} disabled={saving}>{(!bankOnly || cashRoute) && <option value="cash">現金手渡し</option>}{!cashRoute && <option value="bank_transfer">銀行振込</option>}</select>
+        <select id="payment-method" className="w-full rounded-md border bg-white p-2" value={effectiveMethod} onChange={e => setMethod(e.target.value as 'cash' | 'bank_transfer')} disabled={saving}>{(!bankOnly || cashOnly) && <option value="cash">現金手渡し</option>}{!cashOnly && <option value="bank_transfer">銀行振込</option>}</select>
         <label className="block text-sm" htmlFor="payment-date">支払日</label>
         <Input id="payment-date" type="date" max={jstToday()} value={date} onChange={e => setDate(e.target.value)} disabled={saving} />
         <label className="block text-sm" htmlFor="payment-amount">今回支払った金額（円）</label>
@@ -123,6 +126,7 @@ export function CashPaymentCard({ order, role, onSaved }: { order: Order; role: 
           </label>)}
           {plan === null && <p className="text-xs text-red-700">残りの支払い方法を選ぶまで記録できません。わからないときは「未定」を選んでください。</p>}
         </fieldset>}
+        {undecidedRoute && effectiveMethod === 'bank_transfer' && Number.isSafeInteger(numericAmount) && numericAmount > 0 && numericAmount < remaining && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm">残り {(remaining - numericAmount).toLocaleString()}円は、支払予定「未定」のままです。振込待ちには載りません。受け取り方法が決まったら、上の支払予定で選んでください。</p>}
         <p className="text-xs text-muted-foreground">実際に渡した金額を記録してください。送金を実行する機能ではありません。</p>
         {effectiveMethod === 'cash' ? <>
           <Button className="w-full bg-emerald-700 hover:bg-emerald-800" disabled={saving || !valid || historyLoading || historyError} onClick={() => { setSignature(null); setSigOpen(true) }}>受領サインをもらって記録</Button>
