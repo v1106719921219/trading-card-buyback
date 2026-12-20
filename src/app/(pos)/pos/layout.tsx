@@ -8,6 +8,7 @@ import { isStoreMode } from '@/lib/store-mode'
 import { PosShell } from '@/components/pos/pos-shell'
 import { getCurrentOperatorName } from '@/lib/pos-operator'
 import { countHeldRequests } from '@/lib/pos-catalog'
+import { resolveReceiptHeader } from '@/lib/pos-buyback'
 import type { Profile } from '@/types/database'
 
 // iPad のホーム画面に追加したときに全画面で起動する（docs/pos/design.md 2.1 節）
@@ -71,7 +72,7 @@ export default async function PosLayout({ children }: { children: React.ReactNod
   return (
     <PosShell
       profile={profile as Profile}
-      tenantName={tenant.name}
+      tenantName={resolveReceiptHeader(tenant).store_name}
       operatorName={operatorName}
       badges={{ '/pos/stock': heldRequests }}
     >

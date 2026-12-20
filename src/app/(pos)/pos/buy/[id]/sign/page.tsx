@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { getTenant } from '@/lib/tenant'
 import { SignScreen } from '@/components/pos/sign-screen'
+import { resolveReceiptHeader } from '@/lib/pos-buyback'
 import { loadAgreement, loadBuybackOrder, loadIdentityCheck } from '../load'
 
 export const dynamic = 'force-dynamic'
@@ -14,5 +15,5 @@ export default async function PosSignPage({ params }: { params: Promise<{ id: st
   const identity = await loadIdentityCheck(id)
   if (!identity) redirect(`/pos/buy/${id}/identity`)
   const [existing, tenant] = await Promise.all([loadAgreement(id), getTenant()])
-  return <SignScreen order={order} items={items} identity={identity} storeName={tenant?.display_name || tenant?.name || ''} existing={existing} />
+  return <SignScreen order={order} items={items} identity={identity} storeName={tenant ? resolveReceiptHeader(tenant).store_name : ''} existing={existing} />
 }
