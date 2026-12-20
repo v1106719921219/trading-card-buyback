@@ -32,6 +32,8 @@ import { Footer } from '@/components/public/footer'
 import { Header } from '@/components/public/header'
 import { submitLineIntake } from '@/actions/line-intake'
 import { createOrder } from '@/actions/orders'
+import { ItemEditor } from '@/components/public/line-revision'
+import type {Item} from '@/lib/square-line/estimate'
 import { getLinePrefillByIdToken } from '@/actions/customers'
 import { checkKycForApply, getEkycRolloutEnabled } from '@/actions/kyc'
 import { checkCorporateRegistration, getCorporateApplyEnabled, startCorporateRegistration, uploadBusinessCard, uploadCorporateRegistryFile } from '@/actions/corporate'
@@ -104,7 +106,7 @@ interface ApplyFormProps {
   priceLockedAt?: string | null
   priceLockExpired?: boolean
   showAll?: boolean
-  intake?: { token: string; code: string }
+  intake?: { token: string; code: string; before:Item[]; catalog:Item[] }
   arQualityEnabled?: boolean
   fromLine?: boolean
   initialCart?: CartItem[]
@@ -121,6 +123,8 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
   const walkIn = !!walkInToken
   const router = useRouter()
   const [step, setStep] = useState(intake ? 1 : 0)
+  const [editingItems,setEditingItems]=useState(false)
+  const [editedItems,setEditedItems]=useState<Item[]|null>(null)
   const [intakeDone, setIntakeDone] = useState(false)
   const [allowChiba, setAllowChiba] = useState(false)
   const [prefillReady, setPrefillReady] = useState(!intake)
@@ -754,7 +758,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
       }
 
       const register: (data:Parameters<typeof createOrder>[0])=>Promise<{error?:string; order_number?:string; office_id?:string}> =
-        intake ? data=>submitLineIntake(intake.token,data,allowChiba) : createOrder
+        intake ? data=>submitLineIntake(intake.token,data,allowChiba,!!editedItems) : createOrder
       const result = await register({
         quote_token: quoteToken,
         // 持ち込みは商品なしで送る（下書きから復元されたカートがあっても送らない）
@@ -844,6 +848,15 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
     }
   }
 
+  if(intake && editingItems)return <main className="mx-auto max-w-xl p-4">
+    <ItemEditor before={editedItems??intake.before} catalog={intake.catalog} busy={false} label="この明細で申込画面に戻る"
+      cancel={()=>setEditingItems(false)} save={next=>{
+        setEditedItems(next)
+        setCart(next.map(i=>({product_id:i.id,product_name:i.name,quantity:i.qty,unit_price:i.price,category_name:i.sub||i.category})))
+        setEditingItems(false)
+        window.scrollTo(0,0)
+      }}/>
+  </main>
   if (intake && intakeDone) return <main className="mx-auto max-w-lg px-5 py-10">
     <CheckCircle className="mb-4 h-10 w-10 text-emerald-700" />
     <h1 className="text-xl font-bold">お申し込みを受け付けました</h1>
@@ -931,6 +944,8 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
         ) : null}
 
         {intake && <div className="mx-auto mb-5 max-w-2xl rounded-lg border bg-white p-4">
+          <button className="mb-3 w-full rounded-lg border border-orange-300 p-3 text-sm font-bold text-orange-900" disabled={loading}
+            onClick={()=>{setEditingItems(true);window.scrollTo(0,0)}}>商品・数量を変更する</button>
           <p className="font-bold">受付 {intake.code}　{cart.length}種類・計{cart.reduce((n,i)=>n+i.quantity,0)}点　{totalAmount.toLocaleString()}円</p>
           {step===2 && linePrefilled && <p className="mt-2 text-sm">前回のお客様情報と振込先を読み込みました。変更がある場合は「戻る」から修正できます。</p>}
           <p className="mt-1 text-sm">商品と数量は入力済みです。申込後、スタッフが承認したらLINEで発送先をご案内します。</p>

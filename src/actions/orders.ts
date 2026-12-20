@@ -554,7 +554,7 @@ export async function approveOrder(orderId: string) {
 
   const { data: order, error: fetchError } = await supabase
     .from('orders')
-    .select('id, status, customer_email, order_number, office_id, line_push_user_id, total_amount')
+    .select('id, status, customer_email, order_number, office_id, line_push_user_id, total_amount,tenant_id,line_user_id')
     .eq('id', orderId)
     .single()
 
@@ -562,6 +562,7 @@ export async function approveOrder(orderId: string) {
     return { error: '注文が見つかりません' }
   }
 
+  if(await squareOrder(order))return {error:'注文管理のLINE査定一覧から変更内容を確認してください。'}
   if (order.status !== '承認待ち') {
     return { error: 'この注文は承認待ちではありません' }
   }
@@ -635,12 +636,20 @@ function clientForDb(db?: string) {
   return createAdminClient()
 }
 
+// For cross-provider LINE intake both IDs are set. Scope the guard to the postal tenants.
+async function squareOrder(o:{tenant_id:string;line_user_id?:string|null;line_push_user_id?:string|null}){
+  if(!o.line_user_id||!o.line_push_user_id)return false
+  const {quadra,chiba}=await import('@/lib/square-line/estimate')
+  return o.tenant_id===quadra||o.tenant_id===chiba
+}
+const editGuidance='公式LINEの「申込内容を確認・変更する」から変更申請してください。発送後はスタッフにご相談ください。'
+
 export async function getMyOrdersByIdToken(idToken: string) {
   const userId = await resolveLineUserId(idToken)
   if (!userId) return []
 
   const cols =
-    'order_number, status, total_amount, inspected_total_amount, inspection_discount, reduction_decision, tracking_number, office_id, created_at, paid_at, payment_method, payment_date, paid_amount, kyc_deferred, identity_verified_at, order_items(product_name, quantity, unit_price)'
+    'id, tenant_id, line_push_user_id, order_number, status, total_amount, inspected_total_amount, inspection_discount, reduction_decision, tracking_number, office_id, created_at, paid_at, payment_method, payment_date, paid_amount, kyc_deferred, identity_verified_at, order_items(product_name, quantity, unit_price)'
   const fetchFrom = async (
     client: ReturnType<typeof createAdminClient>,
     db: 'tokyo' | 'chiba'
@@ -652,7 +661,11 @@ export async function getMyOrdersByIdToken(idToken: string) {
         .eq('line_user_id', userId)
         .order('created_at', { ascending: false })
         .limit(50)
-      return (data ?? []).map((o) => ({ ...o, _db: db }))
+      const {editLink}=await import('@/lib/square-line/intake')
+      return Promise.all((data ?? []).map(async ({id,tenant_id,line_push_user_id,...o})=>{
+        const managed=await squareOrder({tenant_id,line_user_id:userId,line_push_user_id})
+        return {...o,_db:db,managed,editUrl:managed&&o.status==='申込'&&!o.tracking_number?editLink(id):null}
+      }))
     } catch {
       return []
     }
@@ -762,7 +775,9 @@ export async function submitTrackingByIdToken(
             : trackingNumber.trim(),
         }
 
-  const { error } = await supabase.from('orders').update(update).eq('id', order.id)
+  const { data:savedTracking,error } = await supabase.from('orders').update(update).eq('id',order.id)
+    .eq('status',order.status).select('id').maybeSingle()
+  if(!savedTracking&&!error)return {error:'注文状況が変わりました。最新の案内をご確認ください。'}
   if (error) return { error: sanitizeError(error) }
   return { success: true }
 }
@@ -813,7 +828,9 @@ export async function getOrderByOrderNumber(orderNumber: string, idToken?: strin
     .single()
 
   if (error || !data) return null
-  return data
+  const {data:managed}=await supabase.from('orders').select('id').eq('tenant_id',tenantId).eq('id',data.id)
+    .not('line_user_id','is',null).not('line_push_user_id','is',null).maybeSingle()
+  return {...data,managed:!!managed}
 }
 
 export async function submitTrackingNumber(orderNumber: string, trackingNumber: string, idToken?: string) {
@@ -848,7 +865,7 @@ export async function submitTrackingNumber(orderNumber: string, trackingNumber: 
   }
 
   if (order.status === '申込') {
-    const { error: updateError } = await supabase
+    const { data:savedTracking,error: updateError } = await supabase
       .from('orders')
       .update({
         tracking_number: trackingNumber,
@@ -857,6 +874,8 @@ export async function submitTrackingNumber(orderNumber: string, trackingNumber: 
       .eq('id', order.id)
       .eq('tenant_id', tenantId)  // 念のため二重チェック
 
+      .eq('status','申込').select('id').maybeSingle()
+    if(!savedTracking&&!updateError)return {error:'注文状況が変わりました。最新の案内をご確認ください。'}
     if (updateError) {
       return { error: sanitizeError(updateError) }
     }
@@ -901,7 +920,7 @@ export async function addTrackingNumber(orderNumber: string, trackingNumber: str
     return { error: '注文が見つかりません' }
   }
 
-  if (order.status === '申込') {
+  if (order.status === '申込'||order.status==='承認待ち') {
     return { error: 'この注文はまだ発送されていません' }
   }
 
@@ -987,7 +1006,7 @@ export async function updateOrderItems(
   // Fetch order
   const { data: order, error: fetchError } = await supabase
     .from('orders')
-    .select('id, status, tenant_id')
+    .select('id, status, tenant_id,line_user_id,line_push_user_id')
     .eq('order_number', orderNumber)
     .eq('tenant_id', tenantId)
     .single()
@@ -996,6 +1015,7 @@ export async function updateOrderItems(
     return { error: '注文が見つかりません' }
   }
 
+  if(await squareOrder(order))return {error:editGuidance}
   if (order.status !== '申込' && order.status !== '承認待ち') {
     return { error: '申込または承認待ちステータスの注文のみ編集できます' }
   }
@@ -1179,12 +1199,13 @@ export async function getMyOrderAddableProducts(
   const supabase = clientForDb(db)
   const { data: order } = await supabase
     .from('orders')
-    .select('id, status, tenant_id')
+    .select('id, status, tenant_id,line_user_id,line_push_user_id')
     .eq('order_number', orderNumber)
     .eq('line_user_id', userId)
     .maybeSingle()
 
   if (!order) return { error: '注文が見つかりません' }
+  if(await squareOrder(order))return {error:editGuidance}
   if (!MY_ORDER_EDITABLE_STATUSES.includes(order.status)) {
     return { error: 'この注文はすでに検品が進んでいるため、商品を追加できません' }
   }
@@ -1239,12 +1260,13 @@ export async function addMyOrderItems(
   const supabase = clientForDb(db)
   const { data: order } = await supabase
     .from('orders')
-    .select('id, status, tenant_id')
+    .select('id, status, tenant_id,line_user_id,line_push_user_id')
     .eq('order_number', orderNumber)
     .eq('line_user_id', userId)
     .maybeSingle()
 
   if (!order) return { error: '注文が見つかりません' }
+  if(await squareOrder(order))return {error:editGuidance}
   if (!MY_ORDER_EDITABLE_STATUSES.includes(order.status)) {
     return { error: 'この注文はすでに検品が進んでいるため、商品を追加できません' }
   }

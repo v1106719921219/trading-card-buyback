@@ -12,6 +12,7 @@ export type Application = {
   corporate?: CorporateInfoInput
   chibaAllowed: boolean
   submitted: string
+  editUrl?: string
 }
 export function contact(id: string, raw: string) {
   const decoded = decryptSecret(raw, 'estimate:' + id)
@@ -33,8 +34,16 @@ export function intakeId(token: string) {
   return id && /^[a-f0-9-]{36}$/.test(id) ? id : null
 }
 
+export function editLink(id:string) {
+  return 'https://liff.line.me/2011335597-TeRNC7Jm?ks_edit='+signPayload('ks-edit-v1',{id},7*86400)
+}
+export function editId(token:string) {
+  if(typeof token!=='string'||token.length>512)return null
+  const id=readPayload<{id:string}>(token,'ks-edit-v1')?.id
+  return id && /^[a-f0-9-]{36}$/.test(id) ? id : null
+}
 export type Office = { name:string; address:string; postal_code:string; phone:string }
-export function shippingTexts(id:string, order:string, place:Branch, office:Office, items:Item[]) {
+export function shippingTexts(id:string, order:string, place:Branch, office:Office, items:Item[], url=editLink(id)) {
   const header = [
     '【買取スクエア】お申し込みを承認しました。',
     '注文番号 ' + order + '　受付番号 ' + reference(id),
@@ -46,8 +55,11 @@ export function shippingTexts(id:string, order:string, place:Branch, office:Offi
     '〒' + office.postal_code.replace(/^〒/, ''),
     office.address, '買取スクエア 宛', '電話 ' + office.phone,
     '',
-    '再度のお申し込みは不要です。発送後、下記で注文番号を確認し、追跡番号をご登録ください。',
+    '再申込は不要です。内容を変更する場合は再承認まで発送をお待ちください。',
+    '▼ 申込内容を確認・変更する（発送前）',url,
+    '▼ 追跡番号を登録する（発送後）',
     'https://liff.line.me/2011335597-TeRNC7Jm?view=orders',
+    '▼ スタッフに相談する', 'https://line.me/R/oaMessage/%40215txiig/?'+encodeURIComponent('注文番号 '+order+' について相談です。'),
   ].join('\n')
   return withDetails(id,items,header+'\n\n■ 商品明細（単価 × 数量 ＝ 小計）')
 }

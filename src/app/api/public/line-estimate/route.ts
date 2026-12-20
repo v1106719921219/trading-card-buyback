@@ -33,7 +33,9 @@ export async function POST(req:Request){
   if(!key)return new Response(null,{status:503})
   await Promise.all([
     sessions().delete().eq('tenant_id',quadra).in('state',['ks_draft','ks_new']).like('line_user_id','ks:%').lt('created_at',since(1)),
-    sessions().delete().eq('tenant_id',quadra).like('line_user_id','ks:%').lt('updated_at',since(48)),
+    sessions().delete().eq('tenant_id',quadra).like('line_user_id','ks:%')
+      .in('state',['ks_receipt','ks_pending','ks_collect','ks_rejected','ks_rejected_notified','ks_closed','ks_sent_tokyo','ks_sent_yamaguchi','ks_sent_chiba'])
+      .lt('updated_at',since(48)),
   ])
   return Response.json({text:requestText(key,items)},{headers:{'Cache-Control':'no-store'}})
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import { RevisionHistory } from '@/components/admin/line-estimates'
 import { AdminHeader } from '@/components/admin/header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -549,6 +550,7 @@ export default function OrderDetailPage() {
           <Card>
             <CardHeader>
               <CardTitle>注文明細</CardTitle>
+              <RevisionHistory id={orderId}/>
               {!editingQuantities && !addingItem && !importingChat && !movingItems && (() => {
                 const postInspectionStatuses: OrderStatus[] = ['検品完了', '振込済', '振込確認済']
                 const isPostInspection = postInspectionStatuses.includes(order.status as OrderStatus)

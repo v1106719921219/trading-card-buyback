@@ -9,14 +9,16 @@ import { limitPublicRequest } from '@/lib/shared-rate-limit'
 import { customerInfoSchema, corporateInfoSchema, type CreateOrderInput } from '@/lib/validators/order'
 import { hasCorporateAccess, sameCorporate, findApprovedCorporateRegistration } from '@/lib/corporate'
 import { publicPriceCatalog } from '@/lib/public-price-catalog'
-import { contact, intakeId, type Application } from '@/lib/square-line/intake'
+import { contact, intakeId, editLink, type Application } from '@/lib/square-line/intake'
 import { available, sessions, since } from '@/lib/square-line/inbox'
-import { amount, quadra, reference, remap, yen, type Item } from '@/lib/square-line/estimate'
+import { amount, quadra, reference, remap, selection, yen, type Item } from '@/lib/square-line/estimate'
 import { notifyPendingEstimate } from '@/lib/square-line/discord'
 import { checkKycForApply } from '@/actions/kyc'
+import { logChange } from '@/lib/square-line/change'
+import { signature } from '@/lib/square-line/revisions'
 import { withDetails, itemCount } from '@/lib/square-line/receipt'
 
-export async function submitLineIntake(token:string, input:CreateOrderInput, allowChiba:boolean):Promise<{
+export async function submitLineIntake(token:string, input:CreateOrderInput, allowChiba:boolean, edited=false):Promise<{
   error?:string; success?:boolean; order_number?:string; office_id?:string
 }> {
   const id = intakeId(token)
@@ -34,15 +36,18 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, all
   const {data:row} = await sessions().select('state,parsed_items,raw_text').eq('tenant_id',quadra)
     .eq('id',id).like('line_user_id','ks:%').eq('state','ks_collect').gt('updated_at',since(1)).maybeSingle()
   if (!row) return {error:'申込済み、または有効期限切れです。公式LINEをご確認ください。'}
-  const items = row.parsed_items as Item[]
+  const original = row.parsed_items as Item[]
+  const db=createAdminClient()
+  const catalog=await publicPriceCatalog(db,quadra)
+  if(!catalog||!Array.isArray(input.items))return {error:'受付状況をご確認ください。'}
+  const items=edited===true?selection(input.items.map(i=>[i?.product_id,i?.quantity,i?.unit_price]),catalog.products):original
+  if(!items)return {error:'受付状況か単価が変わりました。見積を開き直してください。'}
   // All monetary fields and quantities come from the stored estimate. Reject a stale UI.
   if (!Array.isArray(input.items) || input.items.length !== items.length || items.some((i,n)=>{
     const p=input.items[n]
     return !p || p.product_id!==i.id || p.quantity!==i.qty || p.unit_price!==i.price
   })) return {error:'見積内容が一致しません。LINEのリンクを開き直してください。'}
-  const db=createAdminClient()
-  const catalog=await publicPriceCatalog(db,quadra)
-  if (!catalog || !remap(items,catalog.products,false)) return {error:'価格または受付状況が変わりました。新しい見積もりをご確認ください。'}
+  if (!remap(items,catalog.products,false)) return {error:'価格または受付状況が変わりました。新しい見積もりをご確認ください。'}
   const kyc=await checkKycForApply(lineToken,customer.data.customer_name)
   if (kyc!=='verified' && kyc!=='submitted') return {error:'本人確認が必要です。書類の撮影または審査状況をご確認ください。'}
   const push=contact(id,row.raw_text).push
@@ -67,15 +72,16 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, all
     }else if(!await findApprovedCorporateRegistration(db,quadra,verified.userId,identity))return {error:'登記簿をご登録ください。'}
   }
   const submitted=new Date().toISOString()
-  const app:Application={v:1,push,line:verified.userId,customer:customer.data,corporate:corp.data,
+  const app:Application={v:1,editUrl:editLink(id),push,line:verified.userId,customer:customer.data,corporate:corp.data,
     chibaAllowed:allowChiba===true&&!corp.data,submitted}
   // No access token, identity document, or unhashed profile in the staff list or URL.
-  const {data:saved}=await sessions().update({state:'ks_pending',updated_at:submitted,
+  const {data:saved}=await sessions().update({state:'ks_pending',parsed_items:items,updated_at:submitted,
     raw_text:encryptSecret(JSON.stringify(app),'estimate:'+id)}).eq('id',id).eq('tenant_id',quadra)
     .eq('state','ks_collect').eq('raw_text',row.raw_text).gt('updated_at',since(1)).select('id').maybeSingle()
   if(!saved)return {error:'受付の状態が変わりました。LINEのトークをご確認ください。'}
+  if(signature(original)!==signature(items))await logChange(id,randomUUID(),original,items,'見積から変更',submitted)
   const text=['【買取スクエア】お申し込みを受け付けました。','受付番号 '+reference(id),itemCount(items)+'　買取予定額 '+yen(amount(items)),
-    'スタッフの承認待ちです。買取はまだ確定していません。発送先の案内が届くまで発送はお待ちください。'].join('\n')
+    'スタッフの承認待ちです。買取はまだ確定していません。発送先の案内が届くまで発送はお待ちください。','▼ 申込内容を確認・変更する',app.editUrl].join('\n')
   const send=async()=>{
     const access=await getChannelAccessToken(AbortSignal.timeout(3500))
     if(!access)throw Error()

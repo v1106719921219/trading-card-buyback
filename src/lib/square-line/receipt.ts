@@ -19,7 +19,7 @@ export function detailRows(items: Item[]) {
 }
 
 export const itemCount = (items: Item[]) =>
-  items.length + '種類・計' + items.reduce((n, i) => n + i.qty, 0) + '点'
+  new Set(items.map(i=>i.id)).size + '種類・計' + items.reduce((n, i) => n + i.qty, 0) + '点'
 const total = (items: Item[]) => itemCount(items) + '\n買取予定額 ' + yen(amount(items))
 
 // Budget the encoded LINE link, not the Japanese character count. Leave room for the QR prefix.

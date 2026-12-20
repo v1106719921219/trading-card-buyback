@@ -5,6 +5,7 @@ const env={LINE_CHANNEL_ID:'2000740043',LINE_CHANNEL_SECRET:'mock',NEXT_PUBLIC_L
 const hook='https://discord.com/api/webhooks/'+'1'.repeat(19)+'/'+'x'.repeat(60)
 env.VERCEL_ENV='production'
 env.DISCORD_LINE_ESTIMATE_WEBHOOK_URL=hook
+const discordMessages=new Map()
 let notices=[],discordStatus=200,displayName=' テスト利用者 🌸 '
 let profileCalls=0, profileError=false
 let collisions=1
@@ -16,34 +17,49 @@ function table(name){
   const conditions=[]
   const offices=Object.entries(logic.branches).map(([place,b])=>({id:b.office,tenant_id:place==='chiba'?logic.chiba:logic.quadra,
     address:b.region+'見本',postal_code:'000-0000',phone:'000-0000-0000',name:b.name,is_active:true}))
-  const rows=()=>name==='offices'?offices:name==='orders'?orders.map(r=>Object.assign(r,{order_items:linesDB.filter(l=>l.order_id===r.id)})):inbox
+  const rows=()=>name==='offices'?offices:name==='orders'?orders.map(r=>Object.assign(r,{order_items:linesDB.filter(l=>l.order_id===r.id).map(l=>({...l,product:[...products,...chibaProducts].find(p=>p.id===l.product_id)}))})):inbox
   let patch,del=false
   const query={
-    select(){return query},not(k){conditions.push(r=>r[k]!=null);return query},eq(k,v){conditions.push(r=>r[k]===v);return query},gt(k,v){conditions.push(r=>r[k]>v);return query},
+    select(){return query},is(k,v){conditions.push(r=>r[k]===v);return query},not(k){conditions.push(r=>r[k]!=null);return query},eq(k,v){conditions.push(r=>r[k]===v);return query},gt(k,v){conditions.push(r=>r[k]>v);return query},
     lt(k,v){conditions.push(r=>r[k]<v);return query},like(k,v){conditions.push(r=>r[k].startsWith(v.slice(0,-1)));return query},
     in(k,values){conditions.push(r=>values.includes(r[k]));return query},order(){return query},limit(){return query},
     update(value){patch=value;return query},delete(){del=true;return query},
     insert(data){
       if(name==='orders'){
         assert(!orders.some(r=>r.id===data.id))
-        orders.push({...data,order_number:'BB-'+(orders.length+1),created_at:new Date().toISOString()})
+        orders.push({...data,tracking_number:null,updated_at:new Date().toISOString(),order_number:'BB-'+(orders.length+1),created_at:new Date().toISOString()})
         return {error:null}
       }
       if(name==='order_items'){
         if(failItems)return {error:{code:'fixture'}}
         linesDB.push(...data);return {error:null}
       }
+      if(data.id&&inbox.some(r=>r.id===data.id))return {error:{code:"23505"}}
       if(collisions>0){collisions--;return {error:{code:"23505"}}}inbox.push({id:randomUUID(),...data,created_at:new Date().toISOString()});return {error:null}},
     single(){return query.maybeSingle()},
     async maybeSingle(){const x=await query;return {data:x.data[0]??null}},
     then(done){const hit=rows().filter(r=>conditions.every(f=>f(r)));if(del)inbox=inbox.filter(r=>!hit.includes(r));if(patch)hit.forEach(r=>Object.assign(r,patch));done({data:structuredClone(hit)})}
   };return query
 }
-const main={from:table},other={from:table}
+let swaps=0
+async function rpc(name,{p_tenant,p_order,p_items}){
+ assert.equal(name,'replace_owned_order_items')
+ const found=orders.find(o=>o.id===p_order&&o.tenant_id===p_tenant)
+ assert.equal(found.status,'承認待ち')
+ swaps++
+ linesDB=linesDB.filter(l=>l.order_id!==p_order)
+ for(const item of p_items){
+   const product=[...products,...chibaProducts].find(p=>p.id===item.product_id)
+   linesDB.push({...item,order_id:p_order,tenant_id:p_tenant,product_name:product.name})
+ }
+ found.total_amount=p_items.reduce((n,i)=>n+i.unit_price*i.quantity,0)
+ return {error:null}
+}
+const main={from:table,rpc},other={from:table,rpc}
 const fixtures={
  'next/server':{after:fn=>fn()},
  '@/lib/google-sheets':{appendOrderToSheet:async o=>backup.push(o)},
- '@/lib/line-verify':{verifyLineIdToken:async t=>t==='valid'?{userId:line}:null},
+ '@/lib/line-verify':{verifyLineIdToken:async t=>t==='valid'?{userId:line}:t==='other'?{userId:'U'+'2'.repeat(32)}:null},
  '@/actions/kyc':{checkKycForApply:async()=>kyc?'verified':'none'},
  '@/lib/kyc/shared-approval':{findApprovedKyc:async()=>kyc?{id:'proof',id_document_type:'passport'}:null,
    recordSharedApproval:async()=>'proof',recordChibaApproval:async()=>'shared'},
@@ -72,7 +88,20 @@ function load(name){
      const multipart=req.body instanceof FormData
      const file=multipart?await req.body.get('files[0]').text():null
      notices.push({body:JSON.parse(multipart?req.body.get('payload_json'):req.body),file,method:req.method,redirect:req.redirect})
-     return new Response(null,{status:discordStatus})
+     const msg={id:'1234567891234567'+String(notices.length).padStart(3,'0'),content:notices.at(-1).body.content}
+     discordMessages.set(msg.id,msg)
+     return Response.json(msg,{status:discordStatus})
+   }
+   if(url.startsWith(hook+'/messages/')){
+     const msg=discordMessages.get(url.split('/').at(-1))
+     assert(msg)
+     if(req.method==='PATCH'){
+       const patch=JSON.parse(req.body)
+       assert.deepEqual(patch.allowed_mentions,{parse:[]})
+       assert.deepEqual(patch.content.split('\n').slice(1),msg.content.split('\n').slice(1))
+       msg.content=patch.content
+     }
+     return Response.json(msg)
    }
    assert.equal(url,'https://api.line.me/v2/bot/message/push')
    pushes.push({body:JSON.parse(req.body),key:req.headers['X-Line-Retry-Key']})
@@ -395,6 +424,75 @@ async function mainTest(){
  assert(delivery.length<=5&&delivery.every(s=>s.length<=5000))
  assert(details.detailRows(all).every(s=>delivery.join('\n').includes(s)))
  console.log('PASS single application, identity, stale price, office consent, duplicate approval, interrupted item writes, delivery retry, complete unit/quantity/subtotals and private backup')
+ const edit=load('@/actions/line-revision')
+ const {editLink}=load('@/lib/square-line/intake')
+ const {revise,quantities,signature}=load('@/lib/square-line/revisions')
+ const codeFor=id=>new URL(editLink(id)).searchParams.get('ks_edit')
+ const tokenA=codeFor(ticket.id)
+ assert.match([...discordMessages.values()].find(m=>m.content.includes(logic.reference(ticket.id))).content,/🗼 東京で承認済み/)
+ assert.match([...discordMessages.values()].find(m=>m.content.includes(logic.reference(another.ticket.id))).content,/🥜 千葉で承認済み/)
+ assert((await edit.loadRevision(tokenA,'other')).error)
+ assert((await edit.loadRevision(tokenA+'x','valid')).error)
+ const previous=await edit.loadRevision(tokenA,'valid')
+ assert(previous.approved)
+ products[0].price=270
+ const target=[[products[0].id,3],[products[1].id,1],[products[3].id,1]]
+ const proposed=revise(previous.before,previous.catalog,target,true)
+ assert((await edit.submitRevision(tokenA,'valid',previous.version,target,signature(proposed))).error)
+ const fresh=await edit.loadRevision(tokenA,'valid')
+ const after=revise(fresh.before,fresh.catalog,target,true)
+ assert.deepEqual(after.map(i=>[i.price,i.qty]),[[200,2],[270,1],[201,1],[203,1]])
+ assert(!revise(fresh.before,fresh.catalog,[],true))
+ assert(!revise(fresh.before,fresh.catalog,[target[0],target[0]],true))
+ assert(!revise(fresh.before,fresh.catalog,[[products[0].id,10000]],true))
+ assert((await edit.submitRevision(tokenA,'valid',fresh.version,target,signature(after))).notice)
+ assert.equal(orders[0].status,'承認待ち')
+ assert.equal(orders[0].total_amount,1206)
+ assert((await edit.submitRevision(tokenA,'valid',fresh.version,target,signature(after))).error)
+ const pending=(await actions.getEstimates()).find(r=>r.id===ticket.id)
+ assert(pending.change && !JSON.stringify(pending).includes(customer))
+ assert(notices.at(-1).body.content.includes('変更申請'))
+ assert(notices.at(-1).body.content.includes('2点 → 3点'))
+ assert((await actions.decideEstimate(ticket.id,'tokyo')).error)
+ assert((await edit.decideRevision(ticket.id,'old',true)).error)
+ products[0].price++
+ assert((await edit.decideRevision(ticket.id,pending.time,true)).error)
+ products[0].price--
+ fail=true
+ assert((await edit.decideRevision(ticket.id,pending.time,true)).error)
+ assert.equal(orders[0].total_amount,1074)
+ assert.equal(swaps,1)
+ ticket.updated_at=new Date(Date.now()-60000).toISOString()
+ fail=false
+ assert((await edit.decideRevision(ticket.id,ticket.updated_at,false)).error)
+ assert((await edit.decideRevision(ticket.id,ticket.updated_at,true)).success)
+ assert.equal(swaps,1)
+ assert.equal(orders[0].status,'申込')
+ assert.equal((await edit.revisionHistory(ticket.id)).length,1)
+ assert([...discordMessages.values()].filter(m=>m.content.includes(logic.reference(ticket.id))).every(m=>m.content.includes('東京で承認済み')))
+ const again=await edit.loadRevision(tokenA,'valid')
+ const reduce=revise(again.before,[],[[products[0].id,1]],true)
+ assert.equal(reduce[0].price,200)
+ assert((await edit.submitRevision(tokenA,'valid',again.version,Array.from(quantities(reduce)),signature(reduce))).notice)
+ assert((await edit.decideRevision(ticket.id,ticket.updated_at,false)).success)
+ assert.equal(orders[0].total_amount,1074)
+ assert.equal((await edit.revisionHistory(ticket.id)).length,2)
+ orders[0].status='発送済'
+ assert((await edit.loadRevision(tokenA,'valid')).error)
+ products[0].price=200
+ const pendingTest=await collect()
+ assert((await submitLineIntake(pendingTest.token,{...input,items:input.items.slice(0,2)},false,true)).success)
+ const pt=pendingTest.ticket, oldVersion=pt.updated_at
+ const pendingCart=await edit.loadRevision(codeFor(pt.id),'valid')
+ assert(!pendingCart.approved)
+ const desired=revise(pendingCart.before,pendingCart.catalog,target,false)
+ assert((await edit.submitRevision(codeFor(pt.id),'valid',pendingCart.version,target,signature(desired))).notice)
+ assert((await actions.decideEstimate(pt.id,'tokyo',oldVersion)).error)
+ assert((await actions.decideEstimate(pt.id,'yamaguchi',pt.updated_at)).success)
+ assert.equal(orders.at(-1).office_id,logic.branches.yamaguchi.office)
+ assert.equal(orders.at(-1).total_amount,1004)
+ assert([...discordMessages.values()].some(m=>m.content.includes('⛰️ 山口で承認済み')))
+ console.log('PASS LINE revision ownership, pending stale approval, price lots, rejection, retry, shipment lock, history and original Discord updates for 3 locations')
  console.log('PASS new label, old QR compatibility and amount validation')
  console.log('PASS 301 selections, isolated chat, staff access, private contact, single approval, retry key, Chiba 60-item prefill and delivery notice')
 }

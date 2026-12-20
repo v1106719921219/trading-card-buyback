@@ -42,6 +42,8 @@ interface MyOrderItem {
 }
 
 interface MyOrder {
+  managed?:boolean
+  editUrl?:string|null
   kyc_deferred?: boolean
   identity_verified_at?: string | null
   order_number: string
@@ -374,6 +376,12 @@ export default function MyOrdersPage() {
                       </Button>
                     )}
 
+                    {o.managed&&<div className="grid gap-2 text-sm">
+                      {o.editUrl?<a className="rounded-lg border p-3 text-center font-bold" href={o.editUrl}>申込内容を確認・変更する</a>:
+                        o.status==='承認待ち'?<p className="bg-orange-50 p-3">承認待ちです。LINEのご案内まで発送をお待ちください。</p>:
+                        <p>発送後の変更はスタッフにご相談ください。</p>}
+                      <a className="text-center underline" href={'https://line.me/R/oaMessage/%40215txiig/?'+encodeURIComponent('注文番号 '+o.order_number+' について相談です。')}>スタッフに相談する</a>
+                    </div>}
                     {/* 発送待ち（追跡番号未登録）の注文には入力欄を表示 */}
                     {o.status === '申込' && !o.tracking_number && (
                       <div className="space-y-1.5 rounded-md bg-muted/50 p-2">
@@ -401,7 +409,7 @@ export default function MyOrdersPage() {
                     )}
 
                     {/* 検品前の注文は、あとから商品を追加できる */}
-                    {ADDABLE_STATUSES.includes(o.status) && (
+                    {!o.managed&&ADDABLE_STATUSES.includes(o.status) && (
                       <>
                         <Button
                           variant="outline"

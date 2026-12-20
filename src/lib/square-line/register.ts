@@ -126,5 +126,5 @@ export async function registerEstimate(id:string, app:Application, place:Branch,
       }).catch(()=>console.error('LINE注文控え',reference(id)))
     })
   } else if (saved.status!=='申込') return conflict
-  return {texts:shippingTexts(id,saved.order_number,place,o,items)}
+  return {texts:shippingTexts(id,saved.order_number,place,o,items,app.editUrl)}
 }

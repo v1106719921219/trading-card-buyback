@@ -4,6 +4,8 @@ import { createOrderQuote } from '@/lib/order-quote'
 import { getCurrentUser } from '@/actions/auth'
 import { redirect } from 'next/navigation'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { RevisionPage } from '@/components/public/line-revision'
+import type { Item } from '@/lib/square-line/estimate'
 import { ApplyForm } from './apply-form'
 import { LineConfirmGate } from './line-confirm-gate'
 import { verifyLineUserToken } from '@/lib/line'
@@ -22,6 +24,7 @@ export default async function ApplyPage({
   const tenantId = await requireTenantId()
   const params = await searchParams
   // LIFFの単一アプリで他ページも開けるよう、?view= で転送（エンドポイント=/apply想定）
+  if (typeof params.ks_edit === 'string') return <RevisionPage token={params.ks_edit} />
   if (params.view === 'orders') redirect('/my-orders')
   if (params.view === 'track') redirect('/track')
   const priceDateParam = typeof params.price_date === 'string' ? params.price_date : undefined
@@ -245,7 +248,7 @@ export default async function ApplyPage({
     }
   }
 
-  let intake: {token:string; code:string} | undefined
+  let intake: {token:string; code:string; before:Item[]; catalog:Item[]} | undefined
   if (params.ks_start !== undefined) {
     const { intakeId } = await import('@/lib/square-line/intake')
     const { available, sessions, since } = await import('@/lib/square-line/inbox')
@@ -259,12 +262,12 @@ export default async function ApplyPage({
     const { data: row } = await sessions().select('parsed_items,state').eq('tenant_id',tenantId)
       .eq('id',id).like('line_user_id','ks:%').gt('updated_at',since(1)).maybeSingle()
     if (!row || row.state!=='ks_collect') return <main className="mx-auto max-w-lg p-6">受付 {reference(id)} は手続き済み、または期限切れです。再度申し込まず、公式LINEの案内をご確認ください。</main>
+    const {catalogFor}=await import('@/lib/square-line/change')
+    const catalog=await catalogFor('tokyo')
     for (const item of row.parsed_items) {
-      const p=products.find(p=>p.id===item.id)
-      if (!p || p.price!==item.price || p.auto_closed_at) return <main className="mx-auto max-w-lg p-6">価格または受付状況が変わりました。公式LINEでスタッフにご相談ください。</main>
-      initialCart.push({product_id:p.id,product_name:p.name,unit_price:p.price,quantity:item.qty,category_name:p.subcategory?.name||p.category?.name||''})
+      initialCart.push({product_id:item.id,product_name:item.name,unit_price:item.price,quantity:item.qty,category_name:item.sub||item.category})
     }
-    intake={token,code:reference(id)}
+    intake={token,code:reference(id),before:row.parsed_items,catalog}
   }
 
   // This is only a cart shortcut. Identity, eKYC, pricing and order creation use the existing flow.

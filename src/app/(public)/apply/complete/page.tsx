@@ -86,6 +86,7 @@ function CompleteContent() {
     if (orderNumber) {
       initLiff().then(({ idToken }) => getOrderByOrderNumber(orderNumber, idToken ?? undefined)).then((order) => {
         if (order) {
+          setManaged(order.managed)
           setOrderStatus(order.status)
           setExistingTrackingNumber(order.tracking_number)
           setIdentityMethod(order.customer_identity_method ?? null)
@@ -101,6 +102,7 @@ function CompleteContent() {
     }
   }, [orderNumber, officeId])
 
+  const [managed,setManaged]=useState(false)
   // Fetch order items
   useEffect(() => {
     if (orderNumber) {
@@ -159,7 +161,7 @@ function CompleteContent() {
   }
 
   // Order items editing
-  const isEditable = orderStatus === '申込' || orderStatus === '承認待ち'
+  const isEditable = !managed && (orderStatus === '申込' || orderStatus === '承認待ち')
 
   // 編集可能な場合は現在の商品価格を先に読み込む（数量追加分を現在価格で計上するため）
   useEffect(() => {
