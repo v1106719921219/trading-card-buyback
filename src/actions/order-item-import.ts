@@ -14,6 +14,7 @@ import { requireRole } from '@/lib/security'
  *
  * - AI は「商品の表記・数量・単価」を読み取るだけ。どの商品かはスタッフが画面で確認して決める
  * - スタッフが選んだ「略称 → 商品」は覚えておき、次回から自動で当てる（product_aliases）
+ * - 商品マスタに無い商品・まとめ売りの書き方は、商品を選ばずに LINE の表記のまま登録できる（商品マスタには結び付かない）
  * - 単価は LINE で合意した値をそのまま入れる（価格表と違ってよい）
  */
 
@@ -225,8 +226,14 @@ ${body}
   return { lines, truncated }
 }
 
+// 'use server' のファイルからは関数しか出せないので、画面側（chat-items-import.tsx）にも同じ値を持つ
+const FREE_NAME_MAX = 200
+
 export interface ImportItemInput {
-  product_id: string
+  /** 商品マスタの商品。null なら name を商品名にして、商品マスタに結び付けずに登録する */
+  product_id: string | null
+  /** product_id が null のときの商品名（LINE の表記のまま、または手直ししたもの） */
+  name?: string
   quantity: number
   unit_price: number
   /** やりとりでの表記。remember が true のとき、この表記と商品の対応を覚える */
@@ -242,28 +249,36 @@ export async function registerImportedOrderItems(orderId: string, items: ImportI
   if (!Array.isArray(items) || items.length === 0) return { error: '登録する商品を選択してください' }
   if (items.length > MAX_LINES) return { error: `一度に登録できるのは${MAX_LINES}行までです` }
   for (const it of items) {
-    if (typeof it?.product_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(it.product_id)) return { error: '商品を選んでいない行があります' }
+    if (it?.product_id === null) {
+      const name = typeof it.name === 'string' ? it.name.trim() : ''
+      if (!name) return { error: '商品名が空の行があります' }
+      if (name.length > FREE_NAME_MAX) return { error: `商品名は${FREE_NAME_MAX}文字までにしてください` }
+    } else if (typeof it?.product_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(it.product_id)) return { error: '商品を選んでいない行があります' }
     if (!Number.isSafeInteger(it.quantity) || it.quantity < 1 || it.quantity > 99_999) return { error: '数量を確認してください' }
     if (!Number.isSafeInteger(it.unit_price) || it.unit_price < 0 || it.unit_price > 100_000_000) return { error: '単価を確認してください' }
   }
 
   // 商品名はフォームから受け取らず、商品マスタの名前を使う
-  const ids = [...new Set(items.map((i) => i.product_id))]
-  const { data: products, error: productError } = await supabase
-    .from('products')
-    .select('id, name')
-    .eq('tenant_id', order.tenant_id)
-    .in('id', ids)
-  if (productError) return { error: '商品を確認できませんでした。もう一度お試しください' }
-  const nameById = new Map((products ?? []).map((p) => [p.id as string, p.name as string]))
-  if (nameById.size !== ids.length) return { error: '商品マスタに無い商品が含まれています。選び直してください' }
+  // （商品を選ばない行だけは、LINE の表記をスタッフが確認した商品名として使う）
+  const ids = [...new Set(items.map((i) => i.product_id).filter((id): id is string => !!id))]
+  const nameById = new Map<string, string>()
+  if (ids.length > 0) {
+    const { data: products, error: productError } = await supabase
+      .from('products')
+      .select('id, name')
+      .eq('tenant_id', order.tenant_id)
+      .in('id', ids)
+    if (productError) return { error: '商品を確認できませんでした。もう一度お試しください' }
+    for (const p of products ?? []) nameById.set(p.id as string, p.name as string)
+    if (nameById.size !== ids.length) return { error: '商品マスタに無い商品が含まれています。選び直してください' }
+  }
 
   const { error: insertError } = await supabase.from('order_items').insert(
     items.map((it) => ({
       order_id: order.id,
       tenant_id: order.tenant_id,
       product_id: it.product_id,
-      product_name: nameById.get(it.product_id)!,
+      product_name: it.product_id ? nameById.get(it.product_id)! : it.name!.trim(),
       unit_price: it.unit_price,
       quantity: it.quantity,
     }))
@@ -296,6 +311,8 @@ export async function registerImportedOrderItems(orderId: string, items: ImportI
   if (remember) {
     const rows = new Map<string, { tenant_id: string; alias: string; product_id: string; created_by: string; updated_at: string }>()
     for (const it of items) {
+      // 商品を選ばなかった行は、覚える対応がない
+      if (!it.product_id) continue
       const alias = normalizeAlias(it.alias ?? '')
       // 正式名そのままの表記は覚える必要がない
       if (!alias || alias === normalizeAlias(nameById.get(it.product_id) ?? '')) continue
