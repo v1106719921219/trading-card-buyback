@@ -45,8 +45,10 @@ async function verifiedCustomer(push: string) {
   const c = parsed.data
   if ([c.customer_name,c.customer_line_name,c.customer_occupation,c.customer_address,
     c.bank_name,c.bank_branch,c.bank_account_holder].some(value => !value.trim())) return null
+  // Match normal intake: the 90-day request timer does not revoke an approval.
+  // The shared lookup checks approval status, LINE identity, name and any reverification cutoff.
   const proof = await findApprovedKyc(db, quadra, line, c.customer_name)
-  if (!proof || (proof.expires_at && !(Date.parse(proof.expires_at) > Date.now()))) return null
+  if (!proof) return null
   return { line, customer: c }
 }
 

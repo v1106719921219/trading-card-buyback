@@ -12,6 +12,7 @@ let collisions=1
 let replyBatch=[]
 let staff=null, inbox=[], replies=[], pushes=[],fail=false
 let orders=[],linesDB=[],kyc=true,backup=[],failItems=false
+let kycExpiresAt=null
 const line='U'+'c'.repeat(32)
 function table(name){
   assert(['line_sessions','offices','orders','order_items'].includes(name))
@@ -66,7 +67,7 @@ const fixtures={
  '@/lib/google-sheets':{appendOrderToSheet:async o=>backup.push(o)},
  '@/lib/line-verify':{verifyLineIdToken:async t=>t==='valid'?{userId:line}:t==='other'?{userId:'U'+'2'.repeat(32)}:null},
  '@/actions/kyc':{checkKycForApply:async()=>kyc?'verified':'none'},
- '@/lib/kyc/shared-approval':{findApprovedKyc:async()=>kyc?{id:'proof',id_document_type:'passport'}:null,
+ '@/lib/kyc/shared-approval':{findApprovedKyc:async()=>kyc?{id:'proof',id_document_type:'passport',expires_at:kycExpiresAt}:null,
    recordSharedApproval:async()=>'proof',recordChibaApproval:async()=>'shared'},
  '@/lib/corporate':{},'@/lib/corporate-ai-review':{},
  '@sentry/nextjs':{suppressTracing:fn=>fn()},
@@ -614,15 +615,17 @@ async function mainTest(){
  await handler.acceptEstimate({...event,message:stale.message},logic.quadra)
  assert.equal(stale.row.state,'ks_collect')
  products[0].price--
+ // The request's 90-day timer has elapsed, but its approval is still valid for normal intake.
+ kycExpiresAt=new Date(Date.now()-86400000).toISOString()
  const quick=await issue()
  assert.equal(quick.row.state,'ks_repeat')
  assert(quick.message.text.includes('前回のお客様情報・振込先'))
  const orderCount=orders.length,noticeCount=notices.length
  const submit=()=>handler.acceptEstimate({...event,message:quick.message},logic.quadra)
  await Promise.all([submit(),submit()])
+ assert.equal(quick.row.state,'ks_pending')
  assert.equal(notices.length,noticeCount+1)
  assert.equal(orders.length,orderCount)
- assert.equal(quick.row.state,'ks_pending')
  assert.match(replyBatch[0].text,/査定のお申し込みを受け付けました。/)
  assert.match(replyBatch[0].text,/買取予定額 1,206円/)
  assert.doesNotMatch(replyBatch[0].text,/まだ完了|1時間以内|商品0|×/)
@@ -643,6 +646,8 @@ async function mainTest(){
  assert.equal(orders.length,orderCount+1)
  assert.equal(orders.at(-1).bank_account_number,input.customer.bank_account_number)
  buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])
+ console.log('PASS repeat intake and staff approval with an approved KYC beyond the 90-day request window')
+ kycExpiresAt=null
  const consent=await issue('repeat-chiba',cart)
  assert(consent.message.text.includes('共有に同意'))
  const changedMessage=consent.message.text.replace(/別法人.*同意します。/,'')
