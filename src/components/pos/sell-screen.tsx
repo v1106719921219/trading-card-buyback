@@ -8,16 +8,19 @@ import { Minus, Plus, ScanLine, Search, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { completeSale, findSellable, type SellableHit } from '@/actions/pos-sales'
+import { findOripaPrizeByBarcode, markOripaDraw } from '@/actions/pos-oripa'
+import { OripaDrawPanel } from '@/components/pos/oripa-draw-panel'
 import { formatYen } from '@/lib/pos-buyback'
 import { addToCart, cartKey, cartTotals, changeDue, daysSince, setCartQuantity, toSaleLines, type CartLine } from '@/lib/pos-sales'
+import { oripaRemaining, type SellOripa } from '@/lib/pos-oripa'
 import type { PriceBand } from '@/types/database'
 
 /**
  * 販売（docs/pos/design.md 3.2 節）。
- * 左: スキャン／検索と価格帯ボタン。右: カート・合計（内税）・預り金・おつり。
+ * 左: スキャン／検索と価格帯ボタン、販売中のオリパ（1 口ずつ）。右: カート・合計（内税）・預り金・おつり。
  * 「価格確認」に切り替えると、スキャンした在庫の売価だけを表示してカートには入れない。
  */
-export function SellScreen({ bands, registerOpen }: { bands: PriceBand[]; registerOpen: boolean }) {
+export function SellScreen({ bands, oripas = [], registerOpen }: { bands: PriceBand[]; oripas?: SellOripa[]; registerOpen: boolean }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -27,6 +30,7 @@ export function SellScreen({ bands, registerOpen }: { bands: PriceBand[]; regist
   const [checked, setChecked] = useState<SellableHit | null>(null)
   const [cart, setCart] = useState<CartLine[]>([])
   const [tendered, setTendered] = useState('')
+  const [drawOpen, setDrawOpen] = useState(false)
   // 会計 1 回につき 1 つの ID。通信の再送があっても二重会計にならない
   const [saleId, setSaleId] = useState(() => crypto.randomUUID())
 
@@ -58,6 +62,12 @@ export function SellScreen({ bands, registerOpen }: { bands: PriceBand[]; regist
     put({ kind: 'band', id: b.id, name: b.label, unitPrice: b.sell_price, quantity: 1, detail: b.sleeve_color ? `スリーブ: ${b.sleeve_color}` : undefined })
   }
 
+  function addOripa(o: SellOripa) {
+    const remaining = oripaRemaining(o)
+    if (remaining <= 0) return toast.error(`オリパ「${o.name}」は完売しています`)
+    put({ kind: 'oripa', id: o.id, name: `オリパ ${o.name}`, unitPrice: o.unit_price, quantity: 1, available: remaining, detail: `1 口 ・ 残り ${remaining} 口` })
+  }
+
   function search() {
     const q = query.trim()
     if (!q) return
@@ -68,6 +78,23 @@ export function SellScreen({ bands, registerOpen }: { bands: PriceBand[]; regist
         return
       }
       const items = res.items ?? []
+      // 販売できないラベルが、販売中のオリパの当たりだったら「出た」の記録に回す（お客様が引いたカードのラベルを読んだとき）
+      if (items.length === 0 && res.byBarcode && oripas.length > 0) {
+        const found = await findOripaPrizeByBarcode(q)
+        if (found.prize) {
+          const p = found.prize
+          setQuery('')
+          inputRef.current?.focus()
+          if (p.drawn >= p.quantity) {
+            toast.error(`「${p.name}」はオリパ「${p.oripaName}」の中身で、すでに出た記録があります`)
+          } else if (confirm(`オリパ「${p.oripaName}」の ${p.tierName}「${p.name}」です。\n出た当たりとして記録しますか？`)) {
+            const marked = await markOripaDraw({ itemId: p.itemId, delta: 1, method: 'scan' })
+            if (marked.error) toast.error(marked.error)
+            else toast.success(`${p.tierName}「${p.name}」を出た当たりとして記録しました`)
+          }
+          return
+        }
+      }
       if (items.length === 0) {
         toast.error(res.byBarcode ? 'このバーコードの在庫は販売できる状態ではありません' : '該当する在庫がありません')
         setHits([])
@@ -214,6 +241,41 @@ export function SellScreen({ bands, registerOpen }: { bands: PriceBand[]; regist
             </div>
           )}
         </section>
+
+        {oripas.length > 0 ? (
+          <section>
+            <div className="mb-2 flex items-center gap-2">
+              <h2 className="mr-auto text-sm font-bold text-muted-foreground">オリパ（1 口ずつ会計）</h2>
+              {!drawOpen ? (
+                <button type="button" onClick={() => setDrawOpen(true)} className="rounded-md border px-3 py-1.5 text-sm hover:bg-muted">
+                  当たりを記録
+                </button>
+              ) : null}
+            </div>
+            {drawOpen ? (
+              <div className="mb-3">
+                <OripaDrawPanel onClose={() => { setDrawOpen(false); inputRef.current?.focus() }} />
+              </div>
+            ) : null}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+              {oripas.map((o) => {
+                const remaining = oripaRemaining(o)
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => addOripa(o)}
+                    disabled={remaining <= 0}
+                    className="flex min-h-[84px] flex-col items-start justify-center rounded-2xl border bg-card px-4 py-3 text-left hover:bg-muted/40 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span className="line-clamp-1 text-sm text-muted-foreground">{o.name} ・ {remaining <= 0 ? '完売' : `残り ${remaining} 口`}</span>
+                    <span className="text-2xl font-bold tabular-nums">{formatYen(o.unit_price)}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        ) : null}
       </div>
 
       <aside className="flex w-full shrink-0 flex-col border-t bg-card lg:w-[380px] lg:border-l lg:border-t-0">

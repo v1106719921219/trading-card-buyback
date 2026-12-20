@@ -290,9 +290,17 @@ const { data: existing, error: loadErr } = await db.from('price_bands').select('
       .eq('tenant_id', user.tenant_id)
       .in('price_band_id', removed.map((b) => b.id))
       .limit(1000)
+    // オリパの中身に使った価格帯も消さない（移行 20261220000001。未適用の環境では空で返る）
+    const { data: inOripa } = await admin
+      .from('oripa_items')
+      .select('price_band_id')
+      .eq('tenant_id', user.tenant_id)
+      .in('price_band_id', removed.map((b) => b.id))
+      .limit(1000)
     const usedIds = new Set([
       ...(used ?? []).map((u) => u.price_band_id),
       ...(sold ?? []).map((u) => u.price_band_id),
+      ...(inOripa ?? []).map((u) => u.price_band_id),
       ...removed.filter((b) => (b.stock_quantity ?? 0) !== 0).map((b) => b.id),
     ])
     for (const b of removed) {

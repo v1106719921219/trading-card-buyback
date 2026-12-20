@@ -13,14 +13,14 @@ export function includedTax(totalInclTax: number, ratePercent: number = SALE_TAX
 }
 
 export interface CartLine {
-  /** 個別の在庫なら inventory、価格帯なら band */
-  kind: 'inventory' | 'band'
+  /** 個別の在庫なら inventory、価格帯なら band、オリパの 1 口なら oripa */
+  kind: 'inventory' | 'band' | 'oripa'
   id: string
   name: string
   /** 税込の単価 */
   unitPrice: number
   quantity: number
-  /** 在庫数（個別の在庫だけ。これを超えては売れない） */
+  /** 在庫数（個別の在庫と、オリパの残り口数。これを超えては売れない） */
   available?: number
   detail?: string
 }
@@ -40,8 +40,8 @@ export function addToCart(lines: CartLine[], line: CartLine): { lines: CartLine[
   const key = cartKey(line)
   const existing = lines.find((l) => cartKey(l) === key)
   const nextQty = (existing?.quantity ?? 0) + line.quantity
-  if (line.kind === 'inventory' && line.available !== undefined && nextQty > line.available) {
-    return { error: `「${line.name}」の在庫は ${line.available} 点です` }
+  if (line.kind !== 'band' && line.available !== undefined && nextQty > line.available) {
+    return { error: line.kind === 'oripa' ? `「${line.name}」の残りは ${line.available} 口です` : `「${line.name}」の在庫は ${line.available} 点です` }
   }
   if (existing) return { lines: lines.map((l) => (cartKey(l) === key ? { ...l, quantity: nextQty, unitPrice: line.unitPrice, available: line.available } : l)) }
   return { lines: [...lines, line] }
@@ -53,8 +53,8 @@ export function setCartQuantity(lines: CartLine[], key: string, quantity: number
   if (quantity <= 0) return { lines: lines.filter((l) => cartKey(l) !== key) }
   const target = lines.find((l) => cartKey(l) === key)
   if (!target) return { lines }
-  if (target.kind === 'inventory' && target.available !== undefined && quantity > target.available) {
-    return { error: `「${target.name}」の在庫は ${target.available} 点です` }
+  if (target.kind !== 'band' && target.available !== undefined && quantity > target.available) {
+    return { error: target.kind === 'oripa' ? `「${target.name}」の残りは ${target.available} 口です` : `「${target.name}」の在庫は ${target.available} 点です` }
   }
   if (quantity > 10000) return { error: '数量が多すぎます' }
   return { lines: lines.map((l) => (cartKey(l) === key ? { ...l, quantity } : l)) }
@@ -71,12 +71,15 @@ export function changeDue(total: number, tendered: number): { ok: true; change: 
 export type SaleLinePayload =
   | { inventory_item_id: string; quantity: number; unit_price: number }
   | { price_band_id: string; quantity: number; unit_price: number }
+  | { oripa_id: string; quantity: number; unit_price: number }
 
 export function toSaleLines(lines: CartLine[]): SaleLinePayload[] {
   return lines.map((l) =>
     l.kind === 'inventory'
       ? { inventory_item_id: l.id, quantity: l.quantity, unit_price: l.unitPrice }
-      : { price_band_id: l.id, quantity: l.quantity, unit_price: l.unitPrice }
+      : l.kind === 'oripa'
+        ? { oripa_id: l.id, quantity: l.quantity, unit_price: l.unitPrice }
+        : { price_band_id: l.id, quantity: l.quantity, unit_price: l.unitPrice }
   )
 }
 
@@ -91,6 +94,7 @@ export const INVENTORY_STATUS_LABELS: Record<string, string> = {
   written_off: '除却',
   transferred: '本部へ移動',
   banded: '価格帯へ',
+  oripa: 'オリパの中身',
 }
 
 export const INVENTORY_SOURCE_LABELS: Record<string, string> = {
@@ -120,6 +124,8 @@ export interface DailyTotalsInput {
   buybacks: { paid_on: string; amount: number }[]
   /** 販売（取消済みは除いて渡す）。cost は明細の unit_cost × quantity の合計 */
   sales: { sold_on: string; total: number; cost: number }[]
+  /** 仕入原価の調整（オリパを途中で終了したときの、平均と実際の差）。その日の粗利から引く */
+  costAdjustments?: { on: string; amount: number }[]
 }
 
 export interface DailyRow {
@@ -154,6 +160,10 @@ export function buildDailyRows(from: string, to: string, input: DailyTotalsInput
     r.salesCount += 1
     r.salesAmount += s.total
     r.grossProfit += s.total - s.cost
+  }
+  for (const a of input.costAdjustments ?? []) {
+    const r = rows.get(a.on)
+    if (r) r.grossProfit -= a.amount
   }
   return [...rows.values()]
 }

@@ -265,7 +265,7 @@ export interface PriceBand {
 }
 
 export type InventoryAllocation = 'pending' | 'store' | 'transfer'
-export type InventoryStatus = 'in_stock' | 'sold' | 'written_off' | 'transferred' | 'banded'
+export type InventoryStatus = 'in_stock' | 'sold' | 'written_off' | 'transferred' | 'banded' | 'oripa'
 
 /** 店舗の在庫（段階 2） */
 export interface InventoryItem {

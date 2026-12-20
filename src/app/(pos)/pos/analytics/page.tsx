@@ -149,7 +149,22 @@ export default async function PosAnalyticsPage({ searchParams }: { searchParams:
                 <dd className="text-right tabular-nums">{stock.staleCount} 件</dd>
                 <dt className="text-muted-foreground">振分待ち</dt>
                 <dd className="text-right tabular-nums">{stock.pendingCount} 点</dd>
+                {stock.oripaSlots > 0 ? (
+                  <>
+                    <dt className="text-muted-foreground">販売中のオリパ（売れ残り）</dt>
+                    <dd className="text-right tabular-nums">{stock.oripaSlots} 口</dd>
+                    <dt className="text-muted-foreground">　その仕入原価（見積もり）</dt>
+                    <dd className="text-right tabular-nums">{formatYen(stock.oripaCost)}</dd>
+                    <dt className="text-muted-foreground">　その売価（見積もり）</dt>
+                    <dd className="text-right tabular-nums">{formatYen(stock.oripaValue)}</dd>
+                    <dt className="font-bold">在庫の仕入原価（店頭 + オリパ）</dt>
+                    <dd className="text-right font-bold tabular-nums">{formatYen(stock.storeCost + stock.oripaCost)}</dd>
+                  </>
+                ) : null}
               </dl>
+              {stock.oripaSlots > 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">オリパの売れ残りは、「出た」と記録した当たりを実額で除き、残りを平均で数えた見積もりです。終了すると実際の中身で確定します。</p>
+              ) : null}
               <p className="mt-2 text-xs text-muted-foreground">価格帯のカードは枚数だけを持つので、ここの点数・金額には含みません。</p>
             </section>
           ) : null}
@@ -174,8 +189,26 @@ export default async function PosAnalyticsPage({ searchParams }: { searchParams:
           </section>
         </div>
       </div>
+      {overview.oripaAdjustments.length > 0 ? (
+        <section className="rounded-2xl border bg-card p-4 text-sm">
+          <h2 className="mb-1 font-bold">オリパ終了時の仕入れ値の調整</h2>
+          <p className="mb-2 text-xs text-muted-foreground">
+            オリパは 1 口ごとに平均の仕入れ値で粗利を出しています。終了したときに、実際に売れた中身の仕入れ値との差を、終了した日の粗利に反映しています（上の粗利には反映済み）。
+          </p>
+          <ul className="divide-y">
+            {overview.oripaAdjustments.map((a, i) => (
+              <li key={`${a.name}-${i}`} className="flex justify-between gap-3 py-1.5">
+                <span className="min-w-0 truncate">
+                  {a.date} ・ {a.name}
+                </span>
+                <span className="whitespace-nowrap tabular-nums">粗利 {a.amount > 0 ? `−${formatYen(a.amount)}` : `+${formatYen(-a.amount)}`}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <p className="text-xs text-muted-foreground">
-        粗利は「売れた物の販売額（税込）− その仕入単価」です。買い取ってまだ売れていない分は含みません。価格帯のカードは、帯の買取単価を仕入単価として計算します。
+        粗利は「売れた物の販売額（税込）− その仕入単価」です。買い取ってまだ売れていない分は含みません。価格帯のカードは、帯の買取単価を仕入単価として計算します。オリパは 1 口ごとに平均の仕入れ値で計算し、終了した日に実際の中身との差を調整します。
       </p>
     </div>
   )
