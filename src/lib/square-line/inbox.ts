@@ -3,6 +3,7 @@ import 'server-only'
 import {createAdminClient,createChibaAdminClient} from '@/lib/supabase/admin'
 import {publicPriceCatalog} from '@/lib/public-price-catalog'
 import {sendTextMessage} from '@/lib/line'
+import {notifyPendingEstimate} from './discord'
 import {getTenant} from '@/lib/tenant'
 import {quadra,chiba,branches,remap,summary,reference,codePattern,type Item,type Branch} from './estimate'
 
@@ -28,9 +29,14 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   }
   const {data:locked}=await sessions().update({state:'ks_pending',raw_text:encryptSecret(event.source.userId,'estimate:'+data.id),updated_at:new Date().toISOString()})
     .eq('id',data.id).eq('tenant_id',tenant).eq('state','ks_draft').eq('line_user_id',key).select('id').maybeSingle()
-  await sendTextMessage(event.replyToken,locked?
-    '【買取スクエア】査定のご依頼を受け付けました。\n受付番号 '+reference(data.id)+'\n'+m[2]+'\n\n買取価格と受付はまだ確定していません。スタッフが内容を確認し、このLINEでご案内します。承認後の申込手続きが完了するまで発送はお待ちください。':
-    '受付を確認できませんでした。このトークでスタッフにお問い合わせください。')
+  // Only the request that won the draft → pending transition may notify staff.
+  try {
+    await sendTextMessage(event.replyToken,locked?
+      '【買取スクエア】査定のご依頼を受け付けました。\n受付番号 '+reference(data.id)+'\n'+m[2]+'\n\n買取価格と受付はまだ確定していません。スタッフが内容を確認し、このLINEでご案内します。承認後の申込手続きが完了するまで発送はお待ちください。':
+      '受付を確認できませんでした。このトークでスタッフにお問い合わせください。')
+  } finally {
+    if(locked)await notifyPendingEstimate(data.id,event.source.userId,data.parsed_items)
+  }
   return true
 }
 export async function destination(place:Branch,items:Item[]){

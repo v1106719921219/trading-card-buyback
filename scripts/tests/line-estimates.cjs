@@ -2,6 +2,10 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript')
 const {randomUUID}=require('node:crypto')
 const env={LINE_CHANNEL_ID:'2000740043',LINE_CHANNEL_SECRET:'mock',NEXT_PUBLIC_LIFF_ID:'2011335597-TeRNC7Jm',ORDER_ACCESS_SECRET:'a'.repeat(40)}
+const hook='https://discord.com/api/webhooks/'+'1'.repeat(19)+'/'+'x'.repeat(60)
+env.VERCEL_ENV='production'
+env.DISCORD_LINE_ESTIMATE_WEBHOOK_URL=hook
+let notices=[],discordStatus=200,displayName=' テスト利用者 🌸 '
 let profileCalls=0, profileError=false
 let staff=null, inbox=[], replies=[], pushes=[],fail=false
 function table(name){
@@ -21,6 +25,7 @@ function table(name){
 }
 const main={from:table},other={from:table}
 const fixtures={
+ '@sentry/nextjs':{suppressTracing:fn=>fn()},
  'server-only':{},'@/lib/supabase/admin':{createAdminClient:()=>main,createChibaAdminClient:()=>other},
  '@/lib/security':{requireRole:async()=>({user:staff})},
  '@/lib/tenant':{getTenant:async()=>({id:logic.quadra,slug:'quadra'})},
@@ -29,7 +34,7 @@ const fixtures={
     assert.equal(uid,customer)
     assert.equal(options.token,'mock')
     if(profileError)throw Error('profile unavailable')
-    return {displayName:' テスト利用者 🌸 ',pictureUrl:'not-for-browser'}
+    return {displayName,pictureUrl:'not-for-browser'}
   },sendTextMessage:async(t,m)=>replies.push(m)},
  '@/lib/public-price-catalog':{publicPriceCatalog:async client=>({products:client===main?products:chibaProducts})},
  '@/lib/shared-rate-limit':{limitPublicRequest:async()=>true}
@@ -40,6 +45,10 @@ function load(name){
  const source=ts.transpileModule(fs.readFileSync('src/'+name.slice(2)+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
  const out={}
  new Function('exports','require','process','fetch',source)(out,key=>load(key.replace(/^\.\//,'@/lib/square-line/')),{env},async(url,req)=>{
+   if(url===hook+'?wait=true'){
+     notices.push({body:JSON.parse(req.body),method:req.method,redirect:req.redirect})
+     return new Response(null,{status:discordStatus})
+   }
    assert.equal(url,'https://api.line.me/v2/bot/message/push')
    pushes.push({body:JSON.parse(req.body),key:req.headers['X-Line-Retry-Key']})
    return new Response(null,{status:fail?503:200})
@@ -74,7 +83,24 @@ async function mainTest(){
  assert.equal(await handler.acceptEstimate(event,logic.chiba),false)
  assert.equal(await handler.acceptEstimate({...event,source:{...event.source,type:'group'}},logic.quadra),false)
  assert.equal(replies.length,0)
+ assert.equal(notices.length,0)
  await handler.acceptEstimate(event,logic.quadra)
+ const notice=notices[0]
+ assert.equal(notice.method,'POST')
+ assert.equal(notice.redirect,'error')
+ assert.deepEqual(notice.body.allowed_mentions,{parse:[]})
+ assert(notice.body.content.includes(logic.reference(inbox[0].id)))
+ assert.match(notice.body.content,/LINE名　`テスト利用者 🌸`/)
+ assert.match(notice.body.content,/60種類・計120点/)
+ assert(notice.body.content.includes('27,540円'))
+ assert(notice.body.content.includes('https://kaitorisquare.com/admin/orders#line-estimates'))
+ assert(!JSON.stringify(notices).includes(customer))
+ assert(!JSON.stringify(notices).includes('not-for-browser'))
+ await handler.acceptEstimate(event,logic.quadra)
+ assert.equal(notices.length,1)
+ assert.equal(profileCalls,1)
+ profileCalls=0
+ console.log('PASS pending-only Discord notification, LINE name, total, staff link and duplicate prevention')
  assert.match(replies[0],/まだ確定していません/)
  assert.match(replies[0],/60種類　買取予定額 27,540円/)
  assert(!JSON.stringify(inbox).includes(customer))
@@ -116,13 +142,47 @@ async function mainTest(){
  assert((await actions.decideEstimate(ref,'chiba')).error)
  assert.equal(pushes.length,2)
  assert.equal((await actions.getEstimates()).length,0)
- const old=(await (await entry.POST(request)).json()).text.replace('買取予定額','概算合計')
+ const old=(await (await entry.POST(request.clone())).json()).text.replace('買取予定額','概算合計')
  await handler.acceptEstimate({...event,message:{text:old.replace('27,540円','27,541円')}},logic.quadra)
  assert.match(replies.at(-1),/内容が異なります/)
- await handler.acceptEstimate({...event,message:{text:old}},logic.quadra)
+ assert.equal(notices.length,1)
+ profileError=true
+ discordStatus=503
+ const errors=[]
+ const log=console.error
+ try {
+   console.error=(...args)=>errors.push(args)
+   await handler.acceptEstimate({...event,message:{text:old}},logic.quadra)
+ } finally { console.error=log }
+ assert.equal(notices.length,2)
+ assert.match(notices[1].body.content,/未取得/)
+ assert.equal(errors.length,1)
+ assert.equal(errors[0].at(-1),503)
+ assert(!JSON.stringify(errors).includes(hook))
+ profileError=false
+ discordStatus=200
  assert.match(replies.at(-1),/60種類　買取予定額 27,540円/)
  assert.doesNotMatch(replies.at(-1),/概算/)
  assert.equal((await actions.getEstimates()).length,1)
+ const notify=load('@/lib/square-line/discord').notifyPendingEstimate
+ env.VERCEL_ENV='preview'
+ await notify(id,customer,selected)
+ env.VERCEL_ENV='production'
+ delete env.DISCORD_LINE_ESTIMATE_WEBHOOK_URL
+ await notify(id,customer,selected)
+ assert.equal(notices.length,2)
+ env.DISCORD_LINE_ESTIMATE_WEBHOOK_URL=hook
+ displayName='`\n@everyone <@123>\u202e'
+ await notify(id,customer,selected)
+ assert.equal(notices.length,3)
+ assert(!notices[2].body.content.includes('@'))
+ assert.equal(notices[2].body.content.split('\n').length,6)
+ console.log('PASS Discord isolation, safe name formatting and continued intake on notification failure')
+ const concurrent={...event,message:await (await entry.POST(request)).json()}
+ await Promise.all([handler.acceptEstimate(concurrent,logic.quadra),handler.acceptEstimate(concurrent,logic.quadra)])
+ assert.equal(notices.length,4)
+ assert.equal(inbox.filter(row=>row.state==='ks_pending').length,2)
+ console.log('PASS single staff notification for concurrent LINE submissions')
  console.log('PASS new label, old QR compatibility and amount validation')
  console.log('PASS 301 selections, isolated chat, staff access, private contact, single approval, retry key, Chiba 60-item prefill and delivery notice')
 }
