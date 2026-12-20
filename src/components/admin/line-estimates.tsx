@@ -30,7 +30,7 @@ export function LineEstimates(){
       const result=await decideEstimate(id,place)
       if(result.error)toast.error(result.error)
       else if(place==='reject'||place==='reject_silent')toast.success(place==='reject'?'非承認にし、LINEに通知しました。':'通知せず非承認にしました。')
-      else toast.success(place==='close'?'個別対応に変更しました。':branches[place].name+'の申込案内をLINEに送信しました。')
+      else toast.success(place==='close'?'個別対応に変更しました。':branches[place].name+'の案内をLINEに送信しました。')
     }catch{toast.error('処理結果をご確認ください。')}
     finally{await refresh();setBusy(false);lock.current=false}
   },[refresh])
@@ -61,16 +61,17 @@ export function LineEstimates(){
             <bdi className="min-w-0 font-bold wrap-anywhere">{r.lineName??'未取得'}</bdi>
           </span>
           <b>受付 {reference(r.id)}</b>
+          <span className="text-xs">{r.submitted?'申込済み・承認後に発送先を通知':'旧受付・承認後に申込リンクを通知'}</span>
           <span className="text-xs text-zinc-600">{new Date(r.time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})}</span>
         </div>
         <b className="tabular-nums">{yen(amount(r.items))}</b>
       </div>
-      <ul className="max-h-56 overflow-auto">{r.items.map(i=><li key={i.id}>{i.sub}　{i.name} {i.set} {i.model}　{yen(i.price)} × {i.qty}点</li>)}</ul>
+      <ul className="max-h-56 overflow-auto">{r.items.map(i=><li key={i.id}>{i.sub}　{i.name} {i.set} {i.model}　{yen(i.price)} × {i.qty}点 ＝ {yen(i.price*i.qty)}</li>)}</ul>
       {pending?.id===r.id?<div role="status">{branches[pending.place].name}で承認　{pending.left}秒後にLINE送信
         <button className="ml-2 rounded-lg border p-3 font-bold" onClick={()=>setPending(null)}>取り消す</button></div>:
         <>{r.retry&&<p>送信結果をトークでご確認ください。</p>}
         <div className="flex flex-wrap gap-2">
-          {!r.retryReject&&(Object.keys(branches) as Branch[]).filter(p=>!r.retry||r.retry===p).map(place=>
+          {!r.retryReject&&(Object.keys(branches) as Branch[]).filter(p=>(p!=='chiba'||r.canChiba)&&(!r.retry||r.retry===p)).map(place=>
             <button key={place} disabled={busy||!!pending} className="rounded-lg bg-zinc-900 px-4 py-3 font-bold text-white disabled:opacity-50" onClick={()=>setPending({id:r.id,place,left:3})}>{branches[place].name}で{r.retry?'再試行':'承認'}</button>)}
           {!r.retry&&!r.retryReject&&<button className="rounded-lg border px-3 py-2" disabled={busy||!!pending} onClick={()=>{
             if(confirm('受付 '+reference(r.id)+' を一覧から外して個別対応にしますか？ LINEは送信されません。'))void submit(r.id,'close')

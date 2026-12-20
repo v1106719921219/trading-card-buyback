@@ -26,13 +26,13 @@ export async function POST(req:Request){
   for(let attempt=0;attempt<4;attempt++){
     const id=randomUUID()
     const code=reference(id)
-    const {error}=await sessions().insert({id,tenant_id:quadra,line_user_id:'ks:'+code,state:'ks_draft',parsed_items:items})
+    const {error}=await sessions().insert({id,tenant_id:quadra,line_user_id:'ks:'+code,state:'ks_new',parsed_items:items})
     if(!error){key=code;break}
     if(error.code!=='23505')break
   }
   if(!key)return new Response(null,{status:503})
   await Promise.all([
-    sessions().delete().eq('tenant_id',quadra).eq('state','ks_draft').like('line_user_id','ks:%').lt('created_at',since(1)),
+    sessions().delete().eq('tenant_id',quadra).in('state',['ks_draft','ks_new']).like('line_user_id','ks:%').lt('created_at',since(1)),
     sessions().delete().eq('tenant_id',quadra).like('line_user_id','ks:%').lt('updated_at',since(48)),
   ])
   return Response.json({text:requestText(key,items)},{headers:{'Cache-Control':'no-store'}})

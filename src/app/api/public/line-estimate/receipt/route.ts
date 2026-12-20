@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   const unavailable = () => new Response('明細を表示できません。有効期限をご確認ください。', { status: 404, headers })
   if (!payload || !payload.id || !await available()) return unavailable()
   const { data } = await sessions().select('parsed_items,state').eq('tenant_id', quadra)
-    .eq('id', payload.id).like('line_user_id','ks:%').gt('created_at', since(25)).maybeSingle()
-  if (!data || data.state === 'ks_draft') return unavailable()
+    .eq('id', payload.id).like('line_user_id','ks:%').gt('updated_at', since(48)).maybeSingle()
+  if (!data || ['ks_new','ks_draft'].includes(data.state)) return unavailable()
   return new Response(receiptText(payload.id, data.parsed_items), { headers })
 }

@@ -1,3 +1,4 @@
+import {intakeLink,contact} from './intake'
 import {encryptSecret} from '@/lib/signed-payload'
 import 'server-only'
 import {createAdminClient,createChibaAdminClient} from '@/lib/supabase/admin'
@@ -23,27 +24,33 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   if(!m||tenant!==quadra||event.mode!=='active'||event.source?.type!=='user'||!event.replyToken||
     !/^U[a-f0-9]{32}$/i.test(event.source.userId)||process.env.LINE_CHANNEL_ID!=='2000740043'||process.env.DISABLE_LINE_ESTIMATES==='true')return false
   const key='ks:'+m[1]
-  const {data,error}=await sessions().select('id,parsed_items,state').eq('tenant_id',tenant).eq('line_user_id',key).gt('created_at',since(1)).maybeSingle()
+  const {data,error}=await sessions().select('id,parsed_items,state,raw_text').eq('tenant_id',tenant).eq('line_user_id',key).gt('created_at',since(1)).maybeSingle()
   const legacy=m[1].length===32
-  const valid=data && data.state==='ks_draft' && (legacy
+  const collecting=data?.state==='ks_new'
+  if(!error&&data?.state==='ks_collect'&&text===requestText(m[1],data.parsed_items)&&
+     contact(data.id,data.raw_text).push===event.source.userId){
+    await sendTextMessage(event.replyToken,'お客様情報を確認してお申し込みください。\n'+intakeLink(data.id))
+    return true
+  }
+  const valid=data && (collecting||data.state==='ks_draft') && (legacy
     ? text.replace('種類　概算合計 ','種類　買取予定額 ')==='査定申込\n見積番号 '+m[1]+'\n'+summary(data.parsed_items)
     : text===requestText(m[1],data.parsed_items))
   if(error||!data||!valid){
     await sendTextMessage(event.replyToken,'この見積番号は受付済み、期限切れ、または内容が異なります。受付済みの方は再送せず、スタッフの案内をお待ちください。')
     return true
   }
-  const {data:locked}=await sessions().update({state:'ks_pending',raw_text:encryptSecret(event.source.userId,'estimate:'+data.id),updated_at:new Date().toISOString()})
-    .eq('id',data.id).eq('tenant_id',tenant).eq('state','ks_draft').eq('line_user_id',key).select('id').maybeSingle()
+  const {data:locked}=await sessions().update({state:collecting?'ks_collect':'ks_pending',raw_text:encryptSecret(event.source.userId,'estimate:'+data.id),updated_at:new Date().toISOString()})
+    .eq('id',data.id).eq('tenant_id',tenant).eq('state',data.state).eq('line_user_id',key).select('id').maybeSingle()
   // Only the request that won the draft → pending transition may notify staff.
   try {
     if(locked){
-      const texts=replyTexts(data.id,data.parsed_items)
+      const texts=replyTexts(data.id,data.parsed_items,collecting?intakeLink(data.id):undefined)
       await replyMessage(event.replyToken,texts.map(text=>({type:'text',text})))
     }else{
       await sendTextMessage(event.replyToken,'受付を確認できませんでした。このトークでスタッフにお問い合わせください。')
     }
   } finally {
-    if(locked)await notifyPendingEstimate(data.id,event.source.userId,data.parsed_items)
+    if(locked&&!collecting)await notifyPendingEstimate(data.id,event.source.userId,data.parsed_items)
   }
   return true
 }

@@ -30,6 +30,7 @@ import { Loader2, Minus, Plus, Sparkles, Trash2, ShoppingCart, User, CheckCircle
 import { Textarea } from '@/components/ui/textarea'
 import { Footer } from '@/components/public/footer'
 import { Header } from '@/components/public/header'
+import { submitLineIntake } from '@/actions/line-intake'
 import { createOrder } from '@/actions/orders'
 import { getLinePrefillByIdToken } from '@/actions/customers'
 import { checkKycForApply, getEkycRolloutEnabled } from '@/actions/kyc'
@@ -103,6 +104,7 @@ interface ApplyFormProps {
   priceLockedAt?: string | null
   priceLockExpired?: boolean
   showAll?: boolean
+  intake?: { token: string; code: string }
   arQualityEnabled?: boolean
   fromLine?: boolean
   initialCart?: CartItem[]
@@ -115,10 +117,13 @@ interface ApplyFormProps {
   walkInExpired?: boolean
 }
 
-export function ApplyForm({ quoteToken, initialCategories, initialProducts, initialSubcategories, initialOffices, priceDate, priceAt, priceLockedAt, priceLockExpired, showAll, arQualityEnabled, fromLine, initialCart, prefillCustomer, lineUserToken, defaultOfficeId, walkInToken, walkInExpired }: ApplyFormProps) {
+export function ApplyForm({ intake, quoteToken, initialCategories, initialProducts, initialSubcategories, initialOffices, priceDate, priceAt, priceLockedAt, priceLockExpired, showAll, arQualityEnabled, fromLine, initialCart, prefillCustomer, lineUserToken, defaultOfficeId, walkInToken, walkInExpired }: ApplyFormProps) {
   const walkIn = !!walkInToken
   const router = useRouter()
-  const [step, setStep] = useState(0)
+  const [step, setStep] = useState(intake ? 1 : 0)
+  const [intakeDone, setIntakeDone] = useState(false)
+  const [allowChiba, setAllowChiba] = useState(false)
+  const [prefillReady, setPrefillReady] = useState(!intake)
   const [loading, setLoading] = useState(false)
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all')
@@ -594,20 +599,31 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         try {
           const payload = state.idToken.split('.')[1]
           const sub = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))).sub
-          if (sub) setDraftUserId(String(sub))
+          if (sub && !intake) setDraftUserId(String(sub))
         } catch {}
       }
       // LINE連携済み＋eKYC済みの本人なら、過去情報を安全に自動入力
       if (state.inLiff && state.idToken) {
-        const data = await getLinePrefillByIdToken(state.idToken)
+        const data = await getLinePrefillByIdToken(state.idToken).catch(()=>null)
         if (data) {
           fillCustomerFields(data)
           setLinePrefilled(true)
         }
       }
+      setPrefillReady(true)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // A returning individual can still go back to edit any of the prefilled fields.
+  const intakePrefillChecked = useRef(false)
+  useEffect(() => {
+    if (!intake || !prefillReady || intakePrefillChecked.current) return
+    intakePrefillChecked.current = true
+    if (linePrefilled && applicantType === 'individual' && step === 1 && canProceed()) setStep(2)
+    // Only on initial profile resolution. Never jump ahead while editing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intake, prefillReady, linePrefilled])
 
   // 申込前の本人確認（eKYC）: 本人確認は全てeKYCで撮影必須。承認済みの人は自動スキップ
   const [ekycRollout, setEkycRollout] = useState(false)
@@ -640,7 +656,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
   useEffect(() => { if (!registryApproved) setRegistryResubmit(false) }, [registryApproved])
 
   // 本人確認方法はフォームでは選ばせず、撮影(eKYC)の中で選ぶ。展開フラグONなら常にeKYC必須
-  const needsKyc = ekycRollout
+  const needsKyc = !!intake || ekycRollout
   const [deferKyc, setDeferKyc] = useState(false)
   const kycDone = kycStatus === 'verified' || kycStatus === 'submitted'
 
@@ -737,7 +753,9 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         }
       }
 
-      const result = await createOrder({
+      const register: (data:Parameters<typeof createOrder>[0])=>Promise<{error?:string; order_number?:string; office_id?:string}> =
+        intake ? data=>submitLineIntake(intake.token,data,allowChiba) : createOrder
+      const result = await register({
         quote_token: quoteToken,
         // 持ち込みは商品なしで送る（下書きから復元されたカートがあっても送らない）
         items: walkIn ? [] : cart.map(({ product_id, product_name, unit_price, quantity }) => ({
@@ -774,7 +792,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         office_id: selectedOfficeId,
         shipped_date: walkIn ? undefined : shippedDate || undefined,
         price_date: priceDate || undefined,
-        buyback_type: !walkIn && cart.some(item => item.product_name.includes('AR')) ? (arQualityEnabled ? selectedBuybackType : 'minimum_guarantee') : undefined,
+        buyback_type: !intake && !walkIn && cart.some(item => item.product_name.includes('AR')) ? (arQualityEnabled ? selectedBuybackType : 'minimum_guarantee') : undefined,
         from_line: fromLine ?? false,
         line_user_token: lineUserToken || undefined,
         line_id_token: liff?.inLiff ? liff.idToken || undefined : undefined,
@@ -791,6 +809,11 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
         return
       }
 
+      if (intake) {
+        setIntakeDone(true)
+        window.scrollTo(0,0)
+        return
+      }
       // 名刺（任意）。申込は確定済みなので、送れなくても申込はそのまま完了にする
       if (isEmployee && businessCardFiles.length > 0) {
         let cardFailed = false
@@ -821,6 +844,15 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
     }
   }
 
+  if (intake && intakeDone) return <main className="mx-auto max-w-lg px-5 py-10">
+    <CheckCircle className="mb-4 h-10 w-10 text-emerald-700" />
+    <h1 className="text-xl font-bold">お申し込みを受け付けました</h1>
+    <p className="mt-3 font-bold">受付番号 {intake.code}　承認待ち</p>
+    <p className="mt-3">この画面を閉じて、公式LINEの案内をお待ちください。再度のお申し込みは不要です。</p>
+    <p className="mt-4 rounded-lg bg-orange-50 p-4 font-bold text-orange-900">発送先の案内が届くまで、商品を発送しないでください。</p>
+  </main>
+  if (intake && !prefillReady) return <main className="p-6 text-center" role="status">LINEの登録情報を確認しています…</main>
+  if (intake && !liff?.idToken) return <main className="mx-auto max-w-lg p-6">本人確認のため、公式LINEに届いたリンクをスマートフォンのLINEアプリで開いてください。</main>
   return (
     <div className="min-h-screen bg-muted/50">
       <Header />
@@ -829,7 +861,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
       <div className="max-w-4xl mx-auto px-4 py-6">
         <div className="flex items-center justify-center gap-2 sm:gap-4 mb-4">
           {STEPS.map((s0, i) => {
-            const s = walkIn && i === 0 ? { ...s0, label: '持ち込み先' } : s0
+            const s = intake && i === 0 ? {...s0,label:'見積済み'} : walkIn && i === 0 ? { ...s0, label: '持ち込み先' } : s0
             const Icon = s.icon
             return (
               <div key={i} className="flex items-center gap-2">
@@ -898,11 +930,18 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
           </div>
         ) : null}
 
+        {intake && <div className="mx-auto mb-5 max-w-2xl rounded-lg border bg-white p-4">
+          <p className="font-bold">受付 {intake.code}　{cart.length}種類・計{cart.reduce((n,i)=>n+i.quantity,0)}点　{totalAmount.toLocaleString()}円</p>
+          {step===2 && linePrefilled && <p className="mt-2 text-sm">前回のお客様情報と振込先を読み込みました。変更がある場合は「戻る」から修正できます。</p>}
+          <p className="mt-1 text-sm">商品と数量は入力済みです。申込後、スタッフが承認したらLINEで発送先をご案内します。</p>
+          {step===1&&<details className="mt-2 text-sm"><summary className="cursor-pointer font-bold">商品明細を見る</summary>
+            {cart.map(i=><p key={i.product_id} className="mt-2 border-t pt-2">{i.product_name}<br/>{i.unit_price.toLocaleString()}円 × {i.quantity}点 ＝ {(i.unit_price*i.quantity).toLocaleString()}円</p>)}</details>}
+        </div>}
         {/* セクションヘッダー */}
         <div className="text-center mb-8">
           <h2 className="text-xl font-bold">
             {step === 0 && (walkIn ? 'お持ち込み先を選択してください' : '商品を選択してください')}
-            {step === 1 && 'お客様情報を入力してください'}
+            {step === 1 && (intake && customerLoaded ? '登録情報をご確認ください' : 'お客様情報を入力してください')}
             {step === 2 && '申込内容をご確認ください'}
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
@@ -1499,7 +1538,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                       maxLength={100}
                     />
                   </div>
-                  {isEmployee && (
+                  {!intake && isEmployee && (
                   <div className="space-y-2 sm:col-span-2">
                     <Label>名刺の写真 <span className="text-xs font-normal text-muted-foreground">（任意）</span></Label>
                     <Input
@@ -1762,7 +1801,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                       <span>
                         {item.product_name}
                         <Badge variant="outline" className="ml-2">{item.category_name}</Badge>
-                        <span className="text-muted-foreground ml-2">x{item.quantity}</span>
+                        <span className="text-muted-foreground ml-2">{item.unit_price.toLocaleString()}円 × {item.quantity}点</span>
                       </span>
                       <span className="font-medium">
                         {(item.unit_price * item.quantity).toLocaleString()}円
@@ -1771,7 +1810,7 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                   ))}
                   <Separator />
                   <div className="flex justify-between font-bold text-lg">
-                    <span>合計見積金額</span>
+                    <span>{intake ? "買取予定額" : "合計見積金額"}</span>
                     <span>{totalAmount.toLocaleString()}円</span>
                   </div>
                   <p className="text-xs text-muted-foreground">
@@ -1788,7 +1827,13 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
 
               <div>
                 <h3 className="font-medium mb-3">{walkIn ? 'お持ち込み先' : '宛先'}</h3>
-                {(() => {
+                {intake ? <div className="space-y-3 text-sm">
+                  <p>発送先は承認後にLINEでお知らせします。案内が届くまで発送しないでください。</p>
+                  {!isCorporate&&<label className="flex items-start gap-3 rounded-md border p-3">
+                    <input type="checkbox" checked={allowChiba} onChange={e=>setAllowChiba(e.target.checked)} className="mt-1" />
+                    <span><b>千葉への発送も可能（任意）</b><br/>千葉はヤマト運輸限定です。千葉に決まった場合は、別法人の千葉が買取・振込を担当し、申込情報・振込先・本人確認結果を共有することに同意します。チェックなしの場合は東京・山口のみです。</span>
+                  </label>}
+                </div> : (() => {
                   const selectedOffice = offices.find((o) => o.id === selectedOfficeId)
                   return selectedOffice ? (
                     <div className="text-sm space-y-1">
@@ -1913,14 +1958,14 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
                     ) : (
                       <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3">
                         <p className="text-sm text-amber-800">
-                          {kycStatus === 'recapture' ? '本人確認書類の再登録が必要です。新しく撮影してください。' : '本人確認書類を撮影してください。'}撮影できない場合は、下の「本人確認待ち」で仮受付できます。紙の書類で確認をご希望の場合は、必要書類を公式LINEでご確認ください。
+                          {kycStatus === 'recapture' ? '本人確認書類の再登録が必要です。新しく撮影してください。' : '本人確認書類を撮影してください。'}{intake ? '撮影できない場合は公式LINEでご相談ください。' : '撮影できない場合は、下の「本人確認待ち」で仮受付できます。紙の書類で確認をご希望の場合は、必要書類を公式LINEでご確認ください。'}
                         </p>
                         <Button type="button" onClick={() => setShowKycDialog(true)} className="w-full">
                           本人確認書類を撮影する
                         </Button>
                       </div>
                     )}
-                    {!kycDone && (
+                    {!intake && !kycDone && (
                       <label className="mt-3 flex items-start gap-2 rounded-md border border-amber-300 p-3 text-sm">
                         <input type="checkbox" checked={deferKyc} onChange={e => setDeferKyc(e.target.checked)} className="mt-1" />
                         <span>撮影できないため「本人確認待ち」で仮受付する。商品・申込内容は保存されます。本人確認の承認が完了するまで、振込・現金でのお支払いはできません。</span>
@@ -1947,14 +1992,14 @@ export function ApplyForm({ quoteToken, initialCategories, initialProducts, init
           <Button
             variant="outline"
             onClick={() => setStep(step - 1)}
-            disabled={step === 0}
+            disabled={loading || step === 0 || (!!intake && step===1)}
           >
             <ArrowLeft className="h-4 w-4 mr-1" />
             戻る
           </Button>
           {step < 2 ? (
             <Button
-              onClick={() => setStep(step + 1)}
+              onClick={() => {setStep(step + 1);if(intake)window.scrollTo(0,0)}}
               disabled={!canProceed()}
               size="lg"
             >

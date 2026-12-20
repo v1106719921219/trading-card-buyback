@@ -72,6 +72,20 @@ export async function recordSharedApproval(client: SupabaseClient, tenant: strin
   const cutoff = await getKycReverificationCutoff(client, tenant, lineUserId, approval.customer_name)
   const fresh = await lookup(peer.client, peer.tenant, lineUserId, approval.customer_name, cutoff)
   if (!fresh || fresh.id !== approval.id) throw new Error('本人確認の承認状態が変わりました。再度確認してください。')
+  return insertReceipt(client, tenant, lineUserId, peer, fresh)
+}
+
+// Tokyo routes a consented application into the Chiba system. Reuse only the original approval.
+export async function recordChibaApproval(main: SupabaseClient, lineUserId: string, approval: Approval) {
+  const peer = peerFor(sites.tokyo.tenant)
+  if (!peer || peer.source !== 'chiba') throw new Error('千葉の本人確認設定をご確認ください。')
+  const fresh = await findApprovedKyc(main, sites.tokyo.tenant, lineUserId, approval.customer_name)
+  if (!fresh || fresh.id !== approval.id || fresh.source !== approval.source) throw new Error('本人確認の承認状態が変わりました。')
+  if (fresh.source === 'chiba') return fresh.id
+  return insertReceipt(peer.client, peer.tenant, lineUserId, { source:'tokyo', tenant:sites.tokyo.tenant }, fresh)
+}
+
+async function insertReceipt(client: SupabaseClient, tenant: string, lineUserId: string, peer: { source: SharedSite; tenant: string }, fresh: Approval) {
   const proof = { version: 1, source: peer.source, tenant_id: peer.tenant, request_id: fresh.id, reviewed_at: fresh.reviewed_at, checked_at: new Date().toISOString() }
   const { data, error } = await client.from('kyc_requests').insert({
     tenant_id: tenant, line_user_id: lineUserId, customer_name: fresh.customer_name, customer_email: null,

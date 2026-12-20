@@ -245,6 +245,28 @@ export default async function ApplyPage({
     }
   }
 
+  let intake: {token:string; code:string} | undefined
+  if (params.ks_start !== undefined) {
+    const { intakeId } = await import('@/lib/square-line/intake')
+    const { available, sessions, since } = await import('@/lib/square-line/inbox')
+    const { reference } = await import('@/lib/square-line/estimate')
+    const token = typeof params.ks_start === 'string' ? params.ks_start : ''
+    const id = intakeId(token)
+    if (!id || !fromLine || showAll || priceDate || priceAt || priceLockedAt || luParam || officeIdParam || walkInParam ||
+        params.ks_prefill !== undefined || lineItemsParam || !await available()) {
+      return <main className="mx-auto max-w-lg p-6">リンクが無効または期限切れです。公式LINEの最新のご案内をご確認ください。</main>
+    }
+    const { data: row } = await sessions().select('parsed_items,state').eq('tenant_id',tenantId)
+      .eq('id',id).like('line_user_id','ks:%').gt('updated_at',since(1)).maybeSingle()
+    if (!row || row.state!=='ks_collect') return <main className="mx-auto max-w-lg p-6">受付 {reference(id)} は手続き済み、または期限切れです。再度申し込まず、公式LINEの案内をご確認ください。</main>
+    for (const item of row.parsed_items) {
+      const p=products.find(p=>p.id===item.id)
+      if (!p || p.price!==item.price || p.auto_closed_at) return <main className="mx-auto max-w-lg p-6">価格または受付状況が変わりました。公式LINEでスタッフにご相談ください。</main>
+      initialCart.push({product_id:p.id,product_name:p.name,unit_price:p.price,quantity:item.qty,category_name:p.subcategory?.name||p.category?.name||''})
+    }
+    intake={token,code:reference(id)}
+  }
+
   // This is only a cart shortcut. Identity, eKYC, pricing and order creation use the existing flow.
   if (params.ks_prefill !== undefined) {
     const { prefill } = await import('@/lib/square-line/handoff')
@@ -275,11 +297,12 @@ export default async function ApplyPage({
 
   const form = (
     <ApplyForm
-      quoteToken={createOrderQuote(tenantId, products, priceDate, priceLockedAt)}
+      intake={intake}
+      quoteToken={intake ? '' : createOrderQuote(tenantId, products, priceDate, priceLockedAt)}
       initialCategories={categories}
       initialProducts={products}
       initialSubcategories={subcategories}
-      initialOffices={offices}
+      initialOffices={intake ? [] : offices}
       priceDate={priceDate}
       priceAt={priceAt}
       priceLockedAt={priceLockedAt}

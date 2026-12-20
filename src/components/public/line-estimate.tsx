@@ -73,9 +73,9 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
       <ol className="list-decimal space-y-1 rounded-lg bg-zinc-50 py-3 pr-3 pl-8 text-sm leading-relaxed text-zinc-900">
         <li>スマホのカメラでQRコードを読み取ります。</li>
         <li>買取スクエアの公式LINEを開きます。</li>
-        <li>入力された内容を変えずに<strong>「送信」</strong>を押し、受付番号が届いたら受付完了です。</li>
+        <li>入力された内容を変えずに<strong>「送信」</strong>を押し、届いたリンクからお客様情報を確認して申込を確定します。</li>
       </ol>
-      <p className="text-xs leading-relaxed">読み取っただけでは送信されません。正式な申込が完了するまで発送はお待ちください。</p>
+      <p className="text-xs leading-relaxed">読み取っただけでは送信されません。発送先の案内が届くまで発送はお待ちください。</p>
     </>}
     <button className="rounded-lg border p-2 text-sm font-bold" onClick={back}>見積に戻る</button>
   </>
@@ -173,7 +173,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
           {blocked ? <p role="alert">受付状況と数量をご確認ください。</p> : <>
             <p className="flex justify-between border-t pt-4 font-bold">買取予定額<span className="text-xl">{yen(total)}</span></p>
             <p className="text-sm leading-relaxed">公式LINEに見積番号・商品明細・買取予定額が入ります。内容を変えずに1時間以内に「送信」を押してください。明細が長い場合も、受付後の返信で全商品を確認できます。</p>
-            <p className="text-sm">まだ買取は確定しません。スタッフからご案内する申込手続きが完了するまで、発送はお待ちください。</p>
+            <p className="text-sm">送信後、LINEに届くリンクで申込を確定してください。商品・数量の再入力は不要です。スタッフから発送先の案内が届くまで発送はお待ちください。</p>
             {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
             <SubmitButtons busy={busy} prepare={prepare} />
           </>}
