@@ -1,7 +1,8 @@
 'use client'
 import {useEffect,useState,useCallback,useRef} from 'react'
 import {getEstimates,decideEstimate} from '@/actions/line-estimates'
-import {amount,branches,reference,yen,type Branch} from '@/lib/square-line/estimate'
+import {amount,branches,reference,rejectionText,yen,type EstimateDecision,type Branch} from '@/lib/square-line/estimate'
+import {Dialog,DialogContent,DialogTitle,DialogDescription} from '@/components/ui/dialog'
 import {toast} from 'sonner'
 
 export function LineEstimates(){
@@ -9,6 +10,8 @@ export function LineEstimates(){
   const [busy,setBusy]=useState(false)
   const [failed,setFailed]=useState(false)
   const [pending,setPending]=useState<{id:string;place:Branch;left:number}|null>(null)
+  const [rejectId,setRejectId]=useState<string|null>(null)
+  const rejecting=rows?.find(r=>r.id===rejectId&&!r.retry)
   const lock=useRef(false)
   const refresh=useCallback(async()=>{
     try{setRows(await getEstimates());setFailed(false)}
@@ -19,13 +22,14 @@ export function LineEstimates(){
     const timer=setInterval(()=>{if(!document.hidden&&!lock.current)void refresh()},60000)
     return ()=>clearInterval(timer)
   },[refresh])
-  const submit=useCallback(async(id:string,place:Branch|'close')=>{
+  const submit=useCallback(async(id:string,place:EstimateDecision)=>{
     if(lock.current)return
     lock.current=true
     setBusy(true)
     try{
       const result=await decideEstimate(id,place)
       if(result.error)toast.error(result.error)
+      else if(place==='reject'||place==='reject_silent')toast.success(place==='reject'?'非承認にし、LINEに通知しました。':'通知せず非承認にしました。')
       else toast.success(place==='close'?'個別対応に変更しました。':branches[place].name+'の申込案内をLINEに送信しました。')
     }catch{toast.error('処理結果をご確認ください。')}
     finally{await refresh();setBusy(false);lock.current=false}
@@ -66,12 +70,42 @@ export function LineEstimates(){
         <button className="ml-2 rounded-lg border p-3 font-bold" onClick={()=>setPending(null)}>取り消す</button></div>:
         <>{r.retry&&<p>送信結果をトークでご確認ください。</p>}
         <div className="flex flex-wrap gap-2">
-          {(Object.keys(branches) as Branch[]).filter(p=>!r.retry||r.retry===p).map(place=>
+          {!r.retryReject&&(Object.keys(branches) as Branch[]).filter(p=>!r.retry||r.retry===p).map(place=>
             <button key={place} disabled={busy||!!pending} className="rounded-lg bg-zinc-900 px-4 py-3 font-bold text-white disabled:opacity-50" onClick={()=>setPending({id:r.id,place,left:3})}>{branches[place].name}で{r.retry?'再試行':'承認'}</button>)}
-          {!r.retry&&<button className="rounded-lg border px-3 py-2" disabled={busy||!!pending} onClick={()=>{
+          {!r.retry&&!r.retryReject&&<button className="rounded-lg border px-3 py-2" disabled={busy||!!pending} onClick={()=>{
             if(confirm('受付 '+reference(r.id)+' を一覧から外して個別対応にしますか？ LINEは送信されません。'))void submit(r.id,'close')
           }}>個別対応にする</button>}
+          {!r.retry&&<button type="button" disabled={busy||!!pending} onClick={()=>setRejectId(r.id)}
+            className="rounded-lg border border-red-300 bg-white px-4 py-2 font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
+            {r.retryReject?'非承認通知を再試行':'非承認'}
+          </button>}
         </div></>}
     </div>)}
+    <Dialog open={!!rejecting&&!failed} onOpenChange={open=>{if(!open)setRejectId(null)}}>
+      {rejecting&&<DialogContent className="max-h-[90dvh] overflow-y-auto text-zinc-900">
+        <DialogTitle>{rejecting.retryReject?'非承認通知を再試行しますか？':'この査定を非承認にしますか？'}</DialogTitle>
+        <DialogDescription>
+          {rejecting.retryReject?'送信結果が不明です。先にLINEのトークをご確認ください。':'承認待ち一覧から外れます。申込リンクや発送先は送信しません。'}
+        </DialogDescription>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-100 p-3 text-sm">
+          <div className="min-w-0"><div>受付 {reference(rejecting.id)}</div>
+            <bdi className="font-bold wrap-anywhere">{rejecting.lineName??'LINE名未取得'}</bdi></div>
+          <b>{yen(amount(rejecting.items))}</b>
+        </div>
+        <div className="text-sm">
+          <p className="mb-2 font-bold">LINEでお知らせする場合の文面</p>
+          <p className="whitespace-pre-line rounded-lg border p-3 leading-relaxed">{rejectionText(rejecting.id)}</p>
+        </div>
+        <div className="grid gap-2">
+          <button type="button" className="rounded-lg border p-3 font-bold" onClick={()=>setRejectId(null)}>キャンセル</button>
+          <button type="button" className="rounded-lg bg-red-700 p-3 font-bold text-white" disabled={busy||!!pending}
+            onClick={()=>{setRejectId(null);void submit(rejecting.id,'reject')}}>
+            {rejecting.retryReject?'非承認通知を再試行':'LINEでお知らせして非承認'}
+          </button>
+          {!rejecting.retryReject&&<button type="button" className="rounded-lg border border-red-300 p-3 font-bold text-red-700" disabled={busy||!!pending}
+            onClick={()=>{setRejectId(null);void submit(rejecting.id,'reject_silent')}}>通知せず非承認</button>}
+        </div>
+      </DialogContent>}
+    </Dialog>
   </section>
 }

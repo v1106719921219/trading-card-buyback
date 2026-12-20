@@ -235,6 +235,50 @@ async function mainTest(){
  console.log('PASS consistent short reference, complete itemization, long receipts, legacy QR, collision retry and tamper rejection')
  assert.equal(inbox.filter(row=>row.state==='ks_pending').length,2)
  console.log('PASS single staff notification for concurrent LINE submissions')
+ const [quiet,withNotice]=inbox.filter(row=>row.state==='ks_pending')
+ const countBefore=pushes.length
+ staff={id:'other',tenant_id:logic.chiba}
+ assert((await actions.decideEstimate(quiet.id,'reject_silent')).error)
+ assert((await actions.decideEstimate(withNotice.id,'reject')).error)
+ staff={id:'staff',tenant_id:logic.quadra}
+ assert((await actions.decideEstimate(withNotice.id,'unsupported')).error)
+ assert((await actions.decideEstimate(ref,'reject')).error)
+ assert((await actions.decideEstimate(quiet.id,'reject_silent')).success)
+ assert.equal(quiet.state,'ks_rejected')
+ assert.equal(quiet.raw_text,null)
+ assert((await actions.decideEstimate(quiet.id,'tokyo')).error)
+ assert((await actions.decideEstimate(quiet.id,'reject')).error)
+ assert.equal(pushes.length,countBefore)
+ fail=true
+ assert((await actions.decideEstimate(withNotice.id,'reject')).error)
+ assert.equal(withNotice.state,'ks_sending_reject')
+ assert.equal((await actions.getEstimates())[0].retryReject,true)
+ for(const place of ['close','reject_silent','tokyo','yamaguchi','chiba']){
+   assert((await actions.decideEstimate(withNotice.id,place)).error)
+ }
+ fail=false
+ assert((await actions.decideEstimate(withNotice.id,'reject')).success)
+ assert.equal(withNotice.state,'ks_rejected_notified')
+ assert.equal(withNotice.raw_text,null)
+ assert.deepEqual(pushes.at(-1),pushes.at(-2))
+ assert.equal(pushes.at(-1).body.to,customer)
+ assert.equal(pushes.at(-1).body.messages[0].text,logic.rejectionText(withNotice.id))
+ assert.match(pushes.at(-1).body.messages[0].text,/発送しないでください/)
+ assert.doesNotMatch(pushes.at(-1).body.messages[0].text,/https|発送先|ks_prefill/)
+ assert((await actions.decideEstimate(withNotice.id,'reject')).error)
+ assert.equal(pushes.length,countBefore+2)
+ assert.equal(notices.length,4)
+ assert.equal((await actions.getEstimates()).length,0)
+ const race=structuredClone(withNotice)
+ race.id=randomUUID()
+ race.raw_text=load('@/lib/signed-payload').encryptSecret(customer,'estimate:'+race.id)
+ race.state='ks_pending'
+ inbox.push(race)
+ const results=await Promise.all([actions.decideEstimate(race.id,'reject'),actions.decideEstimate(race.id,'chiba')])
+ assert.equal(results.filter(r=>r.success).length,1)
+ assert.equal(pushes.length,countBefore+3)
+ assert.equal(race.raw_text,null)
+ console.log('PASS silent/LINE rejection, preview, tenant isolation, retry safety and approval race')
  console.log('PASS new label, old QR compatibility and amount validation')
  console.log('PASS 301 selections, isolated chat, staff access, private contact, single approval, retry key, Chiba 60-item prefill and delivery notice')
 }
