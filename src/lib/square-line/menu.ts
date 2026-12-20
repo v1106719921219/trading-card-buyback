@@ -18,7 +18,7 @@ export function lineMessages(id: string, pages: string[], menu?: Menu) {
   const actions = []
   let text: string
   if (menu.stage === 'estimate') {
-    text = '商品・数量を変更できます。1時間以内にお客様情報を確認してお申し込みください。'
+    text = '申込画面で商品・数量を変更できます。お客様情報を確認し、申込を確定してください。'
     actions.push(uri('📋 内容を確認して申し込む', intakeLink(id)))
   } else if (menu.stage === 'review') {
     text = '変更申請を確認中です。スタッフからのご案内まで発送をお待ちください。'

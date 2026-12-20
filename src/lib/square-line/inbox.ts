@@ -28,14 +28,17 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   const {data,error}=await sessions().select('id,parsed_items,state,raw_text').eq('tenant_id',tenant).eq('line_user_id',key).gt('created_at',since(1)).maybeSingle()
   const legacy=m[1].length===32
   const collecting=data?.state==='ks_new'
-  if(!error&&data?.state==='ks_collect'&&text===requestText(m[1],data.parsed_items)&&
+  // Previously issued multi-item QR codes may still be within the one-hour window.
+  const matchesDraft=()=>text===requestText(m[1],data!.parsed_items) ||
+    (text.includes('（全明細は受付後に返信）') && text===requestText(m[1],data!.parsed_items,true))
+  if(!error&&data?.state==='ks_collect'&&matchesDraft()&&
      contact(data.id,data.raw_text).push===event.source.userId){
-    await replyMessage(event.replyToken,lineMessages(data.id,[],{stage:'estimate'}))
+    await replyMessage(event.replyToken,lineMessages(data.id,replyTexts(data.id,data.parsed_items,true),{stage:'estimate'}))
     return true
   }
   const valid=data && (collecting||data.state==='ks_draft') && (legacy
     ? text.replace('種類　概算合計 ','種類　買取予定額 ')==='査定申込\n見積番号 '+m[1]+'\n'+summary(data.parsed_items)
-    : text===requestText(m[1],data.parsed_items))
+    : matchesDraft())
   if(error||!data||!valid){
     await sendTextMessage(event.replyToken,'この見積番号は受付済み、期限切れ、または内容が異なります。受付済みの方は再送せず、スタッフの案内をお待ちください。')
     return true

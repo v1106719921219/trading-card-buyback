@@ -137,7 +137,7 @@ async function mainTest(){
  assert.match(text,/^査定申込\n見積番号 [A-F0-9]{8}\n/)
  assert(text.includes(code))
  assert.match(text,/60種類・計120点\n買取予定額 27,540円$/)
- assert(text.includes('全明細は受付後に返信'))
+ assert(text.includes('全明細は申込画面で確認'))
  assert(encodeURIComponent(text).length<=1350)
  const event={mode:'active',source:{type:'user',userId:customer},message:{text},replyToken:'mock'}
  for(const value of ['質問','連携 abc','見積番号 123','査定申込']){
@@ -275,6 +275,9 @@ async function mainTest(){
  assert(details.detailRows(all).every(x=>pages.join('\n').includes(x)))
  const huge=Array.from({length:500},(_,i)=>({...all[0],name:'長い商品名'.repeat(20)+i}))
  const largeId=randomUUID()
+ const shortReply=details.replyTexts(largeId,huge,true)
+ assert.equal(shortReply.length,1)
+ assert.doesNotMatch(shortReply[0],/長い商品名|明細|https:/)
  const result=details.replyTexts(largeId,huge)
  const receipt=load('@/app/api/public/line-estimate/receipt/route')
  const urlLarge=result[0].split('\n').at(-1)
@@ -367,10 +370,30 @@ async function mainTest(){
    await handler.acceptEstimate({...event,message},logic.quadra)
    assert.equal(ticket.state,'ks_collect')
    assert.equal(notices.length,before)
+   assert.equal(replyBatch.length,2)
+   const summary=replyBatch[0].text
+   assert.match(summary,/3種類・計6点\n買取予定額 1,206円/)
+   assert.match(summary,/まだ完了していません。[\s\S]*①.*内容を確認して申し込む.*1時間以内.*\n②.*承認後.*発送先.*\n③.*届いてから.*追跡番号/)
+   assert.doesNotMatch(summary,/商品[0-9]|×|小計|https:/)
+   assert.equal(replyBatch[1].template.title,'受付番号 '+logic.reference(ticket.id))
    const [url]=buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
    assert(!url.href.includes(customer))
    return {ticket,token:url.searchParams.get('ks_start')}
  }
+ const oldDraft=await entry.POST(request.clone())
+ assert.equal(oldDraft.status,200)
+ const prior=inbox.at(-1)
+ const oldText=details.requestText(logic.reference(prior.id),prior.parsed_items,true)
+ assert(oldText.includes('全明細は受付後に返信'))
+ for(let n=0;n<2;n++){
+   await handler.acceptEstimate({...event,message:{text:oldText}},logic.quadra)
+   assert.equal(prior.state,'ks_collect')
+   assert.equal(replyBatch.length,2)
+   assert.match(replyBatch[0].text,/60種類・計120点/)
+   assert.doesNotMatch(replyBatch[0].text,/商品[0-9]|×/)
+   buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
+ }
+ console.log('PASS concise estimate instructions, large cart, prior QR and resubmission')
  const {ticket,token}=await collect()
  assert((await submitLineIntake(token+'x',input,false)).error)
  assert((await submitLineIntake(token,{...input,line_id_token:'invalid'},false)).error)

@@ -23,7 +23,7 @@ export const itemCount = (items: Item[]) =>
 const total = (items: Item[]) => itemCount(items) + '\n買取予定額 ' + yen(amount(items))
 
 // Budget the encoded LINE link, not the Japanese character count. Leave room for the QR prefix.
-export function requestText(code: string, items: Item[]) {
+export function requestText(code: string, items: Item[], previous = false) {
   const rows = detailRows(items)
   const header = '査定申込\n見積番号 ' + code
   const footer = total(items)
@@ -31,7 +31,7 @@ export function requestText(code: string, items: Item[]) {
   if (encodeURIComponent(full).length <= 1350) return full
   let text = ''
   for (let n = 0; n < rows.length; n++) {
-    const more = 'ほか' + (rows.length - n) + '種類（全明細は受付後に返信）'
+    const more = 'ほか' + (rows.length - n) + '種類' + (previous ? '（全明細は受付後に返信）' : '（全明細は申込画面で確認）')
     const candidate = [header, ...rows.slice(0, n), more, footer].join('\n\n')
     if (encodeURIComponent(candidate).length > 1350) break
     text = candidate
@@ -49,9 +49,19 @@ export function receiptLink(id:string) {
 
 export function replyTexts(id: string, items: Item[], collecting=false) {
   const ref = '受付番号 ' + reference(id)
-  const intro = collecting ? '【買取スクエア】お見積もりを受け取りました。\n' + ref +
-    '\n商品・数量は入力済みです。申込画面で変更できます。' : '【買取スクエア】査定のご依頼を受け付けました。\n' + ref
-  const note = collecting ? 'まだ申込は完了していません。ボタンから申込を確定し、発送先の案内が届くまでお待ちください。' : '買取価格と受付はまだ確定していません。スタッフが内容を確認し、このLINEでご案内します。承認後の申込手続きが完了するまで発送はお待ちください。'
+  if (collecting) {
+    return [[
+      '【買取スクエア】お見積もりを受け取りました。',
+      total(items),
+      '',
+      'お申し込みはまだ完了していません。',
+      '① 下の「内容を確認して申し込む」から、1時間以内にお申し込みください。',
+      '② スタッフが内容を確認し、承認後にこのLINEで発送先をお知らせします。',
+      '③ 発送先の案内が届いてから商品を発送し、追跡番号をご登録ください。',
+    ].join('\n')]
+  }
+  const intro = '【買取スクエア】査定のご依頼を受け付けました。\n' + ref
+  const note = '買取価格と受付はまだ確定していません。スタッフが内容を確認し、このLINEでご案内します。承認後の申込手続きが完了するまで発送はお待ちください。'
   const footer = '\n\n' + total(items) + '\n\n' + note
   return withDetails(id,items,intro,footer)
 }
