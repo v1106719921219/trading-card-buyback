@@ -15,7 +15,9 @@ export async function available(){
 export const sessions=()=>createAdminClient().from('line_sessions')
 // Prefix keeps drafts and approvals isolated from legacy conversations keyed by a real LINE user ID.
 export async function acceptEstimate(event:{source:{type:string;userId:string};mode:string;replyToken:string;message:{text:string}},tenant:string){
-  const m=codePattern.exec(event.message.text.trim())
+  // Accept unexpired QR codes and LINE drafts issued with the previous label.
+  const text=event.message.text.trim().replace('種類　概算合計 ','種類　買取予定額 ')
+  const m=codePattern.exec(text)
   if(!m||tenant!==quadra||event.mode!=='active'||event.source?.type!=='user'||!event.replyToken||
     !/^U[a-f0-9]{32}$/i.test(event.source.userId)||process.env.LINE_CHANNEL_ID!=='2000740043'||process.env.DISABLE_LINE_ESTIMATES==='true')return false
   const key='ks:'+m[1]

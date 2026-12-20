@@ -59,7 +59,7 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
   return <>
     <DialogHeader className="sm:text-center">
       <DialogTitle>スマホのLINEで査定を申し込む</DialogTitle>
-      <DialogDescription>{count}種類　概算合計 {yen(total)}</DialogDescription>
+      <DialogDescription>{count}種類　買取予定額 {yen(total)}</DialogDescription>
     </DialogHeader>
     {expired ? <p role="alert" className="text-center text-sm">QRコードの有効期限が切れました。見積に戻り、再度QRコードを表示してください。</p> : <>
       <div className="mx-auto rounded-xl border bg-white p-1">
@@ -171,8 +171,8 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
             })}
           </ul>
           {blocked ? <p role="alert">受付状況と数量をご確認ください。</p> : <>
-            <p className="flex justify-between border-t pt-4 font-bold">概算合計<span className="text-xl">{yen(total)}</span></p>
-            <p className="text-sm leading-relaxed">公式LINEに見積番号・種類数・概算合計が入ります。内容を変えずに1時間以内に「送信」を押してください。</p>
+            <p className="flex justify-between border-t pt-4 font-bold">買取予定額<span className="text-xl">{yen(total)}</span></p>
+            <p className="text-sm leading-relaxed">公式LINEに見積番号・種類数・買取予定額が入ります。内容を変えずに1時間以内に「送信」を押してください。</p>
             <p className="text-sm">まだ買取は確定しません。スタッフからご案内する申込手続きが完了するまで、発送はお待ちください。</p>
             {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
             <SubmitButtons busy={busy} prepare={prepare} />

@@ -56,9 +56,10 @@ assert.doesNotMatch(links.approvalText(id,'yamaguchi',selected),/千葉店|ヤ�
 const customer='U'+'b'.repeat(32)
 async function mainTest(){
  const request=new Request('https://example.invalid/api/public/line-estimate',{method:'POST',headers:{host:'example.invalid',origin:'https://example.invalid','content-type':'application/json'},body:JSON.stringify(cart)})
- const draft=await entry.POST(request)
+ const draft=await entry.POST(request.clone())
  assert.equal(draft.status,200)
  const {text}=await draft.json()
+ assert.match(text,/60種類　買取予定額 27,540円$/)
  const event={mode:'active',source:{type:'user',userId:customer},message:{text},replyToken:'mock'}
  for(const value of ['質問','連携 abc','見積番号 123','査定申込']){
    assert.equal(await handler.acceptEstimate({...event,message:{text:value}},logic.quadra),false)
@@ -68,6 +69,7 @@ async function mainTest(){
  assert.equal(replies.length,0)
  await handler.acceptEstimate(event,logic.quadra)
  assert.match(replies[0],/まだ確定していません/)
+ assert.match(replies[0],/60種類　買取予定額 27,540円/)
  assert(!JSON.stringify(inbox).includes(customer))
  assert.equal(await actions.getEstimates(),null)
  staff={id:'staff',tenant_id:logic.quadra}
@@ -93,6 +95,14 @@ async function mainTest(){
  assert((await actions.decideEstimate(ref,'chiba')).error)
  assert.equal(pushes.length,2)
  assert.equal((await actions.getEstimates()).length,0)
+ const old=(await (await entry.POST(request)).json()).text.replace('買取予定額','概算合計')
+ await handler.acceptEstimate({...event,message:{text:old.replace('27,540円','27,541円')}},logic.quadra)
+ assert.match(replies.at(-1),/内容が異なります/)
+ await handler.acceptEstimate({...event,message:{text:old}},logic.quadra)
+ assert.match(replies.at(-1),/60種類　買取予定額 27,540円/)
+ assert.doesNotMatch(replies.at(-1),/概算/)
+ assert.equal((await actions.getEstimates()).length,1)
+ console.log('PASS new label, old QR compatibility and amount validation')
  console.log('PASS 301 selections, isolated chat, staff access, private contact, single approval, retry key, Chiba 60-item prefill and delivery notice')
 }
 mainTest().catch(e=>{console.error(e);process.exitCode=1})

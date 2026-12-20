@@ -39,6 +39,6 @@ export function remap(items:Item[], products:Product[], cross:boolean) {
   }
   return selection(mapped,products)
 }
-export const summary=(items:Item[])=>items.length+'種類　概算合計 '+yen(amount(items))
-export const codePattern=/^査定申込\r?\n見積番号 ([a-f0-9]{32})\r?\n(\d+種類　概算合計 [\d,]+円)$/
+export const summary=(items:Item[])=>items.length+'種類　買取予定額 '+yen(amount(items))
+export const codePattern=/^査定申込\r?\n見積番号 ([a-f0-9]{32})\r?\n(\d+種類　買取予定額 [\d,]+円)$/
 export const reference=(id:string)=>id.slice(0,8).toUpperCase()
