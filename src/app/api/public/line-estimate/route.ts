@@ -22,20 +22,23 @@ export async function POST(req:Request){
   // Store only the requested products. No customer identifiers before the customer sends the message.
   // Use the same short reference as staff and LINE. The tenant/key uniqueness constraint
   // arbitrates collisions, including concurrent requests. Never overwrite a previous draft.
+  // Old clients and customers opting to review their details keep the form flow.
+  const mode = req.headers.get('x-square-intake')
+  const repeat = mode === 'repeat' ? 'ks_repeat' : mode === 'repeat-chiba' ? 'ks_repeat_chiba' : undefined
   let key=''
   for(let attempt=0;attempt<4;attempt++){
     const id=randomUUID()
     const code=reference(id)
-    const {error}=await sessions().insert({id,tenant_id:quadra,line_user_id:'ks:'+code,state:'ks_new',parsed_items:items})
+    const {error}=await sessions().insert({id,tenant_id:quadra,line_user_id:'ks:'+code,state:repeat ?? 'ks_new',parsed_items:items})
     if(!error){key=code;break}
     if(error.code!=='23505')break
   }
   if(!key)return new Response(null,{status:503})
   await Promise.all([
-    sessions().delete().eq('tenant_id',quadra).in('state',['ks_draft','ks_new']).like('line_user_id','ks:%').lt('created_at',since(1)),
+    sessions().delete().eq('tenant_id',quadra).in('state',['ks_draft','ks_new','ks_repeat','ks_repeat_chiba']).like('line_user_id','ks:%').lt('created_at',since(1)),
     sessions().delete().eq('tenant_id',quadra).like('line_user_id','ks:%')
       .in('state',['ks_receipt','ks_pending','ks_collect','ks_rejected','ks_rejected_notified','ks_closed','ks_sent_tokyo','ks_sent_yamaguchi','ks_sent_chiba'])
       .lt('updated_at',since(48)),
   ])
-  return Response.json({text:requestText(key,items)},{headers:{'Cache-Control':'no-store'}})
+  return Response.json({text:requestText(key,items,false,repeat)},{headers:{'Cache-Control':'no-store'}})
 }

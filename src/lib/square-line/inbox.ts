@@ -4,7 +4,8 @@ import {encryptSecret} from '@/lib/signed-payload'
 import 'server-only'
 import {createAdminClient,createChibaAdminClient} from '@/lib/supabase/admin'
 import {publicPriceCatalog} from '@/lib/public-price-catalog'
-import {requestText,replyTexts} from './receipt'
+import {requestText,replyTexts,repeatReceipt,type RepeatMode} from './receipt'
+import {repeatApplication} from './repeat'
 import {replyMessage,sendTextMessage} from '@/lib/line'
 import {notifyPendingEstimate} from './discord'
 import {getTenant} from '@/lib/tenant'
@@ -27,34 +28,45 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   const key='ks:'+m[1]
   const {data,error}=await sessions().select('id,parsed_items,state,raw_text').eq('tenant_id',tenant).eq('line_user_id',key).gt('created_at',since(1)).maybeSingle()
   const legacy=m[1].length===32
-  const collecting=data?.state==='ks_new'
-  // Previously issued multi-item QR codes may still be within the one-hour window.
-  const matchesDraft=()=>text===requestText(m[1],data!.parsed_items) ||
-    (text.includes('（全明細は受付後に返信）') && text===requestText(m[1],data!.parsed_items,true))
-  if(!error&&data?.state==='ks_collect'&&matchesDraft()&&
-     contact(data.id,data.raw_text).push===event.source.userId){
+  const mode:RepeatMode|undefined = data?.state==='ks_repeat' || data?.state==='ks_repeat_chiba' ? data.state : undefined
+  const collecting=data?.state==='ks_new'||!!mode
+  // Require the exact text the customer was shown, including any current Chiba consent.
+  const matchesDraft=(kind?:RepeatMode)=>text===requestText(m[1],data!.parsed_items,false,kind) ||
+    (!kind && text.includes('（全明細は受付後に返信）') && text===requestText(m[1],data!.parsed_items,true))
+  if(!error&&data?.state==='ks_collect'&&contact(data.id,data.raw_text).push===event.source.userId&&
+     (matchesDraft()||matchesDraft('ks_repeat')||matchesDraft('ks_repeat_chiba'))){
     await replyMessage(event.replyToken,lineMessages(data.id,replyTexts(data.id,data.parsed_items,true),{stage:'estimate'}))
     return true
   }
   const valid=data && (collecting||data.state==='ks_draft') && (legacy
     ? text.replace('種類　概算合計 ','種類　買取予定額 ')==='査定申込\n見積番号 '+m[1]+'\n'+summary(data.parsed_items)
-    : matchesDraft())
+    : matchesDraft(mode))
   if(error||!data||!valid){
     await sendTextMessage(event.replyToken,'この見積番号は受付済み、期限切れ、または内容が異なります。受付済みの方は再送せず、スタッフの案内をお待ちください。')
     return true
   }
-  const {data:locked}=await sessions().update({state:collecting?'ks_collect':'ks_pending',raw_text:encryptSecret(event.source.userId,'estimate:'+data.id),updated_at:new Date().toISOString()})
-    .eq('id',data.id).eq('tenant_id',tenant).eq('state',data.state).eq('line_user_id',key).select('id').maybeSingle()
-  // Only the request that won the draft → pending transition may notify staff.
+  const push=event.source.userId
+  const application=mode && !legacy && await available()
+    ? await repeatApplication(data.id,push,data.parsed_items,mode==='ks_repeat_chiba') : null
+  const needsForm=collecting&&!application
+  // Commit the complete encrypted application in the same update that claims the draft.
+  const {data:locked}=await sessions().update({
+    state:needsForm?'ks_collect':'ks_pending',
+    raw_text:encryptSecret(application?JSON.stringify(application):push,'estimate:'+data.id),
+    updated_at:new Date().toISOString(),
+  }).eq('id',data.id).eq('tenant_id',tenant).eq('state',data.state).eq('line_user_id',key)
+    .gt('created_at',since(1)).select('id').maybeSingle()
   try {
     if(locked){
-      const texts=replyTexts(data.id,data.parsed_items,collecting)
-      await replyMessage(event.replyToken,lineMessages(data.id,texts,collecting?{stage:'estimate'}:undefined))
+      const texts=application?[repeatReceipt(data.parsed_items)]:replyTexts(data.id,data.parsed_items,needsForm)
+      const menu=application ? {stage:'pending' as const,editUrl:application.editUrl} :
+        needsForm ? {stage:'estimate' as const} : undefined
+      await replyMessage(event.replyToken,lineMessages(data.id,texts,menu))
     }else{
       await sendTextMessage(event.replyToken,'受付を確認できませんでした。このトークでスタッフにお問い合わせください。')
     }
   } finally {
-    if(locked&&!collecting)await notifyPendingEstimate(data.id,event.source.userId,data.parsed_items)
+    if(locked&&!needsForm)await notifyPendingEstimate(data.id,event.source.userId,data.parsed_items)
   }
   return true
 }

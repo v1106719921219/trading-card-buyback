@@ -29,7 +29,7 @@ function Quantity({ qty, max, name, update }: {qty:number; max:number; name:stri
   </div>
 }
 
-type Draft = { url: string; expires: number; cart: string }
+type Draft = { url: string; expires: number; cart: string; review: boolean }
 
 function SubmitButtons({ busy, prepare }: {busy:boolean; prepare:(qr:boolean)=>void}) {
   // Mounted only when the dialog opens. Keep phones in landscape on the direct LINE path.
@@ -70,12 +70,8 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
         <p className="font-bold text-emerald-800">有効期限　{until}まで（発行から1時間）</p>
         <p className="text-xs text-zinc-600">このQRコードは他の方に共有しないでください。</p>
       </div>
-      <ol className="list-decimal space-y-1 rounded-lg bg-zinc-50 py-3 pr-3 pl-8 text-sm leading-relaxed text-zinc-900">
-        <li>スマホのカメラでQRコードを読み取ります。</li>
-        <li>買取スクエアの公式LINEを開きます。</li>
-        <li>入力された内容を変えずに<strong>「送信」</strong>を押し、返信の「内容を確認して申し込む」から申込を確定します。</li>
-      </ol>
-      <p className="text-xs leading-relaxed">読み取っただけでは送信されません。発送先の案内が届くまで発送はお待ちください。</p>
+      <p className="text-center text-sm leading-relaxed">スマホで読み取り、公式LINEで<strong>そのまま送信</strong>してください。</p>
+      {!draft.review && <p className="text-center text-xs text-zinc-600">登録済みの方は前回の情報で受け付けます。</p>}
     </>}
     <button className="rounded-lg border p-2 text-sm font-bold" onClick={back}>見積に戻る</button>
   </>
@@ -92,6 +88,8 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
 }) {
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
+  const [review,setReview] = useState(false)
+  const [chiba,setChiba] = useState(false)
   const [qr,setQr] = useState<Draft|null>(null)
   const request = useRef<AbortController|null>(null)
   const entries = Object.entries(selected)
@@ -110,6 +108,8 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
   const visibleQr = qr && qr.cart===cart && !blocked ? qr : null
   function toggle(next:boolean){
     setQr(null)
+    setChiba(false)
+    setReview(false)
     setError('')
     setOpen(next)
   }
@@ -121,7 +121,10 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
     setBusy(true)
     setError('')
     try{
-      const response=await fetch('/api/public/line-estimate',{method:'POST',headers:{'Content-Type':'application/json'},
+      const response=await fetch('/api/public/line-estimate',{method:'POST',headers:{
+          'Content-Type':'application/json',
+          'X-Square-Intake':review?'review':chiba?'repeat-chiba':'repeat',
+        },
         body:cart,signal:controller.signal})
       if(!response.ok){
         setError(response.status===409?'価格か受付状況が変わりました。価格表を更新してください。':'見積番号を発行できませんでした。少し待ってからお試しください。')
@@ -130,7 +133,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
       const {text}=await response.json()
       if(controller.signal.aborted)return
       const url='https://line.me/R/oaMessage/'+encodeURIComponent(OFFICIAL_LINE_BASIC_ID)+'/?'+encodeURIComponent(text)
-      if(showQr)setQr({cart,url,expires})
+      if(showQr)setQr({cart,url,expires,review})
       else window.location.assign(url)
     }catch{
       if(!controller.signal.aborted)setError('見積を準備できませんでした。接続をご確認ください。')
@@ -172,8 +175,27 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
           </ul>
           {blocked ? <p role="alert">受付状況と数量をご確認ください。</p> : <>
             <p className="flex justify-between border-t pt-4 font-bold">買取予定額<span className="text-xl">{yen(total)}</span></p>
-            <p className="text-sm leading-relaxed">公式LINEに見積番号・商品明細・買取予定額が入ります。内容を変えずに1時間以内に「送信」を押してください。</p>
-            <p className="text-sm">返信の「内容を確認して申し込む」から全商品とお客様情報を確認し、申込を確定してください。商品・数量の再入力は不要です。スタッフから発送先の案内が届くまで発送はお待ちください。</p>
+            <p className="text-sm leading-relaxed">
+              {review ? '送信後に申込画面が開けます。' : '登録済みの方は、前回のお客様情報・振込先で受け付けます。'}
+            </p>
+            <details className="rounded-lg border px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium">{review ? '登録情報を確認・変更／法人申込' : chiba ? '千葉への発送も可能（同意済み）' : '登録情報の変更・法人申込・千葉への発送'}</summary>
+              <div className="mt-3 space-y-3">
+                <label className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-emerald-700" disabled={busy} checked={review}
+                    onChange={e=>{setReview(e.target.checked);setChiba(false)}} />
+                  登録情報を確認・変更する、または法人で申し込む
+                </label>
+                {!review && <label className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-emerald-700" disabled={busy} checked={chiba}
+                    onChange={e=>setChiba(e.target.checked)} />
+                  <span>千葉への発送も可能（任意・ヤマト運輸限定）
+                    <span className="mt-1 block text-xs leading-relaxed text-zinc-600">千葉に決まった場合は、別法人の千葉が買取・振込を担当し、申込情報・振込先・本人確認結果を共有することに同意します。</span>
+                  </span>
+                </label>}
+              </div>
+            </details>
+            <p className="text-center text-xs text-zinc-600">LINEで1時間以内にそのまま送信してください。</p>
             {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
             <SubmitButtons busy={busy} prepare={prepare} />
           </>}

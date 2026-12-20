@@ -19,16 +19,16 @@ function table(name){
   const offices=Object.entries(logic.branches).map(([place,b])=>({id:b.office,tenant_id:place==='chiba'?logic.chiba:logic.quadra,
     address:b.region+'見本',postal_code:'000-0000',phone:'000-0000-0000',name:b.name,is_active:true}))
   const rows=()=>name==='offices'?offices:name==='orders'?orders.map(r=>Object.assign(r,{order_items:linesDB.filter(l=>l.order_id===r.id).map(l=>({...l,product:[...products,...chibaProducts].find(p=>p.id===l.product_id)}))})):inbox
-  let patch,del=false
+  let patch,del=false,sortKey,descending,cap
   const query={
     select(){return query},is(k,v){conditions.push(r=>r[k]===v);return query},not(k){conditions.push(r=>r[k]!=null);return query},eq(k,v){conditions.push(r=>r[k]===v);return query},gt(k,v){conditions.push(r=>r[k]>v);return query},
-    lt(k,v){conditions.push(r=>r[k]<v);return query},like(k,v){conditions.push(r=>r[k].startsWith(v.slice(0,-1)));return query},
-    in(k,values){conditions.push(r=>values.includes(r[k]));return query},order(){return query},limit(){return query},
+    neq(k,v){conditions.push(r=>r[k]!=null && r[k]!==v);return query},lt(k,v){conditions.push(r=>r[k]<v);return query},like(k,v){conditions.push(r=>r[k].startsWith(v.slice(0,-1)));return query},
+    in(k,values){conditions.push(r=>values.includes(r[k]));return query},order(k,options){sortKey=k;descending=options?.ascending===false;return query},limit(n){cap=n;return query},
     update(value){patch=value;return query},delete(){del=true;return query},
     insert(data){
       if(name==='orders'){
         assert(!orders.some(r=>r.id===data.id))
-        orders.push({...data,tracking_number:null,updated_at:new Date().toISOString(),order_number:'BB-'+(orders.length+1),created_at:new Date().toISOString()})
+        orders.push({channel:"online",applicant_type:"individual",...data,tracking_number:null,updated_at:new Date().toISOString(),order_number:'BB-'+(orders.length+1),created_at:new Date().toISOString()})
         return {error:null}
       }
       if(name==='order_items'){
@@ -39,7 +39,11 @@ function table(name){
       if(collisions>0){collisions--;return {error:{code:"23505"}}}inbox.push({id:randomUUID(),...data,created_at:new Date().toISOString()});return {error:null}},
     single(){return query.maybeSingle()},
     async maybeSingle(){const x=await query;return {data:x.data[0]??null}},
-    then(done){const hit=rows().filter(r=>conditions.every(f=>f(r)));if(del)inbox=inbox.filter(r=>!hit.includes(r));if(patch)hit.forEach(r=>Object.assign(r,patch));done({data:structuredClone(hit)})}
+    then(done){
+      let hit=rows().filter(r=>conditions.every(f=>f(r)))
+      if(sortKey)hit.sort((a,b)=>String(a[sortKey]).localeCompare(String(b[sortKey]))*(descending?-1:1))
+      if(cap)hit=hit.slice(0,cap)
+      if(del)inbox=inbox.filter(r=>!hit.includes(r));if(patch)hit.forEach(r=>Object.assign(r,patch));done({data:structuredClone(hit)})}
   };return query
 }
 let swaps=0
@@ -373,7 +377,7 @@ async function mainTest(){
    assert.equal(replyBatch.length,2)
    const summary=replyBatch[0].text
    assert.match(summary,/3種類・計6点\n買取予定額 1,206円/)
-   assert.match(summary,/まだ完了していません。[\s\S]*①.*内容を確認して申し込む.*1時間以内.*\n②.*承認後.*発送先.*\n③.*届いてから.*追跡番号/)
+   assert.match(summary,/下のボタン.*お客様情報.*1時間有効.*\n.*承認後.*発送先.*\n.*届いてから.*追跡番号/)
    assert.doesNotMatch(summary,/商品[0-9]|×|小計|https:/)
    assert.equal(replyBatch[1].template.title,'受付番号 '+logic.reference(ticket.id))
    const [url]=buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
@@ -568,6 +572,86 @@ async function mainTest(){
  assert.equal(orders.at(-1).total_amount,1004)
  assert([...discordMessages.values()].some(m=>m.content.includes('⛰️ 山口で承認済み')))
  console.log('PASS LINE revision ownership, pending stale approval, price lots, rejection, retry, shipment lock, history and original Discord updates for 3 locations')
+ // New drafts explicitly say when a LINE send will use the registered information.
+ async function issue(mode='repeat',items=cart.slice(0,3)){
+   const headers=new Headers(request.headers)
+   headers.set('x-square-intake',mode)
+   const res=await entry.POST(new Request(request.url,{method:'POST',headers,body:JSON.stringify(items)}))
+   assert.equal(res.status,200)
+   const message=await res.json()
+   assert(encodeURIComponent(message.text).length<=1350 && message.text.includes('見積番号'))
+   return {row:inbox.at(-1),message}
+ }
+ async function fallback(mode='repeat',sender=customer){
+   const n=notices.length
+   const {row,message}=await issue(mode)
+   await handler.acceptEstimate({...event,message,source:{type:'user',userId:sender}},logic.quadra)
+   assert.equal(row.state,'ks_collect')
+   assert.equal(notices.length,n)
+   assert(!load('@/lib/square-line/intake').contact(row.id,row.raw_text).application)
+   buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
+ }
+ await fallback('review')
+ await fallback('repeat','U'+'e'.repeat(32))
+ const prevOrder=orders.at(-1)
+ prevOrder.created_at=new Date(Date.now()+1000).toISOString()
+ for(const override of [{bank_account_number:null},{bank_branch:'  '},{applicant_type:'corporate'},
+   {identity_verified_at:null},{kyc_deferred:true},{customer_name:'【テスト】乙'},{status:'キャンセル'},
+   {line_push_user_id:null},{line_push_user_id:'U'+'d'.repeat(32)}]){
+   const prev={...prevOrder}
+   Object.assign(prevOrder,override)
+   await fallback()
+   Object.assign(prevOrder,prev)
+ }
+ orders.push({...prevOrder,id:randomUUID(),line_user_id:'U'+'a'.repeat(32),created_at:'2025-01-01'})
+ await fallback()
+ orders.pop()
+ kyc=false
+ await fallback()
+ kyc=true
+ const stale=await issue()
+ products[0].price++
+ await handler.acceptEstimate({...event,message:stale.message},logic.quadra)
+ assert.equal(stale.row.state,'ks_collect')
+ products[0].price--
+ const quick=await issue()
+ assert.equal(quick.row.state,'ks_repeat')
+ assert(quick.message.text.includes('前回のお客様情報・振込先'))
+ const orderCount=orders.length,noticeCount=notices.length
+ const submit=()=>handler.acceptEstimate({...event,message:quick.message},logic.quadra)
+ await Promise.all([submit(),submit()])
+ assert.equal(notices.length,noticeCount+1)
+ assert.equal(orders.length,orderCount)
+ assert.equal(quick.row.state,'ks_pending')
+ assert.match(replyBatch[0].text,/査定のお申し込みを受け付けました。/)
+ assert.match(replyBatch[0].text,/買取予定額 1,206円/)
+ assert.doesNotMatch(replyBatch[0].text,/まだ完了|1時間以内|商品0|×/)
+ const [update]=buttons(replyBatch,[editLabel,helpLabel])
+ assert(!(await edit.loadRevision(update.searchParams.get('ks_edit'),'valid')).error)
+ const payload=load('@/lib/square-line/intake').contact(quick.row.id,quick.row.raw_text).application
+ assert.equal(payload.line,line)
+ assert.equal(payload.push,customer)
+ assert.equal(payload.customer.bank_account_number,input.customer.bank_account_number)
+ assert.equal(payload.chibaAllowed,false)
+ for(const secret of [customer,line,'テスト銀行','見本住所','1234567']){
+   assert(!JSON.stringify([quick.row.raw_text,replyBatch,notices.at(-1)]).includes(secret))
+ }
+ await submit()
+ assert.equal(notices.length,noticeCount+1)
+ assert((await actions.decideEstimate(quick.row.id,'chiba')).error)
+ assert((await actions.decideEstimate(quick.row.id,'tokyo')).success)
+ assert.equal(orders.length,orderCount+1)
+ assert.equal(orders.at(-1).bank_account_number,input.customer.bank_account_number)
+ buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])
+ const consent=await issue('repeat-chiba',cart)
+ assert(consent.message.text.includes('共有に同意'))
+ const changedMessage=consent.message.text.replace(/別法人.*同意します。/,'')
+ await handler.acceptEstimate({...event,message:{text:changedMessage}},logic.quadra)
+ assert.equal(consent.row.state,'ks_repeat_chiba')
+ await handler.acceptEstimate({...event,message:consent.message},logic.quadra)
+ assert.equal(consent.row.state,'ks_pending')
+ assert.equal(load('@/lib/square-line/intake').contact(consent.row.id,consent.row.raw_text).application.chibaAllowed,true)
+ console.log('PASS repeat LINE submission, missing information, manual review, KYC, unique binding, price check, encrypted details, duplicate handling and explicit Chiba consent')
  console.log('PASS new label, old QR compatibility and amount validation')
  console.log('PASS 301 selections, isolated chat, staff access, private contact, single approval, retry key, Chiba 60-item prefill and delivery notice')
 }

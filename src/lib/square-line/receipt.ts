@@ -23,15 +23,19 @@ export const itemCount = (items: Item[]) =>
 const total = (items: Item[]) => itemCount(items) + '\n買取予定額 ' + yen(amount(items))
 
 // Budget the encoded LINE link, not the Japanese character count. Leave room for the QR prefix.
-export function requestText(code: string, items: Item[], previous = false) {
+export type RepeatMode = 'ks_repeat' | 'ks_repeat_chiba'
+export function requestText(code: string, items: Item[], previous = false, repeat?: RepeatMode) {
   const rows = detailRows(items)
-  const header = '査定申込\n見積番号 ' + code
+  const header = '査定申込\n見積番号 ' + code +
+    (repeat ? '\n登録済みの場合は前回のお客様情報・振込先で申し込みます。' : '') +
+    (repeat === 'ks_repeat_chiba' ? '\n別法人の千葉への申込情報・振込先・本人確認結果の共有に同意します。' : '')
   const footer = total(items)
   const full = [header, ...rows, footer].join('\n\n')
   if (encodeURIComponent(full).length <= 1350) return full
   let text = ''
   for (let n = 0; n < rows.length; n++) {
-    const more = 'ほか' + (rows.length - n) + '種類' + (previous ? '（全明細は受付後に返信）' : '（全明細は申込画面で確認）')
+    const more = repeat ? 'ほか' + (rows.length - n) + '種類（全明細は受付後に確認）' :
+      'ほか' + (rows.length - n) + '種類' + (previous ? '（全明細は受付後に返信）' : '（全明細は申込画面で確認）')
     const candidate = [header, ...rows.slice(0, n), more, footer].join('\n\n')
     if (encodeURIComponent(candidate).length > 1350) break
     text = candidate
@@ -47,6 +51,16 @@ export function receiptLink(id:string) {
   return 'https://kaitorisquare.com/api/public/line-estimate/receipt?t=' + signPayload('line-estimate-receipt', { id }, 24 * 3600)
 }
 
+export function repeatReceipt(items: Item[]) {
+  return [
+    '【買取スクエア】査定のお申し込みを受け付けました。',
+    total(items),
+    '',
+    'スタッフの承認後に、このLINEで発送先をご案内します。',
+    '案内が届くまで発送はお待ちください。',
+  ].join('\n')
+}
+
 export function replyTexts(id: string, items: Item[], collecting=false) {
   const ref = '受付番号 ' + reference(id)
   if (collecting) {
@@ -54,10 +68,9 @@ export function replyTexts(id: string, items: Item[], collecting=false) {
       '【買取スクエア】お見積もりを受け取りました。',
       total(items),
       '',
-      'お申し込みはまだ完了していません。',
-      '① 下の「内容を確認して申し込む」から、1時間以内にお申し込みください。',
-      '② スタッフが内容を確認し、承認後にこのLINEで発送先をお知らせします。',
-      '③ 発送先の案内が届いてから商品を発送し、追跡番号をご登録ください。',
+      'お申し込みには、下のボタンからお客様情報の確認が必要です（リンクは1時間有効）。',
+      'スタッフの承認後に、このLINEで発送先をご案内します。',
+      '案内が届いてから商品を発送し、追跡番号をご登録ください。',
     ].join('\n')]
   }
   const intro = '【買取スクエア】査定のご依頼を受け付けました。\n' + ref

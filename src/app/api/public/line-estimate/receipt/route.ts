@@ -12,6 +12,6 @@ export async function GET(req: Request) {
   if (!payload || !payload.id || !await available()) return unavailable()
   const { data } = await sessions().select('parsed_items,state').eq('tenant_id', quadra)
     .eq('id', payload.id).like('line_user_id','ks:%').gt('updated_at', since(48)).maybeSingle()
-  if (!data || ['ks_new','ks_draft'].includes(data.state)) return unavailable()
+  if (!data || ['ks_new','ks_draft','ks_repeat','ks_repeat_chiba'].includes(data.state)) return unavailable()
   return new Response(receiptText(payload.id, data.parsed_items), { headers })
 }
