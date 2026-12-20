@@ -7,6 +7,7 @@ import { CelebrationCover, CelebrationDetail, isCelebrationBundle } from './cele
 import { Header } from './header'
 import { Footer } from './footer'
 import { usePublicCatalog, type ProductItem } from './use-public-catalog'
+import { BulkEstimate } from './bulk-estimate'
 import { LineEstimate, type Estimate } from './line-estimate'
 import { departments, departmentOf, pickupSections, type Department } from '@/lib/square-picks'
 import { matchesProductSearch, splitProductCode } from '@/lib/product-display'
@@ -178,6 +179,8 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
             {cat !== 'all' && !tabs.some(c=>c.id === cat) && <option value={cat}>受付終了</option>}
           </select><ChevronDown className="pointer-events-none absolute top-3 right-2" size={15} />
         </label>
+        <BulkEstimate products={products} selected={selected} disabled={!restored||loading||failed||!products.length}
+          add={next=>{setSelected(next);setOpen(true)}} />
       </div>
       <nav aria-label="商品区分" className="mt-3 flex flex-wrap gap-x-4 border-b border-zinc-200 sm:gap-x-7">
         {sections.map(id => <button key={id} aria-pressed={id === section} onClick={()=>selectSection(id)}
