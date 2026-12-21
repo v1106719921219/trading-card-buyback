@@ -63,6 +63,6 @@ export function combineRows(rows: BulkRow[], products: ProductItem[], existing: 
     total += p.price*row.qty
     count += row.qty
   }
-  if (Object.keys(next).length>500) error = '見積は合計500種類までです。'
+  if (Object.keys(next).length>500) error = '一度に申し込めるのは500種類までです。'
   return {next,total,count,error}
 }

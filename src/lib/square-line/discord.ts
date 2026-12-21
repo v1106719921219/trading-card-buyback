@@ -75,7 +75,7 @@ export async function notifyPendingEstimate(id:string,uid:string,items:Item[],ch
       change ? (change.order?'🟠 **変更申請｜再承認待ち**':'🟠 **申込内容変更｜承認待ち**') : '🟠 **LINE査定｜承認待ち**',
       ...(change?.order?['注文番号　'+change.order]:[]),
       'LINE名　`' + name + '`',
-      '受付番号　**' + ref + '**',
+      '申込番号　**' + ref + '**',
       '商品　' + itemCount(items),
       '買取予定額　**' + yen(amount(items)) + '**',
       '[承認画面を開く](<' + approvals + '>)',

@@ -53,7 +53,7 @@ export type Office = { name:string; address:string; postal_code:string; phone:st
 export function shippingTexts(id:string, order:string, place:Branch, office:Office, items:Item[]) {
   const header = [
     '【買取スクエア】お申し込みを承認しました。',
-    '注文番号 ' + order + '　受付番号 ' + reference(id),
+    '注文番号 ' + order + '　申込番号 ' + reference(id),
     itemCount(items) + '　買取予定額 ' + yen(amount(items)),
     '最終金額は検品後に確定します。',
     '',

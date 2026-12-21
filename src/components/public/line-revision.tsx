@@ -91,7 +91,7 @@ export function RevisionPage({token}:{token:string}){
   }
   return <main className="mx-auto max-w-xl space-y-4 px-4 py-6">
     <h1 className="text-xl font-bold">買取スクエア　申込内容の変更</h1>
-    {data&&<p>受付番号 {data.ref}　{data.order}</p>}
+    {data&&<p>申込番号 {data.ref}　{data.order}</p>}
     {done?<div role="status" className="space-y-4 rounded-xl bg-emerald-50 p-5"><CheckCircle/>{done}</div>:data?
       <ItemEditor {...data} busy={busy} save={save} error={error} label={data.approved?'変更を申請する':'申込内容を変更する'} cancel={()=>setDone('変更せずに終了しました。LINEのトークにお戻りください。')}/>:
       <p role="status">{error||'申込内容を確認しています…'}</p>}

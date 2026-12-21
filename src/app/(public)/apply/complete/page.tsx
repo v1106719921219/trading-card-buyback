@@ -426,7 +426,7 @@ function CompleteContent() {
                 ))}
 
                 <div className="flex justify-between pt-2 border-t font-medium">
-                  <span>合計見積額</span>
+                  <span>買取予定額</span>
                   <span>¥{totalAmount.toLocaleString()}</span>
                 </div>
 

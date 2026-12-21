@@ -31,8 +31,11 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
   const mode:RepeatMode|undefined = data?.state==='ks_repeat' || data?.state==='ks_repeat_chiba' ? data.state : undefined
   const collecting=data?.state==='ks_new'||!!mode
   // Require the exact text the customer was shown, including any current Chiba consent.
-  const matchesDraft=(kind?:RepeatMode)=>text===requestText(m[1],data!.parsed_items,false,kind) ||
-    (!kind && text.includes('（全明細は受付後に返信）') && text===requestText(m[1],data!.parsed_items,true))
+  // Match pre-deployment QR messages without changing any item, consent or sender proof.
+  // Prepared messages below are compared verbatim against their encrypted snapshot.
+  const draftText=text.replace(/^査定申込\n見積番号 /,'査定申込\n申込番号 ')
+  const matchesDraft=(kind?:RepeatMode)=>draftText===requestText(m[1],data!.parsed_items,false,kind) ||
+    (!kind && text.includes('（全明細は受付後に返信）') && draftText===requestText(m[1],data!.parsed_items,true))
   if(!error&&data?.state==='ks_collect'&&contact(data.id,data.raw_text).push===event.source.userId&&
      (matchesDraft()||matchesDraft('ks_repeat')||matchesDraft('ks_repeat_chiba'))){
     await replyMessage(event.replyToken,lineMessages(data.id,replyTexts(data.id,data.parsed_items,true),{stage:'estimate'}))
@@ -52,7 +55,7 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
     ? text.replace('種類　概算合計 ','種類　買取予定額 ')==='査定申込\n見積番号 '+m[1]+'\n'+summary(data.parsed_items)
     : matchesDraft(mode))
   if(error||!data||!valid){
-    await sendTextMessage(event.replyToken,'この見積番号は受付済み、期限切れ、または内容が異なります。受付済みの方は再送せず、スタッフの案内をお待ちください。')
+    await sendTextMessage(event.replyToken,'この申込番号は受付済み、期限切れ、または内容が異なります。受付済みの方は再送せず、スタッフの案内をお待ちください。')
     return true
   }
   // Recheck approval and current prices at the actual send, not just when opening LIFF.
@@ -63,7 +66,7 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
     const confirmed=ready.repeat ? await repeatApplication(data.id,push,data.parsed_items,true) : ready.app
     if((!ready.repeat && (!cat || !remap(data.parsed_items,cat.products,false))) || !confirmed || confirmed.line!==ready.app.line ||
         (ready.repeat && JSON.stringify(confirmed.customer)!==JSON.stringify(ready.app.customer))) {
-      await sendTextMessage(event.replyToken,'価格・受付状況または登録情報が変わりました。お申し込みは受け付けていません。見積もりからやり直してください。')
+      await sendTextMessage(event.replyToken,'価格・受付状況または登録情報が変わりました。お申し込みは受け付けていません。商品一覧からもう一度お申し込みください。')
       return true
     }
     application={...confirmed,push,submitted:new Date().toISOString()}

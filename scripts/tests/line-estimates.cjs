@@ -148,7 +148,7 @@ async function mainTest(){
  inbox[0].state='ks_draft' // unexpired draft from the previous release
  const code=logic.reference(inbox[0].id)
  assert.equal(collisions,0)
- assert.match(text,/^査定申込\n見積番号 [A-F0-9]{8}\n/)
+ assert.match(text,/^査定申込\n申込番号 [A-F0-9]{8}\n/)
  assert(text.includes(code))
  assert.match(text,/60種類・計120点\n買取予定額 27,540円$/)
  assert(text.includes('全明細は申込画面で確認'))
@@ -268,7 +268,7 @@ async function mainTest(){
  const concurrent={...event,message:await small.json()}
  inbox.at(-1).state="ks_draft"
  const short=logic.reference(inbox.at(-1).id)
- assert(concurrent.message.text.includes('見積番号 '+short))
+ assert(concurrent.message.text.includes('申込番号 '+short))
  assert(!concurrent.message.text.includes('ほか'))
  const lines=['商品0 M1\n200円 × 2点 ＝ 400円','商品1 M1\n201円 × 2点 ＝ 402円','商品2 M1\n202円 × 2点 ＝ 404円']
  await handler.acceptEstimate({...event,message:{text:concurrent.message.text.replace('商品0','商品X')}},logic.quadra)
@@ -389,7 +389,7 @@ async function mainTest(){
    assert.match(summary,/3種類・計6点\n買取予定額 1,206円/)
    assert.match(summary,/下のボタン.*お客様情報.*1時間有効.*\n.*承認後.*発送先.*\n.*届いてから.*追跡番号/)
    assert.doesNotMatch(summary,/商品[0-9]|×|小計|https:/)
-   assert.equal(replyBatch[1].template.title,'受付番号 '+logic.reference(ticket.id))
+   assert.equal(replyBatch[1].template.title,'申込番号 '+logic.reference(ticket.id))
    const [url]=buttons(replyBatch,['📋 お客様情報を入力する',helpLabel])
    assert(!url.href.includes(customer))
    return {ticket,token:url.searchParams.get('ks_start')}
@@ -397,7 +397,7 @@ async function mainTest(){
  const oldDraft=await entry.POST(request.clone())
  assert.equal(oldDraft.status,200)
  const prior=inbox.at(-1)
- const oldText=details.requestText(logic.reference(prior.id),prior.parsed_items,true)
+ const oldText=details.requestText(logic.reference(prior.id),prior.parsed_items,true).replace('申込番号 ','見積番号 ')
  assert(oldText.includes('全明細は受付後に返信'))
  for(let n=0;n<2;n++){
    await handler.acceptEstimate({...event,message:{text:oldText}},logic.quadra)
@@ -596,7 +596,7 @@ async function mainTest(){
      assert(!message.text)
      return {row:inbox.at(-1),token:url.searchParams.get('ks_start')}
    }
-   assert(encodeURIComponent(message.text).length<=1350 && message.text.includes('見積番号'))
+   assert(encodeURIComponent(message.text).length<=1350 && message.text.includes('申込番号'))
    return {row:inbox.at(-1),message}
  }
  async function fallback(mode='repeat',sender=customer){
@@ -662,6 +662,15 @@ async function mainTest(){
    assert.equal(direct.row.state,'ks_pending')
    buttons(replyBatch,[editLabel,helpLabel])
    assert.equal(notices.length,n+1)
+   const previous=await issue('begin')
+   const oldPrepared=await beginLineIntake(previous.token,'valid')
+   const oldMessage=oldPrepared.lineText.replace('申込番号 ','見積番号 ')
+   const secrets=load('@/lib/signed-payload')
+   const frozen=load('@/lib/square-line/intake').prepared(previous.row.id,previous.row.raw_text)
+   previous.row.raw_text=secrets.encryptSecret(JSON.stringify({...frozen,text:oldMessage}),'prepare:'+previous.row.id)
+   await handler.acceptEstimate({...event,message:{text:oldMessage}},logic.quadra)
+   assert.equal(previous.row.state,'ks_pending')
+   assert(!JSON.stringify(replyBatch).includes('見積'))
    const edit=await issue('begin-review')
    assert.deepEqual(await beginLineIntake(edit.token,'valid'),{})
    console.log('PASS returning LIFF customer, explicit profile edit, sender binding and single submission')
@@ -781,6 +790,7 @@ async function mainTest(){
    assert((await submitLineIntake(first.token,input,logic.intakeConsent.individual)).error)
    kyc=true
    const prepared=await submitLineIntake(first.token,input,logic.intakeConsent.individual)
+   assert.match(prepared.lineText,/^査定申込\n申込番号 [A-F0-9]{8}\n/)
    assert(prepared.lineText?.includes('照合キー '))
    assert(encodeURIComponent(prepared.lineText).length<=1350)
    assert(!JSON.stringify([first.row.raw_text,prepared]).includes(input.customer.bank_account_number))

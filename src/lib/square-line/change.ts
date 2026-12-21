@@ -127,7 +127,7 @@ export async function resolveChange(id:string,version:string,approve:boolean,sta
     if(!data)return changed
   }else if(checked.status!=='申込'||!retry)return changed
   const msg=['【買取スクエア】'+(approve?'変更を承認しました。':'変更はお受けできませんでした。元の申込内容が有効です。'),
-    '注文番号 '+c.number+'　受付番号 '+reference(id),'発送先は先にご案内した'+branches[c.place].name+'です。',
+    '注文番号 '+c.number+'　申込番号 '+reference(id),'発送先は先にご案内した'+branches[c.place].name+'です。',
     ...(c.place==='chiba'?['必ずヤマト運輸で発送してください。']:[]),
     '内容に相違がある場合は発送前にこのトークでご相談ください。'].join('\n')
   const menu:Menu={stage:'approved',order:c.number,place:c.place,editUrl:c.editUrl}

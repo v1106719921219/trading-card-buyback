@@ -26,7 +26,7 @@ const total = (items: Item[]) => itemCount(items) + '\n買取予定額 ' + yen(a
 export type RepeatMode = 'ks_repeat' | 'ks_repeat_chiba'
 export function requestText(code: string, items: Item[], previous = false, repeat?: RepeatMode, proof = '') {
   const rows = detailRows(items)
-  const header = '査定申込\n見積番号 ' + code +
+  const header = '査定申込\n申込番号 ' + code +
     (proof ? '\n照合キー ' + proof : '') +
     (repeat ? '\n登録済みの場合は前回のお客様情報・振込先で申し込みます。' : '') +
     (repeat === 'ks_repeat_chiba' ? '\n別法人の千葉への申込情報・振込先・本人確認結果の共有に同意します。' : '')
@@ -45,7 +45,7 @@ export function requestText(code: string, items: Item[], previous = false, repea
 }
 
 export function receiptText(id: string, items: Item[]) {
-  return ['受付番号 ' + reference(id), ...detailRows(items), total(items)].join('\n\n')
+  return ['申込番号 ' + reference(id), ...detailRows(items), total(items)].join('\n\n')
 }
 
 export function receiptLink(id:string) {
@@ -63,10 +63,10 @@ export function repeatReceipt(items: Item[]) {
 }
 
 export function replyTexts(id: string, items: Item[], collecting=false) {
-  const ref = '受付番号 ' + reference(id)
+  const ref = '申込番号 ' + reference(id)
   if (collecting) {
     return [[
-      '【買取スクエア】お見積もりを受け取りました。',
+      '【買取スクエア】申込内容を受け取りました。',
       total(items),
       '',
       'お申し込みには、下のボタンからお客様情報の確認が必要です（リンクは1時間有効）。',
@@ -81,7 +81,7 @@ export function replyTexts(id: string, items: Item[], collecting=false) {
 }
 
 export function withDetails(id:string,items:Item[],intro:string,footer='') {
-  const ref='受付番号 '+reference(id)
+  const ref='申込番号 '+reference(id)
   const pages = [intro]
   for (const row of detailRows(items)) {
     if (pages.at(-1)!.length + row.length + 2 + footer.length > 4900) {

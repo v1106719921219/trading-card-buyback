@@ -14,7 +14,7 @@ export function lineMessages(id: string, pages: string[], menu?: Menu) {
   const messages = pages.map(text => ({ type: 'text' as const, text }))
   if (!menu) return messages
 
-  const title = 'order' in menu ? '注文番号 ' + menu.order : '受付番号 ' + reference(id)
+  const title = 'order' in menu ? '注文番号 ' + menu.order : '申込番号 ' + reference(id)
   const actions = []
   let text: string
   if (menu.stage === 'estimate') {

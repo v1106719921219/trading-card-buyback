@@ -74,7 +74,7 @@ export async function getEstimates(){
 export async function decideEstimate(id:string,place:EstimateDecision,version?:string):Promise<{success?:boolean;error?:string;discord?:boolean}>{
   const staff=await operator()
   if(!staff||typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||typeof place!=='string'||(!['close','reject','reject_silent'].includes(place)&&!Object.hasOwn(branches,place)))
-    return {error:'権限と受付番号をご確認ください。'}
+    return {error:'権限と申込番号をご確認ください。'}
   const base=()=>sessions().select('state,parsed_items,raw_text,updated_at').eq('tenant_id',quadra).like('line_user_id','ks:%').eq('id',id)
   const {data:row}=await base().gt('updated_at',since(23)).maybeSingle()
   if(version && row?.updated_at!==version)return {error:'申込が変更されました。最新の明細をご確認ください。'}

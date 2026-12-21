@@ -158,7 +158,7 @@ export async function sendConfirmationMessage(
   await replyMessage(replyToken, [
     {
       type: 'template',
-      altText: `買取見積: ${totalAmount.toLocaleString()}円\n${itemLines}\n\nこの内容で申込フォームに進みますか？`,
+      altText: `買取予定額　${totalAmount.toLocaleString()}円\n${itemLines}\n\nこの内容で申込フォームに進みますか？`,
       template: {
         type: 'confirm',
         text: summaryText,

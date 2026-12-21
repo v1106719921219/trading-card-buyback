@@ -77,7 +77,7 @@ export function LineEstimates(){
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-bold">LINE査定　{failed?'取得エラー':'承認待ち '+rows?.length+'件'}</h2>
       <div className="flex items-center gap-4 text-sm">
-        <a className="underline" href="/line-estimate" target="_blank" rel="noopener">お客様用の見積ページ</a>
+        <a className="underline" href="/line-estimate" target="_blank" rel="noopener">お客様用の申込ページ</a>
         <button className="rounded-lg border px-3 py-2" disabled={busy||!!pending} onClick={refresh}>一覧を更新</button>
       </div>
     </div>
@@ -90,7 +90,7 @@ export function LineEstimates(){
             <span className="shrink-0 text-xs font-medium">LINE名</span>
             <bdi className="min-w-0 font-bold wrap-anywhere">{r.lineName??'未取得'}</bdi>
           </span>
-          <b>受付 {reference(r.id)}</b>
+          <b>申込番号 {reference(r.id)}</b>
           <span className="text-xs">{r.change?'変更申請・再承認待ち':r.submitted?'申込済み・承認後に発送先を通知':'旧受付・承認後に申込リンクを通知'}</span>
           <span className="text-xs text-zinc-600">{new Date(r.time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})}</span>
         </div>
@@ -128,7 +128,7 @@ export function LineEstimates(){
           {rejecting.retryReject?'送信結果が不明です。先にLINEのトークをご確認ください。':'承認待ち一覧から外れます。申込リンクや発送先は送信しません。'}
         </DialogDescription>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-100 p-3 text-sm">
-          <div className="min-w-0"><div>受付 {reference(rejecting.id)}</div>
+          <div className="min-w-0"><div>申込番号 {reference(rejecting.id)}</div>
             <bdi className="font-bold wrap-anywhere">{rejecting.lineName??'LINE名未取得'}</bdi></div>
           <b>{yen(amount(rejecting.items))}</b>
         </div>

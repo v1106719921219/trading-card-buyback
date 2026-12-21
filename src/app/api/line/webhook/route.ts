@@ -1,9 +1,10 @@
 import { after } from 'next/server'
 import { NextRequest, NextResponse } from 'next/server'
+import { codePattern } from '@/lib/square-line/estimate'
 import { getTenant } from '@/lib/tenant'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { verifySignature, sendTextMessage, signLineUserId, verifyOrderToken } from '@/lib/line'
-import { getSession, upsertSession, clearSession } from '@/lib/line-session'
+import { getSession, clearSession } from '@/lib/line-session'
 import type { ParsedItem } from '@/lib/line-session'
 
 // LINEの仕様: Webhookは即座に200を返す必要がある
@@ -27,7 +28,16 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ status: 'ok' })
 }
 
-async function processEvents(events: any[], tenantId: string, tenantSlug: string) {
+type LineEvent = {
+  webhookEventId: string
+  mode: string
+  source: { type: string; userId: string }
+  replyToken: string
+}
+type TextEvent = LineEvent & { type: 'message'; message: { type: 'text'; text: string } }
+type PostbackEvent = LineEvent & { type: 'postback'; postback: { data: string } }
+
+async function processEvents(events: (TextEvent | PostbackEvent)[], tenantId: string, tenantSlug: string) {
   for (const event of events) {
     try {
       if (typeof event.webhookEventId !== 'string' || event.webhookEventId.length > 200) continue
@@ -44,7 +54,7 @@ async function processEvents(events: any[], tenantId: string, tenantSlug: string
   }
 }
 
-async function handleTextMessage(event: any, tenantId: string, tenantSlug: string) {
+async function handleTextMessage(event: TextEvent, tenantId: string, tenantSlug: string) {
   const lineUserId = event.source?.userId
   const userMessage: string = event.message.text ?? ''
 
@@ -68,7 +78,7 @@ async function handleTextMessage(event: any, tenantId: string, tenantSlug: strin
     return
   }
 
-  if (tenantSlug === 'quadra' && userMessage.startsWith('査定申込') && userMessage.includes('見積番号 ')) {
+  if (tenantSlug === 'quadra' && codePattern.test(userMessage.trim().replace(/\r\n/g,'\n'))) {
     const { acceptEstimate } = await import('@/lib/square-line/inbox')
     await acceptEstimate(event, tenantId)
     return
@@ -77,7 +87,7 @@ async function handleTextMessage(event: any, tenantId: string, tenantSlug: strin
   // それ以外のメッセージは手動運用のため自動応答しない（スタッフがチャットで対応）
 }
 
-async function handlePostback(event: any, tenantId: string, tenantSlug: string) {
+async function handlePostback(event: PostbackEvent, tenantId: string, tenantSlug: string) {
   const replyToken = event.replyToken
   const lineUserId = event.source?.userId
   const postbackData = event.postback?.data

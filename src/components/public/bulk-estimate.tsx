@@ -125,7 +125,7 @@ export function BulkEstimate({products,selected,add,disabled}:{
           <button className={primary} disabled={disabled||!!error||!count} onClick={()=>{
             if(error||disabled||!count)return
             reset();setInput('');setOpen(false);add(next)
-          }}>見積に追加して確認する</button>
+          }}>申込内容に追加する</button>
           <button className="text-sm underline" onClick={reset}>入力を修正する</button>
         </>}
       </DialogContent>

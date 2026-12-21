@@ -879,7 +879,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
   if (intake && intakeDone) return <main className="mx-auto max-w-lg px-5 py-10">
     <CheckCircle className="mb-4 h-10 w-10 text-emerald-700" />
     <h1 className="text-xl font-bold">お申し込みを受け付けました</h1>
-    <p className="mt-3 font-bold">受付番号 {intake.code}　承認待ち</p>
+    <p className="mt-3 font-bold">申込番号 {intake.code}　承認待ち</p>
     <p className="mt-3">この画面を閉じて、公式LINEの案内をお待ちください。再度のお申し込みは不要です。</p>
     <p className="mt-4 rounded-lg bg-orange-50 p-4 font-bold text-orange-900">発送先の案内が届くまで、商品を発送しないでください。</p>
   </main>
@@ -965,7 +965,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
         {intake && <div className="mx-auto mb-5 max-w-2xl rounded-lg border bg-white p-4">
           <button className="mb-3 w-full rounded-lg border border-orange-300 p-3 text-sm font-bold text-orange-900" disabled={loading}
             onClick={()=>{setEditingItems(true);window.scrollTo(0,0)}}>商品・数量を変更する</button>
-          <p className="font-bold">見積番号 {intake.code}　{cart.length}種類・計{cart.reduce((n,i)=>n+i.quantity,0)}点　{totalAmount.toLocaleString()}円</p>
+          <p className="font-bold">申込番号 {intake.code}　{cart.length}種類・計{cart.reduce((n,i)=>n+i.quantity,0)}点　{totalAmount.toLocaleString()}円</p>
           <p className="mt-1 text-sm">商品と数量は入力済みです。申込後、スタッフが承認したらLINEで発送先をご案内します。</p>
           {step===1&&<details className="mt-2 text-sm"><summary className="cursor-pointer font-bold">商品明細を見る</summary>
             {cart.map(i=><p key={i.product_id} className="mt-2 border-t pt-2">{i.product_name}<br/>{i.unit_price.toLocaleString()}円 × {i.quantity}点 ＝ {(i.unit_price*i.quantity).toLocaleString()}円</p>)}</details>}
@@ -1844,7 +1844,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
                   ))}
                   <Separator />
                   <div className="flex justify-between font-bold text-lg">
-                    <span>{intake ? "買取予定額" : "合計見積金額"}</span>
+                    <span>買取予定額</span>
                     <span>{totalAmount.toLocaleString()}円</span>
                   </div>
                   <p className="text-xs text-muted-foreground">

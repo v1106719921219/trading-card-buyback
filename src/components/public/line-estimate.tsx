@@ -36,7 +36,7 @@ function SubmitButtons({ busy, prepare }: {busy:boolean; prepare:(qr:boolean)=>v
   const [mobile] = useState(() => typeof navigator !== 'undefined' && /Android|iPhone|iPod|iPad/i.test(navigator.userAgent))
   const primary = 'flex items-center justify-center gap-2 rounded-lg bg-emerald-700 p-3 font-bold text-white hover:bg-emerald-800 disabled:opacity-50'
   const secondary = 'justify-self-center text-sm underline underline-offset-4 disabled:opacity-50'
-  if (busy) return <p role="status" className="text-center text-sm">見積番号を発行中…</p>
+  if (busy) return <p role="status" className="text-center text-sm">申込番号を発行中…</p>
   return <>
     <button className={primary} onClick={()=>prepare(!mobile)}>
       {mobile ? 'LINEで査定を申し込む' : <><QrCode size={20} aria-hidden />スマホで申し込む（QRコード表示）</>}
@@ -61,10 +61,10 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
       <DialogTitle>スマホのLINEで査定を申し込む</DialogTitle>
       <DialogDescription>{count}種類　買取予定額 {yen(total)}</DialogDescription>
     </DialogHeader>
-    {expired ? <p role="alert" className="text-center text-sm">QRコードの有効期限が切れました。見積に戻り、再度QRコードを表示してください。</p> : <>
+    {expired ? <p role="alert" className="text-center text-sm">QRコードの有効期限が切れました。申込内容に戻り、再度QRコードを表示してください。</p> : <>
       <div className="mx-auto rounded-xl border bg-white p-1">
         <QRCodeSVG value={draft.url} size={276} level="M" marginSize={4} role="img"
-          aria-label="買取スクエア公式LINEにこの見積を引き継ぐQRコード" className="h-auto max-w-[68vw]" />
+          aria-label="買取スクエア公式LINEに申込内容を引き継ぐQRコード" className="h-auto max-w-[68vw]" />
       </div>
       <div className="space-y-1 text-center text-sm">
         <p className="font-bold text-emerald-800">有効期限　{until}まで</p>
@@ -75,7 +75,7 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
         <p className="text-center text-xs text-zinc-600">登録済みの方は前回の情報で受け付けます。</p>
       )}
     </>}
-    <button className="rounded-lg border p-2 text-sm font-bold" onClick={back}>見積に戻る</button>
+    <button className="rounded-lg border p-2 text-sm font-bold" onClick={back}>申込内容に戻る</button>
   </>
 }
 
@@ -127,7 +127,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
         },
         body:cart,signal:controller.signal})
       if(!response.ok){
-        setError(response.status===409?'価格か受付状況が変わりました。価格表を更新してください。':'見積番号を発行できませんでした。少し待ってからお試しください。')
+        setError(response.status===409?'価格か受付状況が変わりました。価格表を更新してください。':'申込番号を発行できませんでした。少し待ってからお試しください。')
         return
       }
       const {url}=await response.json()
@@ -136,13 +136,13 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
       if(showQr)setQr({cart,url,expires,review})
       else window.location.assign(url)
     }catch{
-      if(!controller.signal.aborted)setError('見積を準備できませんでした。接続をご確認ください。')
+      if(!controller.signal.aborted)setError('申込画面を開けませんでした。接続をご確認ください。')
     }finally{request.current=null;setBusy(false)}
   }
   return <>
     <div className="fixed inset-x-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] z-30 mx-auto max-w-md sm:bottom-6">
       <button className="flex w-full items-center justify-between gap-2 rounded-xl bg-zinc-900 px-5 py-4 font-bold text-white shadow-lg" onClick={()=>toggle(true)}>
-        <span>査定内容を確認（{entries.length}種）</span>
+        <span>申込内容を確認（{entries.length}種）</span>
         <span aria-live="polite" className="text-orange-300">{blocked ? '要確認' : yen(total)}</span>
       </button>
     </div>
@@ -153,7 +153,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
           <DialogTitle>査定のお申し込み</DialogTitle>
           <DialogDescription>数量は数字をタップして変更できます。</DialogDescription>
         </DialogHeader>
-        {unavailable ? <p role="alert">価格の確認が必要です。見積もりを閉じて価格表を再読み込みしてください。</p> : <>
+        {unavailable ? <p role="alert">価格の確認が必要です。申込画面を閉じて価格表を再読み込みしてください。</p> : <>
           <ul className="divide-y">
             {entries.map(([id,row])=>{
               const p=available.get(id)

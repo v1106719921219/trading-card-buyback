@@ -21,7 +21,7 @@ import { signature } from '@/lib/square-line/revisions'
 import {lineMessages} from '@/lib/square-line/menu'
 import { requestText, withDetails, itemCount } from '@/lib/square-line/receipt'
 
-const expired={error:'この見積もりは手続き済みか、有効期限切れです。LINEのトークをご確認ください。'}
+const expired={error:'すでにお申し込み済みか、リンクの有効期限が切れています。LINEのトークをご確認ください。'}
 const draft=(id:string)=>sessions().select('state,parsed_items,raw_text').eq('tenant_id',quadra)
   .eq('id',id).like('line_user_id','ks:%').in('state',['ks_begin','ks_review','ks_ready'])
   .gt('created_at',since(1)).maybeSingle()
@@ -66,7 +66,7 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, con
   error?:string; lineText?:string; success?:boolean; order_number?:string; office_id?:string
 }> {
   const id = intakeId(token)
-  if (!id || !await available()) return {error:'リンクの有効期限が切れました。新しく見積もりを作成してください。'}
+  if (!id || !await available()) return {error:'リンクの有効期限が切れました。商品一覧からもう一度お申し込みください。'}
   if (!await limitPublicRequest('order-submit',5,600) || !await limitPublicRequest('order-create',30,3600))
     return {error:'申込回数が多いため、しばらくしてからお試しください。'}
   const lineToken = input?.line_id_token
@@ -87,13 +87,13 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, con
   const catalog=await publicPriceCatalog(db,quadra)
   if(!catalog||!Array.isArray(input.items))return {error:'受付状況をご確認ください。'}
   const items=edited===true?selection(input.items.map(i=>[i?.product_id,i?.quantity,i?.unit_price]),catalog.products):original
-  if(!items)return {error:'受付状況か単価が変わりました。見積を開き直してください。'}
+  if(!items)return {error:'受付状況か単価が変わりました。申込画面を開き直してください。'}
   // All monetary fields and quantities come from the stored estimate. Reject a stale UI.
   if (!Array.isArray(input.items) || input.items.length !== items.length || items.some((i,n)=>{
     const p=input.items[n]
     return !p || p.product_id!==i.id || p.quantity!==i.qty || p.unit_price!==i.price
-  })) return {error:'見積内容が一致しません。LINEのリンクを開き直してください。'}
-  if (!remap(items,catalog.products,false)) return {error:'価格または受付状況が変わりました。新しい見積もりをご確認ください。'}
+  })) return {error:'申込内容が一致しません。LINEのリンクを開き直してください。'}
+  if (!remap(items,catalog.products,false)) return {error:'価格または受付状況が変わりました。商品一覧で最新の買取価格をご確認ください。'}
   const kyc=await checkKycForApply(lineToken,customer.data.customer_name)
   if (kyc!=='verified' && kyc!=='submitted') return {error:'本人確認が必要です。書類の撮影または審査状況をご確認ください。'}
   const push=start ? await priorPush(verified.userId) : contact(id,row.raw_text).push
@@ -128,7 +128,7 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, con
   if(start) {
     const result=await prepare(id,row.state,items,app)
     if('lineText' in result && signature(original)!==signature(items))
-      await logChange(id,randomUUID(),original,items,'見積から変更',submitted)
+      await logChange(id,randomUUID(),original,items,'申込前に明細を変更',submitted)
     return result
   }
   // No access token, identity document, or unhashed profile in the staff list or URL.
@@ -136,8 +136,8 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, con
     raw_text:encryptSecret(JSON.stringify(app),'estimate:'+id)}).eq('id',id).eq('tenant_id',quadra)
     .eq('state','ks_collect').eq('raw_text',row.raw_text).gt('updated_at',since(1)).select('id').maybeSingle()
   if(!saved)return {error:'受付の状態が変わりました。LINEのトークをご確認ください。'}
-  if(signature(original)!==signature(items))await logChange(id,randomUUID(),original,items,'見積から変更',submitted)
-  const text=['【買取スクエア】お申し込みを受け付けました。','受付番号 '+reference(id),itemCount(items)+'　買取予定額 '+yen(amount(items)),
+  if(signature(original)!==signature(items))await logChange(id,randomUUID(),original,items,'申込前に明細を変更',submitted)
+  const text=['【買取スクエア】お申し込みを受け付けました。','申込番号 '+reference(id),itemCount(items)+'　買取予定額 '+yen(amount(items)),
     'スタッフの承認待ちです。買取はまだ確定していません。発送先の案内が届くまで発送はお待ちください。'].join('\n')
   const send=async()=>{
     const access=await getChannelAccessToken(AbortSignal.timeout(3500))

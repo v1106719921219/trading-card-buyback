@@ -144,12 +144,12 @@ export function SquareCatalog({ picker, initialSection = 'pickup', showPromoArt 
       </div> : <button type="button" className="min-h-10 w-full rounded-lg border text-sm font-bold" disabled={full} aria-label={p.name+'を明細に追加'} onClick={()=>change(1)}>{full?'500種類まで':'＋ 明細に追加'}</button>
     }
     const active = selected[p.id]
-    return <button type="button" aria-label={p.name + (active ? 'の見積数量を変更' : 'を見積に追加')}
+    return <button type="button" aria-label={p.name + (active ? 'の申込数量を変更' : 'を申し込みに追加')}
       disabled={!active && count >= 500}
       onClick={() => add(p)}
       className={'flex min-h-10 w-full items-center justify-center gap-1 rounded-lg border text-[13px] font-bold transition disabled:opacity-50 ' +
         (active ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-800 hover:border-orange-500 hover:text-orange-700')}>
-      {active ? <><Check size={16} />{active.qty}点　数量変更</> : count >= 500 ? '申込は500種類まで' : <><Plus size={16} />見積に追加</>}
+      {active ? <><Check size={16} />{active.qty}点　数量変更</> : count >= 500 ? '申込は500種類まで' : <><Plus size={16} />申し込みに追加</>}
     </button>
   }
   function renderGrid(items: ProductItem[]) {
@@ -178,7 +178,7 @@ export function SquareCatalog({ picker, initialSection = 'pickup', showPromoArt 
     {!picker && <Header />}
     <main className="mx-auto max-w-6xl px-4 pt-5 pb-12 sm:px-5 sm:pt-8">
       <h1 className="text-2xl font-black tracking-tight sm:text-3xl">{picker?'商品を追加する':'買取価格を探す'}<span className="text-orange-500">.</span></h1>
-      <p className="mt-2 text-sm leading-relaxed">{picker?'商品を選ぶと編集中の明細に反映されます。ここでは送信されません。':'商品を見積に追加し、数量を確認して公式LINEへお送りください。'}</p>
+      <p className="mt-2 text-sm leading-relaxed">{picker?'商品を選ぶと編集中の明細に反映されます。ここでは送信されません。':'商品を選び、数量を確認して公式LINEからお申し込みください。'}</p>
       <div className="mt-5 flex flex-wrap gap-2">
         <div className="relative min-w-48 flex-1">
           <Search size={18} className="absolute top-1/2 left-3 -translate-y-1/2 text-zinc-500" />
@@ -231,7 +231,7 @@ export function SquareCatalog({ picker, initialSection = 'pickup', showPromoArt 
         {renderGrid(results.slice(0,limit))}
         {limit < results.length && <button className="mx-auto mt-6 block rounded-xl border bg-white px-10 py-3 font-bold" onClick={() => setLimit(n=>n+pageSize)}>さらに表示（残り{results.length-limit}件）</button>}
       </>}
-      <p className="mt-7 text-xs leading-relaxed text-zinc-600">表示価格は見積もりの目安です。受付状況や商品の状態によって変わります。発送前に必ず申込状況をご確認ください。</p>
+      <p className="mt-7 text-xs leading-relaxed text-zinc-600">表示価格は買取予定額です。実際の買取金額は検品後に確定します。発送先の案内が届くまで、発送はお待ちください。</p>
     </main>
     <Dialog open={!!preview} onOpenChange={v=>{if (!v) setPreview(null)}}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">

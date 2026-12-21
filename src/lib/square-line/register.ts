@@ -14,7 +14,7 @@ const docs: Record<string,string> = {
   driving_license:'運転免許証', my_number_card:'マイナンバーカード',
   passport:'パスポート', residence_card:'在留カード', health_insurance:'保険証',
 }
-const conflict = {error:'既存の注文と照合できません。発送案内は保留です。注文管理で受付番号をご確認ください。'}
+const conflict = {error:'既存の注文と照合できません。発送案内は保留です。注文管理で申込番号をご確認ください。'}
 const uncertain = {error:'注文の登録状況を確認できません。発送案内は保留です。同じ拠点で再試行してください。'}
 type Line = {product_id:string; product_name:string; quantity:number; unit_price:number}
 function sameItems(items:Item[], lines:Line[], cross:boolean) {

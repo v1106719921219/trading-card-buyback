@@ -43,13 +43,13 @@ export function remap(items:Item[], products:Product[], cross:boolean) {
   return selection(mapped,products)
 }
 export const summary=(items:Item[])=>items.length+'種類　買取予定額 '+yen(amount(items))
-export const codePattern=/^査定申込\n見積番号 ([A-F0-9]{8}|[a-f0-9]{32})\n/
+export const codePattern=/^査定申込\n(?:申込|見積)番号 ([A-F0-9]{8}|[a-f0-9]{32})\n/
 export const reference=(id:string)=>id.slice(0,8).toUpperCase()
 
 export type EstimateDecision = Branch | 'close' | 'reject' | 'reject_silent'
 export const rejectionText = (id:string) => [
   '【買取スクエア】査定のご依頼について',
-  '受付番号 ' + reference(id),
+  '申込番号 ' + reference(id),
   '',
   'ご依頼いただきありがとうございます。申し訳ございませんが、今回は買取をお受けできません。',
   'この受付分の商品は発送しないでください。',
