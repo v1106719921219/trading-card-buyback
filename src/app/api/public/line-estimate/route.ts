@@ -1,3 +1,4 @@
+import {intakeLink} from '@/lib/square-line/intake'
 import {requestText} from '@/lib/square-line/receipt'
 import {randomUUID} from 'node:crypto'
 import {createAdminClient} from '@/lib/supabase/admin'
@@ -25,20 +26,21 @@ export async function POST(req:Request){
   // Old clients and customers opting to review their details keep the form flow.
   const mode = req.headers.get('x-square-intake')
   const repeat = mode === 'repeat' ? 'ks_repeat' : mode === 'repeat-chiba' ? 'ks_repeat_chiba' : undefined
+  const start=mode==='begin'||mode==='begin-review'
   let key=''
   for(let attempt=0;attempt<4;attempt++){
     const id=randomUUID()
     const code=reference(id)
-    const {error}=await sessions().insert({id,tenant_id:quadra,line_user_id:'ks:'+code,state:repeat ?? 'ks_new',parsed_items:items})
-    if(!error){key=code;break}
+    const {error}=await sessions().insert({id,tenant_id:quadra,line_user_id:'ks:'+code,state:start?(mode==='begin-review'?'ks_review':'ks_begin'):repeat ?? 'ks_new',parsed_items:items})
+    if(!error){key=start?intakeLink(id):code;break}
     if(error.code!=='23505')break
   }
   if(!key)return new Response(null,{status:503})
   await Promise.all([
-    sessions().delete().eq('tenant_id',quadra).in('state',['ks_draft','ks_new','ks_repeat','ks_repeat_chiba']).like('line_user_id','ks:%').lt('created_at',since(1)),
+    sessions().delete().eq('tenant_id',quadra).in('state',['ks_begin','ks_review','ks_ready','ks_draft','ks_new','ks_repeat','ks_repeat_chiba']).like('line_user_id','ks:%').lt('created_at',since(1)),
     sessions().delete().eq('tenant_id',quadra).like('line_user_id','ks:%')
       .in('state',['ks_receipt','ks_pending','ks_collect','ks_rejected','ks_rejected_notified','ks_closed','ks_sent_tokyo','ks_sent_yamaguchi','ks_sent_chiba'])
       .lt('updated_at',since(48)),
   ])
-  return Response.json({text:requestText(key,items,false,repeat)},{headers:{'Cache-Control':'no-store'}})
+  return Response.json(start?{url:key}:{text:requestText(key,items,false,repeat)},{headers:{'Cache-Control':'no-store'}})
 }

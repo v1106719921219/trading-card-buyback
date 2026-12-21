@@ -56,9 +56,17 @@ export function ProductPhoto({product, showPromoArt = true}: {product: ProductIt
 type Section = 'pickup' | 'all' | Department
 const sections = ['pickup', ...departments, 'all'] as const
 
-export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }: {initialSection?: Section; showPromoArt?: boolean}) {
+type Picker = {
+  prices: Map<string,number>
+  quantities: Map<string,number>
+  update: (id:string,quantity:number)=>void
+  close: ()=>void
+}
 
-  const { products, categories, preview, setPreview, failed, retry, loading } = usePublicCatalog()
+export function SquareCatalog({ picker, initialSection = 'pickup', showPromoArt = true }: {picker?:Picker; initialSection?: Section; showPromoArt?: boolean}) {
+
+  const { products: allProducts, categories, preview, setPreview, failed, retry, loading } = usePublicCatalog()
+  const products = picker ? allProducts.filter(p=>picker.prices.get(p.id)===p.price) : allProducts
   const [search, setSearch] = useState('')
   const [cat, setCat] = useState('all')
   const [section, setSection] = useState<Section>(initialSection)
@@ -69,6 +77,7 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
   const [open, setOpen] = useState(false)
   const count = Object.keys(selected).length
   useEffect(() => {
+    if(picker)return
     const frame = window.requestAnimationFrame(() => {
       try {
         const saved = JSON.parse(sessionStorage.getItem(storageKey) || '{}')
@@ -82,12 +91,12 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
       setRestored(true)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [])
+  }, [picker])
   useEffect(() => {
-    if (restored) {
+    if (!picker && restored) {
       try { sessionStorage.setItem(storageKey, JSON.stringify(selected)) } catch { /* Session only. */ }
     }
-  }, [restored, selected])
+  }, [restored, selected, picker])
 
   function update(id: string, qty: number) {
     const product = products.find(p => p.id === id)
@@ -124,6 +133,16 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
     else update(product.id, 1)
   }
   function addButton(p: ProductItem) {
+    if(picker){
+      const qty=picker.quantities.get(p.id)??0
+      const full=!qty && picker.quantities.size>=500
+      const change=(n:number)=>{picker.update(p.id,n);setPreview(null)}
+      return qty ? <div className="flex min-h-10 items-center justify-between rounded-lg bg-zinc-900 text-sm font-bold text-white">
+        <button type="button" className="h-10 w-10" aria-label={p.name+'を減らす'} onClick={()=>change(qty-1)}>−</button>
+        <span aria-live="polite">{qty}点</span>
+        <button type="button" className="h-10 w-10 disabled:opacity-40" aria-label={p.name+'を増やす'} disabled={qty>=p.max_quantity} onClick={()=>change(qty+1)}>＋</button>
+      </div> : <button type="button" className="min-h-10 w-full rounded-lg border text-sm font-bold" disabled={full} aria-label={p.name+'を明細に追加'} onClick={()=>change(1)}>{full?'500種類まで':'＋ 明細に追加'}</button>
+    }
     const active = selected[p.id]
     return <button type="button" aria-label={p.name + (active ? 'の見積数量を変更' : 'を見積に追加')}
       disabled={!active && count >= 500}
@@ -156,10 +175,10 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
         </div>
   }
   return <div className="min-h-screen bg-white text-zinc-900">
-    <Header />
+    {!picker && <Header />}
     <main className="mx-auto max-w-6xl px-4 pt-5 pb-12 sm:px-5 sm:pt-8">
-      <h1 className="text-2xl font-black tracking-tight sm:text-3xl">買取価格を探す<span className="text-orange-500">.</span></h1>
-      <p className="mt-2 text-sm leading-relaxed">商品を見積に追加し、数量を確認して公式LINEへお送りください。</p>
+      <h1 className="text-2xl font-black tracking-tight sm:text-3xl">{picker?'商品を追加する':'買取価格を探す'}<span className="text-orange-500">.</span></h1>
+      <p className="mt-2 text-sm leading-relaxed">{picker?'商品を選ぶと編集中の明細に反映されます。ここでは送信されません。':'商品を見積に追加し、数量を確認して公式LINEへお送りください。'}</p>
       <div className="mt-5 flex flex-wrap gap-2">
         <div className="relative min-w-48 flex-1">
           <Search size={18} className="absolute top-1/2 left-3 -translate-y-1/2 text-zinc-500" />
@@ -176,8 +195,8 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
             {cat !== 'all' && !tabs.some(c=>c.id === cat) && <option value={cat}>受付終了</option>}
           </select><ChevronDown className="pointer-events-none absolute top-3 right-2" size={15} />
         </label>
-        <BulkEstimate products={products} selected={selected} disabled={!restored||loading||failed||!products.length}
-          add={next=>{setSelected(next);setOpen(true)}} />
+        {!picker && <BulkEstimate products={products} selected={selected} disabled={!restored||loading||failed||!products.length}
+          add={next=>{setSelected(next);setOpen(true)}} />}
       </div>
       <nav aria-label="商品区分" className="mt-3 flex flex-wrap gap-x-4 border-b border-zinc-200 sm:gap-x-7">
         {sections.map(id => <button key={id} aria-pressed={id === section} onClick={()=>selectSection(id)}
@@ -227,7 +246,12 @@ export function SquareCatalog({ initialSection = 'pickup', showPromoArt = true }
         </>}
       </DialogContent>
     </Dialog>
+    {picker ? <div className="sticky bottom-0 z-10 border-t bg-white p-3">
+      <button type="button" className="mx-auto block w-full max-w-md rounded-xl bg-emerald-700 p-4 font-bold text-white" onClick={picker.close}>
+        明細に戻る（{picker.quantities.size}種類・計{Array.from(picker.quantities.values()).reduce((sum,n)=>sum+n,0)}点）
+      </button>
+    </div> : <>
     <LineEstimate selected={selected} products={products} update={update} open={open} setOpen={setOpen} unavailable={loading || failed} />
-    <div className={count ? 'pb-44 sm:pb-24' : 'pb-6 sm:pb-0'}><Footer /></div>
+    <div className={count ? 'pb-44 sm:pb-24' : 'pb-6 sm:pb-0'}><Footer /></div></>}
   </div>
 }

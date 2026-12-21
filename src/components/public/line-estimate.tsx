@@ -5,11 +5,10 @@ import { QRCodeSVG } from 'qrcode.react'
 import { Minus, Plus, QrCode, Trash2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type {ProductItem as QuoteProduct} from './use-public-catalog'
-import { OFFICIAL_LINE_BASIC_ID } from '@/lib/constants'
 
 
 export type Estimate = Record<string, { name: string; qty: number; price: number }>
-const sendGuide = 'LINEが開いたら、内容を変えずに「送信」を押してください。'
+const sendGuide = '初めての方や登録情報を確認できない方は、LINEでお客様情報を入力してください。トークで「送信」を押すと申込完了です。'
 const yen = (n: number) => n.toLocaleString('ja-JP') + '円'
 
 function Quantity({ qty, max, name, update }: {qty:number; max:number; name:string; update:(n:number)=>void}) {
@@ -124,16 +123,16 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
     try{
       const response=await fetch('/api/public/line-estimate',{method:'POST',headers:{
           'Content-Type':'application/json',
-          'X-Square-Intake':review?'review':'repeat-chiba',
+          'X-Square-Intake':review?'begin-review':'begin',
         },
         body:cart,signal:controller.signal})
       if(!response.ok){
         setError(response.status===409?'価格か受付状況が変わりました。価格表を更新してください。':'見積番号を発行できませんでした。少し待ってからお試しください。')
         return
       }
-      const {text}=await response.json()
+      const {url}=await response.json()
       if(controller.signal.aborted)return
-      const url='https://line.me/R/oaMessage/'+encodeURIComponent(OFFICIAL_LINE_BASIC_ID)+'/?'+encodeURIComponent(text)
+      if(typeof url!=='string'||!url.startsWith('https://liff.line.me/2011335597-TeRNC7Jm?'))throw Error()
       if(showQr)setQr({cart,url,expires,review})
       else window.location.assign(url)
     }catch{
@@ -177,7 +176,7 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
           {blocked ? <p role="alert">受付状況と数量をご確認ください。</p> : <>
             <p className="flex justify-between border-t pt-4 font-bold">買取予定額<span className="text-xl">{yen(total)}</span></p>
             <p className="text-sm leading-relaxed">
-              {review ? '送信後に申込画面が開けます。' : '登録済みの方は、前回のお客様情報・振込先で受け付けます。'}
+              {review ? 'LINEでお客様情報を入力・変更できます。' : '登録情報を確認できた方は、前回のお客様情報・振込先で受け付けます。'}
             </p>
             <button type="button" className="justify-self-start text-sm underline underline-offset-4" disabled={busy}
               aria-pressed={review} onClick={()=>setReview(!review)}>

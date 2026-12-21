@@ -31,7 +31,8 @@ import { Loader2, Minus, Plus, Sparkles, Trash2, ShoppingCart, User, CheckCircle
 import { Textarea } from '@/components/ui/textarea'
 import { Footer } from '@/components/public/footer'
 import { Header } from '@/components/public/header'
-import { submitLineIntake } from '@/actions/line-intake'
+import { OFFICIAL_LINE_BASIC_ID } from '@/lib/constants'
+import { beginLineIntake, submitLineIntake } from '@/actions/line-intake'
 import { createOrder } from '@/actions/orders'
 import { ItemEditor } from '@/components/public/line-revision'
 import type {Item} from '@/lib/square-line/estimate'
@@ -107,7 +108,7 @@ interface ApplyFormProps {
   priceLockedAt?: string | null
   priceLockExpired?: boolean
   showAll?: boolean
-  intake?: { token: string; code: string; before:Item[]; catalog:Item[] }
+  intake?: { start:boolean; token: string; code: string; before:Item[]; catalog:Item[] }
   arQualityEnabled?: boolean
   fromLine?: boolean
   initialCart?: CartItem[]
@@ -126,6 +127,13 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
   const [step, setStep] = useState(intake ? 1 : 0)
   const [editingItems,setEditingItems]=useState(false)
   const [editedItems,setEditedItems]=useState<Item[]|null>(null)
+  const [chatUrl,setChatUrl]=useState('')
+  const [startError,setStartError]=useState('')
+  function openChat(text:string){
+    const url='https://line.me/R/oaMessage/'+encodeURIComponent(OFFICIAL_LINE_BASIC_ID)+'/?'+encodeURIComponent(text)
+    setChatUrl(url)
+    window.location.assign(url)
+  }
   const [intakeDone, setIntakeDone] = useState(false)
   const [prefillReady, setPrefillReady] = useState(!intake)
   const [loading, setLoading] = useState(false)
@@ -596,7 +604,9 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
   const [liff, setLiff] = useState<LiffState | null>(null)
   const [linePrefilled, setLinePrefilled] = useState(false)
   useEffect(() => {
+    let live=true
     initLiff().then(async (state) => {
+      if(!live)return
       setLiff(state)
       // idTokenのsub（LINE本人ID）を取り出し、一時保存を本人単位にするためのキーにする
       if (state.idToken) {
@@ -608,6 +618,12 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
       }
       // LINE連携済み＋eKYC済みの本人なら、過去情報を安全に自動入力
       if (state.inLiff && state.idToken) {
+        if(intake?.start){
+          const result=await beginLineIntake(intake.token,state.idToken).catch(()=>({error:'登録情報を確認できませんでした。',lineText:undefined}))
+          if(!live)return
+          if(result.error){setStartError(result.error);return}
+          if(result.lineText){openChat(result.lineText);return}
+        }
         const data = await getLinePrefillByIdToken(state.idToken).catch(()=>null)
         if (data) {
           fillCustomerFields(data)
@@ -616,18 +632,9 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
       }
       setPrefillReady(true)
     })
+    return ()=>{live=false}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  // A returning individual can still go back to edit any of the prefilled fields.
-  const intakePrefillChecked = useRef(false)
-  useEffect(() => {
-    if (!intake || !prefillReady || intakePrefillChecked.current) return
-    intakePrefillChecked.current = true
-    if (linePrefilled && applicantType === 'individual' && step === 1 && canProceed()) setStep(2)
-    // Only on initial profile resolution. Never jump ahead while editing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [intake, prefillReady, linePrefilled])
 
   // 申込前の本人確認（eKYC）: 本人確認は全てeKYCで撮影必須。承認済みの人は自動スキップ
   const [ekycRollout, setEkycRollout] = useState(false)
@@ -662,11 +669,12 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
   // 本人確認方法はフォームでは選ばせず、撮影(eKYC)の中で選ぶ。展開フラグONなら常にeKYC必須
   const needsKyc = !!intake || ekycRollout
   const [deferKyc, setDeferKyc] = useState(false)
-  const kycDone = kycStatus === 'verified' || kycStatus === 'submitted'
+  const kycDone = (kycStatus === 'verified' || kycStatus === 'submitted') && (!intake || kycName===customerName)
+  const intakeReady=!!(intake && prefillReady && canProceed())
 
   const recapturePromptedName = useRef<string | null>(null)
   useEffect(() => {
-    if (step !== 2 || !needsKyc || showKycDialog) return
+    if ((step !== 2 && !intakeReady) || !needsKyc || showKycDialog) return
     if (kycName && kycName !== customerName) {
       setKycStatus('none')
       setKycRequestId(null)
@@ -716,9 +724,9 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
       window.removeEventListener('focus', onVisible)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [step, needsKyc, liff?.idToken, customerName, showKycDialog, kycRequestId, kycName])
+  }, [step, intakeReady, needsKyc, liff?.idToken, customerName, showKycDialog, kycRequestId, kycName])
 
-  const confirmationLabel = intake ? '同意して申し込む' : '申込を確定する'
+  const confirmationLabel = intake?.start ? '同意してLINEを開く' : intake ? '同意して申し込む' : '申込を確定する'
   async function handleSubmit(consent: IntakeConsent | false) {
     if (submittingRef.current) return
     submittingRef.current = true
@@ -758,7 +766,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
         }
       }
 
-      const register: (data:Parameters<typeof createOrder>[0])=>Promise<{error?:string; order_number?:string; office_id?:string}> =
+      const register: (data:Parameters<typeof createOrder>[0])=>Promise<{error?:string; lineText?:string; order_number?:string; office_id?:string}> =
         intake ? data=>submitLineIntake(intake.token,data,consent,!!editedItems) : createOrder
       const result = await register({
         quote_token: quoteToken,
@@ -815,6 +823,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
       }
 
       if (intake) {
+        if(result.lineText){openChat(result.lineText);return}
         setIntakeDone(true)
         window.scrollTo(0,0)
         return
@@ -849,6 +858,15 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
     }
   }
 
+  if(intake && chatUrl)return <main className="mx-auto max-w-lg space-y-4 p-6">
+    <h1 className="text-xl font-bold">LINEで送信してください</h1>
+    <p>トークに入力された内容を変えずに「送信」を押すと、お申し込みが完了します。スタッフの承認後に発送先をお知らせします。</p>
+    <a href={chatUrl} className="block rounded-lg bg-emerald-700 p-3 text-center font-bold text-white">公式LINEを開く</a>
+  </main>
+  if(intake && startError)return <main className="mx-auto max-w-lg space-y-4 p-6">
+    <p role="alert">{startError}</p>
+    <button className="underline" onClick={()=>window.location.reload()}>再読み込み</button>
+  </main>
   if(intake && editingItems)return <main className="mx-auto max-w-xl p-4">
     <ItemEditor before={editedItems??intake.before} catalog={intake.catalog} busy={false} label="この明細で申込画面に戻る"
       cancel={()=>setEditingItems(false)} save={next=>{
@@ -866,7 +884,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
     <p className="mt-4 rounded-lg bg-orange-50 p-4 font-bold text-orange-900">発送先の案内が届くまで、商品を発送しないでください。</p>
   </main>
   if (intake && !prefillReady) return <main className="p-6 text-center" role="status">LINEの登録情報を確認しています…</main>
-  if (intake && !liff?.idToken) return <main className="mx-auto max-w-lg p-6">本人確認のため、公式LINEに届いたリンクをスマートフォンのLINEアプリで開いてください。</main>
+  if (intake && !liff?.idToken) return <main className="mx-auto max-w-lg p-6">スマートフォンのLINEアプリで開いてください。<a className="block py-3 font-bold underline" href={'https://liff.line.me/2011335597-TeRNC7Jm?from=line&ks_start='+encodeURIComponent(intake.token)}>LINEで開く</a></main>
   return (
     <div className="min-h-screen bg-muted/50">
       <Header />
@@ -874,8 +892,8 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
       {/* Steps indicator */}
       <div className="max-w-4xl mx-auto px-4 py-6">
         <div className="flex items-center justify-center gap-2 sm:gap-4 mb-4">
-          {STEPS.map((s0, i) => {
-            const s = intake && i === 0 ? {...s0,label:'見積済み'} : walkIn && i === 0 ? { ...s0, label: '持ち込み先' } : s0
+          {!intake && STEPS.map((s0, i) => {
+            const s = walkIn && i === 0 ? { ...s0, label: '持ち込み先' } : s0
             const Icon = s.icon
             return (
               <div key={i} className="flex items-center gap-2">
@@ -947,14 +965,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
         {intake && <div className="mx-auto mb-5 max-w-2xl rounded-lg border bg-white p-4">
           <button className="mb-3 w-full rounded-lg border border-orange-300 p-3 text-sm font-bold text-orange-900" disabled={loading}
             onClick={()=>{setEditingItems(true);window.scrollTo(0,0)}}>商品・数量を変更する</button>
-          <p className="font-bold">受付 {intake.code}　{cart.length}種類・計{cart.reduce((n,i)=>n+i.quantity,0)}点　{totalAmount.toLocaleString()}円</p>
-          {step===2 && linePrefilled && <div className="mt-2 text-sm">
-            <p>前回のお客様情報と振込先を読み込みました。</p>
-            <button type="button" className="mt-2 font-medium underline underline-offset-4" disabled={loading}
-              onClick={()=>{setStep(1);window.scrollTo(0,0)}}>
-              {corporateEnabled ? '個人・法人の切り替え、登録情報の変更' : '登録情報の変更'}
-            </button>
-          </div>}
+          <p className="font-bold">見積番号 {intake.code}　{cart.length}種類・計{cart.reduce((n,i)=>n+i.quantity,0)}点　{totalAmount.toLocaleString()}円</p>
           <p className="mt-1 text-sm">商品と数量は入力済みです。申込後、スタッフが承認したらLINEで発送先をご案内します。</p>
           {step===1&&<details className="mt-2 text-sm"><summary className="cursor-pointer font-bold">商品明細を見る</summary>
             {cart.map(i=><p key={i.product_id} className="mt-2 border-t pt-2">{i.product_name}<br/>{i.unit_price.toLocaleString()}円 × {i.quantity}点 ＝ {(i.unit_price*i.quantity).toLocaleString()}円</p>)}</details>}
@@ -1803,12 +1814,13 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
         )}
 
         {/* Step 3: Confirmation */}
-        {step === 2 && (
+        {(step === 2 || !!intake) && (
           <Card className="max-w-2xl mx-auto">
-            <CardHeader>
+            {!intake && <CardHeader>
               <CardTitle>申込内容の確認</CardTitle>
-            </CardHeader>
+            </CardHeader>}
             <CardContent className="space-y-6">
+              {!intake && <>
               <div>
                 <h3 className="font-medium mb-3">買取商品</h3>
                 {walkIn ? (
@@ -1956,12 +1968,13 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
                 </dl>
               </div>
 
+              </>}
               {needsKyc && (
                 <>
-                  <Separator />
+                  {!intake && <Separator />}
                   <div>
                     <h3 className="font-medium mb-3">本人確認</h3>
-                    {kycStatus === 'checking' ? (
+                    {intake && !intakeReady ? <p className="text-sm text-muted-foreground">上のお客様情報と振込先をすべて入力すると、本人確認に進めます。</p> : kycStatus === 'checking' ? (
                       <p className="text-sm text-muted-foreground">確認状況を照会しています...</p>
                     ) : kycStatus === 'verified' ? (
                       <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
@@ -2005,18 +2018,21 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           </div>
         )}
 
-        {intake && step === 2 && <div className="mx-auto mt-5 max-w-2xl"><LineIntakeTerms corporate={isCorporate} /></div>}
+        {intake && <div className="mx-auto mt-5 max-w-2xl space-y-3">
+          <LineIntakeTerms corporate={isCorporate} viaLine={intake.start} />
+          {intake.start && <p className="text-sm">トークで「送信」を押すと申込完了です。承認後、LINEで発送先をご案内します。</p>}
+        </div>}
         {/* Navigation */}
         <div className="flex justify-between mt-8 max-w-2xl mx-auto">
-          <Button
+          {!intake && <Button
             variant="outline"
             onClick={() => setStep(step - 1)}
-            disabled={loading || step === 0 || (!!intake && step===1)}
+            disabled={loading || step === 0}
           >
             <ArrowLeft className="h-4 w-4 mr-1" />
             戻る
-          </Button>
-          {step < 2 ? (
+          </Button>}
+          {!intake && step < 2 ? (
             <Button
               onClick={() => {setStep(step + 1);if(intake)window.scrollTo(0,0)}}
               disabled={!canProceed()}
@@ -2028,16 +2044,16 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           ) : (
             <Button
               onClick={()=>handleSubmit(intake ? intakeConsent[isCorporate ? 'corporate' : 'individual'] : false)}
-              disabled={loading || (needsKyc && !kycDone && !deferKyc) || (needsRegistryUpload && registryFiles.length === 0) || (!customerNotInvoiceIssuer && !invoiceNumberValid)}
+              disabled={loading || (!!intake && !intakeReady) || (needsKyc && !kycDone && !deferKyc) || (needsRegistryUpload && registryFiles.length === 0) || (!customerNotInvoiceIssuer && !invoiceNumberValid)}
               size="lg"
-              className="text-base px-3 sm:px-8"
+              className={intake?"w-full bg-emerald-700 py-6 text-base hover:bg-emerald-800":"text-base px-3 sm:px-8"}
             >
               {loading ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                   送信中...
                 </>
-              ) : deferKyc && !kycDone ? (
+              ) : intake && !intakeReady ? '必要な情報を入力してください' : deferKyc && !kycDone ? (
                 '本人確認待ちで仮受付する'
               ) : needsKyc && !kycDone ? (
                 '本人確認の撮影後に確定できます'

@@ -1,7 +1,8 @@
 'use client'
 
 import {useEffect,useState} from 'react'
-import {Minus, Plus, Trash2, Search, CheckCircle} from 'lucide-react'
+import {Minus, Plus, Trash2, CheckCircle} from 'lucide-react'
+import dynamic from 'next/dynamic'
 import {initLiff} from '@/lib/liff-client'
 import {amount, yen, type Item} from '@/lib/square-line/estimate'
 import {differences, quantities, revise, signature} from '@/lib/square-line/revisions'
@@ -9,14 +10,13 @@ import {loadRevision,submitRevision} from '@/actions/line-revision'
 
 type Data=Exclude<Awaited<ReturnType<typeof loadRevision>>,{error:string}>
 const title=(i:Item)=>[i.name,i.set,i.model].filter(Boolean).join(' ')
-const clean=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[\s　]+/g,'')
+const AddProducts=dynamic(()=>import('./square-catalog').then(m=>m.SquareCatalog),{loading:()=> <p role="status">商品一覧を開いています…</p>})
 export function ItemEditor({before,catalog,approved=false,save,cancel,busy,error,label}:{
   before:Item[];catalog:Item[];approved?:boolean;save:(items:Item[])=>void;cancel:()=>void;busy:boolean;error?:string;label:string
 }){
   const [rows,setRows]=useState(()=>quantities(before))
-  const [search,setSearch]=useState('')
+  const [picking,setPicking]=useState(false)
   const [confirm,setConfirm]=useState(false)
-  const [limit,setLimit]=useState(10)
   const source=new Map(before.map(i=>[i.id,i]))
   const live=new Map(catalog.map(i=>[i.id,i]))
   const update=(id:string,n:number)=>{
@@ -28,20 +28,13 @@ export function ItemEditor({before,catalog,approved=false,save,cancel,busy,error
   }
   const items=revise(before,catalog,Array.from(rows),approved)
   const changes=items?differences(before,items):[]
-  const choices=catalog.filter(i=>!rows.has(i.id)&&clean(title(i)+i.sub).includes(clean(search)))
+  if(picking)return <AddProducts picker={{quantities:rows,prices:new Map(catalog.map(i=>[i.id,i.price])),update,
+    close:()=>{setPicking(false);window.scrollTo(0,0)}}}/>
   return <section className="space-y-4 rounded-xl border bg-white p-4 text-sm text-zinc-900">
     <h2 className="text-lg font-bold">{confirm?'変更内容の確認':'商品・数量を変更'}</h2>
     <p className="text-zinc-600">{approved?'承認済みの分は元の単価を維持し、追加分には現在の単価を適用します。再承認までは発送をお待ちください。':'変更時は現在の受付状況と単価で再計算します。'}</p>
-    {!confirm&&<div className="space-y-2">
-      <label className="flex items-center gap-2 rounded-lg border px-3"><Search size={18}/><input className="min-w-0 flex-1 py-3 text-base" type="search" placeholder="追加したい商品名・型番" aria-label="追加したい商品名・型番" value={search} onChange={e=>{setSearch(e.target.value);setLimit(10)}}/></label>
-      <details open={!!search}><summary className="cursor-pointer py-2 font-bold">追加できる商品（{choices.length}件）</summary>
-        <div className="max-h-64 overflow-auto">
-          {choices.slice(0,limit).map(i=><button className="flex w-full items-center justify-between gap-3 border-b py-3 text-left" disabled={rows.size>=500} key={i.id} onClick={()=>{update(i.id,1);setSearch('')}}>
-            <span><small>{i.sub}</small><br/>{title(i)}　{yen(i.price)}</span><b className="shrink-0 text-orange-800">＋ 追加</b></button>)}
-          {choices.length>limit&&<button className="w-full p-2 underline" onClick={()=>setLimit(limit+20)}>さらに表示</button>}
-        </div>
-      </details>
-    </div>}
+    {!confirm&&<button type="button" disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-lg border border-orange-300 py-3 font-bold text-orange-900"
+      onClick={()=>{setPicking(true);window.scrollTo(0,0)}}><Plus size={17}/>写真付きの商品一覧から追加</button>}
     {!rows.size&&<p role="alert">商品を1点以上選択してください。すべて取り消す場合は公式LINEにご相談ください。</p>}
     {confirm&&<div className="rounded-lg bg-orange-50 p-3 text-orange-950">{changes.map((s,n)=><p key={n} className="py-1">{s}</p>)}</div>}
     <div className="divide-y">{Array.from(rows).map(([id,qty])=>{

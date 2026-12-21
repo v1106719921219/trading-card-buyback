@@ -15,6 +15,12 @@ export type Application = {
   submitted: string
   editUrl?: string
 }
+// Prepared profiles are never readable by the staff queue or by the public QR link.
+export type Prepared = {app:Application; text:string; repeat:boolean}
+export function prepared(id:string,raw:string):Prepared {
+  return JSON.parse(decryptSecret(raw,'prepare:'+id))
+}
+
 export function contact(id: string, raw: string) {
   const decoded = decryptSecret(raw, 'estimate:' + id)
   const valid = /^U[0-9a-f]{32}$/i

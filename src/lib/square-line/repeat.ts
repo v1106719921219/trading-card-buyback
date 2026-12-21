@@ -83,3 +83,27 @@ export async function repeatApplication(id: string, push: string, items: Item[],
     return null
   }
 }
+
+// Resolve the Messaging API identity from LIFF, never from the public quote.
+export async function priorPush(line:string) {
+  const peer=createChibaAdminClient()
+  if(!peer)throw Error('Cannot verify prior LINE binding')
+  const sites=[{db:createAdminClient(),tenant:quadra},{db:peer,tenant:chiba}]
+  const answers=await Promise.all(sites.map(({db,tenant})=>db.from('orders')
+    .select('line_push_user_id').eq('tenant_id',tenant).eq('line_user_id',line)
+    .not('line_push_user_id','is',null).order('created_at',{ascending:false}).limit(1).maybeSingle()))
+  if(answers.some(r=>r.error))throw Error('Cannot resolve LINE binding')
+  return answers.find(r=>r.data)?.data?.line_push_user_id || ''
+}
+
+export async function compatiblePair(line:string,push:string) {
+  const peer=createChibaAdminClient()
+  if(!peer)return false
+  const sites=[{db:createAdminClient(),tenant:quadra},{db:peer,tenant:chiba}]
+  const checks=await Promise.all(sites.flatMap(({db,tenant})=>{
+    const base=()=>db.from('orders').select('id').eq('tenant_id',tenant)
+    return [base().eq('line_user_id',line).neq('line_push_user_id',push).limit(1),
+      base().eq('line_push_user_id',push).neq('line_user_id',line).limit(1)]
+  }))
+  return checks.every(r=>!r.error&&r.data?.length===0)
+}

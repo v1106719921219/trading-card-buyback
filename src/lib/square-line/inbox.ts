@@ -1,11 +1,11 @@
 import {lineMessages} from './menu'
-import {contact} from './intake'
+import {contact,prepared} from './intake'
 import {encryptSecret} from '@/lib/signed-payload'
 import 'server-only'
 import {createAdminClient,createChibaAdminClient} from '@/lib/supabase/admin'
 import {publicPriceCatalog} from '@/lib/public-price-catalog'
 import {requestText,replyTexts,repeatReceipt,type RepeatMode} from './receipt'
-import {repeatApplication} from './repeat'
+import {compatiblePair,repeatApplication} from './repeat'
 import {replyMessage,sendTextMessage} from '@/lib/line'
 import {notifyPendingEstimate} from './discord'
 import {getTenant} from '@/lib/tenant'
@@ -38,16 +38,36 @@ export async function acceptEstimate(event:{source:{type:string;userId:string};m
     await replyMessage(event.replyToken,lineMessages(data.id,replyTexts(data.id,data.parsed_items,true),{stage:'estimate'}))
     return true
   }
-  const valid=data && (collecting||data.state==='ks_draft') && (legacy
+  const push=event.source.userId
+  const ready=!error&&data?.state==='ks_ready'?prepared(data.id,data.raw_text):null
+  if(ready) {
+    const {app}=ready
+    if(text!==ready.text || (app.push && app.push!==push) || !await available() ||
+       (!ready.repeat && !await compatiblePair(app.line,push))) {
+      await sendTextMessage(event.replyToken,'申込内容またはLINEアカウントが一致しません。お申し込み時のLINEから、内容を変更せずに送信してください。')
+      return true
+    }
+  }
+  const valid=ready || data && (collecting||data.state==='ks_draft') && (legacy
     ? text.replace('種類　概算合計 ','種類　買取予定額 ')==='査定申込\n見積番号 '+m[1]+'\n'+summary(data.parsed_items)
     : matchesDraft(mode))
   if(error||!data||!valid){
     await sendTextMessage(event.replyToken,'この見積番号は受付済み、期限切れ、または内容が異なります。受付済みの方は再送せず、スタッフの案内をお待ちください。')
     return true
   }
-  const push=event.source.userId
-  const application=mode && !legacy && await available()
+  // Recheck approval and current prices at the actual send, not just when opening LIFF.
+  let application=mode && !legacy && await available()
     ? await repeatApplication(data.id,push,data.parsed_items,mode==='ks_repeat_chiba') : null
+  if(ready) {
+    const cat=ready.repeat?null:await publicPriceCatalog(createAdminClient(),quadra)
+    const confirmed=ready.repeat ? await repeatApplication(data.id,push,data.parsed_items,true) : ready.app
+    if((!ready.repeat && (!cat || !remap(data.parsed_items,cat.products,false))) || !confirmed || confirmed.line!==ready.app.line ||
+        (ready.repeat && JSON.stringify(confirmed.customer)!==JSON.stringify(ready.app.customer))) {
+      await sendTextMessage(event.replyToken,'価格・受付状況または登録情報が変わりました。お申し込みは受け付けていません。見積もりからやり直してください。')
+      return true
+    }
+    application={...confirmed,push,submitted:new Date().toISOString()}
+  }
   const needsForm=collecting&&!application
   // Commit the complete encrypted application in the same update that claims the draft.
   const {data:locked}=await sessions().update({

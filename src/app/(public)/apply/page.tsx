@@ -251,7 +251,7 @@ export default async function ApplyPage({
     }
   }
 
-  let intake: {token:string; code:string; before:Item[]; catalog:Item[]} | undefined
+  let intake: {start:boolean;token:string; code:string; before:Item[]; catalog:Item[]} | undefined
   if (params.ks_start !== undefined) {
     const { intakeId } = await import('@/lib/square-line/intake')
     const { available, sessions, since } = await import('@/lib/square-line/inbox')
@@ -264,13 +264,13 @@ export default async function ApplyPage({
     }
     const { data: row } = await sessions().select('parsed_items,state').eq('tenant_id',tenantId)
       .eq('id',id).like('line_user_id','ks:%').gt('updated_at',since(1)).maybeSingle()
-    if (!row || row.state!=='ks_collect') return <main className="mx-auto max-w-lg p-6">受付 {reference(id)} は手続き済み、または期限切れです。再度申し込まず、公式LINEの案内をご確認ください。</main>
+    if (!row || !['ks_collect','ks_begin','ks_review','ks_ready'].includes(row.state)) return <main className="mx-auto max-w-lg p-6">受付 {reference(id)} は手続き済み、または期限切れです。再度申し込まず、公式LINEの案内をご確認ください。</main>
     const {catalogFor}=await import('@/lib/square-line/change')
     const catalog=await catalogFor()
     for (const item of row.parsed_items) {
       initialCart.push({product_id:item.id,product_name:item.name,unit_price:item.price,quantity:item.qty,category_name:item.sub||item.category})
     }
-    intake={token,code:reference(id),before:row.parsed_items,catalog}
+    intake={start:row.state!=='ks_collect',token,code:reference(id),before:row.parsed_items,catalog}
   }
 
   // This is only a cart shortcut. Identity, eKYC, pricing and order creation use the existing flow.

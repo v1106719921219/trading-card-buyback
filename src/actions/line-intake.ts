@@ -1,6 +1,6 @@
 'use server'
 
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { verifyLineIdToken } from '@/lib/line-verify'
 import { getChannelAccessToken } from '@/lib/line'
@@ -9,7 +9,8 @@ import { limitPublicRequest } from '@/lib/shared-rate-limit'
 import { customerInfoSchema, corporateInfoSchema, type CreateOrderInput } from '@/lib/validators/order'
 import { hasCorporateAccess, sameCorporate, findApprovedCorporateRegistration } from '@/lib/corporate'
 import { publicPriceCatalog } from '@/lib/public-price-catalog'
-import { contact, intakeId, editLink, type Application } from '@/lib/square-line/intake'
+import { priorPush, repeatApplication, compatiblePair } from "@/lib/square-line/repeat"
+import { contact, prepared, intakeId, editLink, type Application } from '@/lib/square-line/intake'
 import { available, sessions, since } from '@/lib/square-line/inbox'
 import { registrySnapshot } from '@/lib/square-line/chiba-registry'
 import { intakeConsent, type IntakeConsent, amount, quadra, reference, remap, selection, yen, type Item } from '@/lib/square-line/estimate'
@@ -18,10 +19,51 @@ import { checkKycForApply } from '@/actions/kyc'
 import { logChange } from '@/lib/square-line/change'
 import { signature } from '@/lib/square-line/revisions'
 import {lineMessages} from '@/lib/square-line/menu'
-import { withDetails, itemCount } from '@/lib/square-line/receipt'
+import { requestText, withDetails, itemCount } from '@/lib/square-line/receipt'
+
+const expired={error:'この見積もりは手続き済みか、有効期限切れです。LINEのトークをご確認ください。'}
+const draft=(id:string)=>sessions().select('state,parsed_items,raw_text').eq('tenant_id',quadra)
+  .eq('id',id).like('line_user_id','ks:%').in('state',['ks_begin','ks_review','ks_ready'])
+  .gt('created_at',since(1)).maybeSingle()
+
+// Only the authenticated LIFF user can resume. The public QR never contains
+// the sender challenge, the application, a LINE identity or an edit link.
+function resume(id:string,raw:string,line:string){
+  const saved=prepared(id,raw)
+  return saved.app.line===line ? {lineText:saved.text} : expired
+}
+async function prepare(id:string,state:string,items:Item[],app:Application,repeat=false) {
+  // Separate providers can assign different IDs. For first-time senders bind
+  // the incoming chat with a one-time random challenge, not the short reference.
+  const proof=app.push?'':randomBytes(16).toString('base64url')
+  const text=requestText(reference(id),items,false,repeat?'ks_repeat_chiba':undefined,proof)
+  const raw=encryptSecret(JSON.stringify({app,text,repeat}),'prepare:'+id)
+  const {data}=await sessions().update({state:'ks_ready',parsed_items:items,updated_at:new Date().toISOString(),raw_text:raw})
+    .eq('id',id).eq('tenant_id',quadra).eq('state',state).gt('created_at',since(1)).select('id').maybeSingle()
+  if(data)return {lineText:text}
+  const existing=(await draft(id)).data
+  return existing?.state==='ks_ready'?resume(id,existing.raw_text,app.line):expired
+}
+
+export async function beginLineIntake(token:string,lineToken:string):Promise<{error?:string;lineText?:string}>{
+  const id=intakeId(token)
+  if(!id||!await available()||typeof lineToken!=='string'||lineToken.length>4000)return expired
+  if(!await limitPublicRequest('line-estimate',20,60))return {error:'少し待ってからもう一度お試しください。'}
+  const verified=await verifyLineIdToken(lineToken)
+  if(!verified||!/^U[0-9a-f]{32}$/i.test(verified.userId))return {error:'LINEアプリで開き直してください。'}
+  const {data:row}=await draft(id)
+  if(!row)return expired
+  if(row.state==='ks_ready')return resume(id,row.raw_text,verified.userId)
+  if(row.state==='ks_review')return {}
+  const push=await priorPush(verified.userId)
+  if(!push)return {}
+  const app=await repeatApplication(id,push,row.parsed_items,true)
+  if(!app||app.line!==verified.userId)return {}
+  return prepare(id,row.state,row.parsed_items,app,true)
+}
 
 export async function submitLineIntake(token:string, input:CreateOrderInput, consent: IntakeConsent | boolean, edited=false):Promise<{
-  error?:string; success?:boolean; order_number?:string; office_id?:string
+  error?:string; lineText?:string; success?:boolean; order_number?:string; office_id?:string
 }> {
   const id = intakeId(token)
   if (!id || !await available()) return {error:'リンクの有効期限が切れました。新しく見積もりを作成してください。'}
@@ -35,8 +77,10 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, con
   const corp = corporateInfoSchema.optional().safeParse(input.corporate)
   if (!customer.success || !corp.success || input.defer_kyc || input.buyback_type==='ar_quality')
     return {error:'お客様情報・振込先・本人確認をご確認ください。'}
-  const {data:row} = await sessions().select('state,parsed_items,raw_text').eq('tenant_id',quadra)
-    .eq('id',id).like('line_user_id','ks:%').eq('state','ks_collect').gt('updated_at',since(1)).maybeSingle()
+  const start=(await draft(id)).data
+  if(start?.state==='ks_ready')return resume(id,start.raw_text,verified.userId)
+  const row=start ?? (await sessions().select('state,parsed_items,raw_text').eq('tenant_id',quadra)
+    .eq('id',id).like('line_user_id','ks:%').eq('state','ks_collect').gt('updated_at',since(1)).maybeSingle()).data
   if (!row) return {error:'申込済み、または有効期限切れです。公式LINEをご確認ください。'}
   const original = row.parsed_items as Item[]
   const db=createAdminClient()
@@ -52,16 +96,11 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, con
   if (!remap(items,catalog.products,false)) return {error:'価格または受付状況が変わりました。新しい見積もりをご確認ください。'}
   const kyc=await checkKycForApply(lineToken,customer.data.customer_name)
   if (kyc!=='verified' && kyc!=='submitted') return {error:'本人確認が必要です。書類の撮影または審査状況をご確認ください。'}
-  const push=contact(id,row.raw_text).push
-  const {data:prior,error}=await db.from('orders').select('line_push_user_id').eq('tenant_id',quadra)
-    .eq('line_user_id',verified.userId).not('line_push_user_id','is',null).order('created_at',{ascending:false}).limit(1).maybeSingle()
-  if(error || prior && prior.line_push_user_id!==push) return {error:'ご本人の公式LINEから開き直してください。改善しない場合はスタッフにお問い合わせください。'}
-  const reverse=await db.from('orders').select('line_user_id').eq('tenant_id',quadra)
-    .eq('line_push_user_id',push).not('line_user_id','is',null).order('created_at',{ascending:false}).limit(1).maybeSingle()
-  if(reverse.error || reverse.data && reverse.data.line_user_id!==verified.userId)
+  const push=start ? await priorPush(verified.userId) : contact(id,row.raw_text).push
+  if(push && !await compatiblePair(verified.userId,push))
     return {error:'公式LINEの登録情報が一致しません。スタッフにお問い合わせください。'}
   const accepted=consent===intakeConsent[corp.data?'corporate':'individual']
-  if(typeof consent!=='boolean'&&!accepted)return {error:'申込内容を再度ご確認ください。'}
+  if((start||typeof consent!=='boolean')&&!accepted)return {error:'申込内容を再度ご確認ください。'}
   let registry:Application['registry']
   if(corp.data) {
     const c=corp.data
@@ -86,6 +125,12 @@ export async function submitLineIntake(token:string, input:CreateOrderInput, con
   const submitted=new Date().toISOString()
   const app:Application={v:1,editUrl:editLink(id),push,line:verified.userId,customer:customer.data,corporate:corp.data,
     chibaAllowed:accepted || (consent===true && !corp.data),registry,submitted}
+  if(start) {
+    const result=await prepare(id,row.state,items,app)
+    if('lineText' in result && signature(original)!==signature(items))
+      await logChange(id,randomUUID(),original,items,'見積から変更',submitted)
+    return result
+  }
   // No access token, identity document, or unhashed profile in the staff list or URL.
   const {data:saved}=await sessions().update({state:'ks_pending',parsed_items:items,updated_at:submitted,
     raw_text:encryptSecret(JSON.stringify(app),'estimate:'+id)}).eq('id',id).eq('tenant_id',quadra)

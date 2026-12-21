@@ -351,7 +351,7 @@ async function mainTest(){
  assert.equal(pushes.length,countBefore+3)
  assert.equal(race.raw_text,null)
  console.log('PASS silent/LINE rejection, preview, tenant isolation, retry safety and approval race')
- const {submitLineIntake}=load('@/actions/line-intake')
+ const {submitLineIntake,beginLineIntake}=load('@/actions/line-intake')
  const input={line_id_token:'valid',items:selected.slice(0,3).map(i=>({product_id:i.id,unit_price:i.price,quantity:i.qty})),
    customer:{customer_name:'テスト太郎',customer_line_name:'テスト',customer_birth_date:'1990-01-01',customer_occupation:'会社員',
     customer_prefecture:'東京都',customer_address:'見本住所',customer_not_invoice_issuer:true,invoice_issuer_number:'',
@@ -390,7 +390,7 @@ async function mainTest(){
    assert.match(summary,/下のボタン.*お客様情報.*1時間有効.*\n.*承認後.*発送先.*\n.*届いてから.*追跡番号/)
    assert.doesNotMatch(summary,/商品[0-9]|×|小計|https:/)
    assert.equal(replyBatch[1].template.title,'受付番号 '+logic.reference(ticket.id))
-   const [url]=buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
+   const [url]=buttons(replyBatch,['📋 お客様情報を入力する',helpLabel])
    assert(!url.href.includes(customer))
    return {ticket,token:url.searchParams.get('ks_start')}
  }
@@ -405,7 +405,7 @@ async function mainTest(){
    assert.equal(replyBatch.length,2)
    assert.match(replyBatch[0].text,/60種類・計120点/)
    assert.doesNotMatch(replyBatch[0].text,/商品[0-9]|×/)
-   buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
+   buttons(replyBatch,['📋 お客様情報を入力する',helpLabel])
  }
  console.log('PASS concise estimate instructions, large cart, prior QR and resubmission')
  const {ticket,token}=await collect()
@@ -589,6 +589,13 @@ async function mainTest(){
    const res=await entry.POST(new Request(request.url,{method:'POST',headers,body:JSON.stringify(items)}))
    assert.equal(res.status,200)
    const message=await res.json()
+   if(mode.startsWith('begin')){
+     const url=new URL(message.url)
+     assert.equal(url.origin,'https://liff.line.me')
+     assert.equal(url.searchParams.get('from'),'line')
+     assert(!message.text)
+     return {row:inbox.at(-1),token:url.searchParams.get('ks_start')}
+   }
    assert(encodeURIComponent(message.text).length<=1350 && message.text.includes('見積番号'))
    return {row:inbox.at(-1),message}
  }
@@ -599,7 +606,7 @@ async function mainTest(){
    assert.equal(row.state,'ks_collect')
    assert.equal(notices.length,n)
    assert(!load('@/lib/square-line/intake').contact(row.id,row.raw_text).application)
-   buttons(replyBatch,['📋 内容を確認して申し込む',helpLabel])
+   buttons(replyBatch,['📋 お客様情報を入力する',helpLabel])
  }
  // A verified Chiba-only returning customer can also use quick intake.
  const allOrders=orders
@@ -640,6 +647,25 @@ async function mainTest(){
  products[0].price--
  // The request's 90-day timer has elapsed, but its approval is still valid for normal intake.
  kycExpiresAt=new Date(Date.now()-86400000).toISOString()
+ {
+   const n=notices.length
+   const direct=await issue('begin')
+   const prepared=await beginLineIntake(direct.token,'valid')
+   assert(prepared.lineText?.includes('前回のお客様情報'))
+   assert.equal(direct.row.state,'ks_ready')
+   assert((await beginLineIntake(direct.token,'other')).error)
+   assert.equal(notices.length,n)
+   const ready={...event,message:{text:prepared.lineText}}
+   await handler.acceptEstimate({...ready,source:{type:'user',userId:line}},logic.quadra)
+   assert.equal(direct.row.state,'ks_ready')
+   await handler.acceptEstimate(ready,logic.quadra)
+   assert.equal(direct.row.state,'ks_pending')
+   buttons(replyBatch,[editLabel,helpLabel])
+   assert.equal(notices.length,n+1)
+   const edit=await issue('begin-review')
+   assert.deepEqual(await beginLineIntake(edit.token,'valid'),{})
+   console.log('PASS returning LIFF customer, explicit profile edit, sender binding and single submission')
+ }
  const quick=await issue()
  assert.equal(quick.row.state,'ks_repeat')
  assert(quick.message.text.includes('前回のお客様情報・振込先'))
@@ -741,6 +767,46 @@ async function mainTest(){
  assert(!JSON.stringify([pushes.at(-1),notices.at(-1)]).includes(registration))
  assert((await actions.decideEstimate(tid,'chiba')).error)
  console.log('PASS combined consent, legacy exclusion, isolated corporate registry, partial copy retry, independent Chiba review and one shipping notice')
+ }
+ {
+   orders=[]
+   kyc=true
+   const n=notices.length
+   const first=await issue('begin')
+   assert((await beginLineIntake(first.token,'invalid')).error)
+   assert.deepEqual(await beginLineIntake(first.token,'valid'),{})
+   assert.equal(first.row.state,'ks_begin')
+   assert((await submitLineIntake(first.token,input,false)).error)
+   kyc=false
+   assert((await submitLineIntake(first.token,input,logic.intakeConsent.individual)).error)
+   kyc=true
+   const prepared=await submitLineIntake(first.token,input,logic.intakeConsent.individual)
+   assert(prepared.lineText?.includes('照合キー '))
+   assert(encodeURIComponent(prepared.lineText).length<=1350)
+   assert(!JSON.stringify([first.row.raw_text,prepared]).includes(input.customer.bank_account_number))
+   assert.equal(first.row.state,'ks_ready')
+   assert.deepEqual(await beginLineIntake(first.token,'valid'),prepared)
+   assert((await beginLineIntake(first.token,'other')).error)
+   assert(!(await actions.getEstimates()).some(r=>r.id===first.row.id))
+   const submit=(text=prepared.lineText)=>handler.acceptEstimate({...event,message:{text}},logic.quadra)
+   await submit(prepared.lineText.replace(/照合キー .*\n/,''))
+   products[0].price++
+   await submit()
+   products[0].price--
+   assert.equal(first.row.state,'ks_ready')
+   assert.equal(notices.length,n)
+   await Promise.all([submit(),submit()])
+   assert.equal(first.row.state,'ks_pending')
+   assert.equal(notices.length,n+1)
+   assert.equal(orders.length,0)
+   buttons(replyBatch,[editLabel,helpLabel])
+   assert((await actions.decideEstimate(first.row.id,'tokyo')).success)
+   assert.equal(orders.length,1)
+   assert.equal(orders[0].line_user_id,line)
+   assert.equal(orders[0].line_push_user_id,customer)
+   buttons(pushes.at(-1).body.messages,[editLabel,trackLabel,helpLabel])
+   assert.match(pushes.at(-1).body.messages[0].text,/東京都見本/)
+   console.log('PASS first-time customer: required information and KYC before send, protected resume, stale price, duplicate send, one approval and shipping address')
  }
  console.log('PASS repeat LINE submission, missing information, manual review, KYC, unique binding, price check, encrypted details, duplicate handling and explicit Chiba consent')
  console.log('PASS new label, old QR compatibility and amount validation')

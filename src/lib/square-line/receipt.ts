@@ -24,9 +24,10 @@ const total = (items: Item[]) => itemCount(items) + '\n買取予定額 ' + yen(a
 
 // Budget the encoded LINE link, not the Japanese character count. Leave room for the QR prefix.
 export type RepeatMode = 'ks_repeat' | 'ks_repeat_chiba'
-export function requestText(code: string, items: Item[], previous = false, repeat?: RepeatMode) {
+export function requestText(code: string, items: Item[], previous = false, repeat?: RepeatMode, proof = '') {
   const rows = detailRows(items)
   const header = '査定申込\n見積番号 ' + code +
+    (proof ? '\n照合キー ' + proof : '') +
     (repeat ? '\n登録済みの場合は前回のお客様情報・振込先で申し込みます。' : '') +
     (repeat === 'ks_repeat_chiba' ? '\n別法人の千葉への申込情報・振込先・本人確認結果の共有に同意します。' : '')
   const footer = total(items)
@@ -34,7 +35,7 @@ export function requestText(code: string, items: Item[], previous = false, repea
   if (encodeURIComponent(full).length <= 1350) return full
   let text = ''
   for (let n = 0; n < rows.length; n++) {
-    const more = repeat ? 'ほか' + (rows.length - n) + '種類（全明細は受付後に確認）' :
+    const more = repeat || proof ? 'ほか' + (rows.length - n) + '種類（全明細は受付後に確認）' :
       'ほか' + (rows.length - n) + '種類' + (previous ? '（全明細は受付後に返信）' : '（全明細は申込画面で確認）')
     const candidate = [header, ...rows.slice(0, n), more, footer].join('\n\n')
     if (encodeURIComponent(candidate).length > 1350) break

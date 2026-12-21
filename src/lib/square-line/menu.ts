@@ -18,8 +18,8 @@ export function lineMessages(id: string, pages: string[], menu?: Menu) {
   const actions = []
   let text: string
   if (menu.stage === 'estimate') {
-    text = '申込画面で商品・数量を変更できます。お客様情報を確認し、申込を確定してください。'
-    actions.push(uri('📋 内容を確認して申し込む', intakeLink(id)))
+    text = 'お客様情報と振込先をご入力ください。商品・数量は入力済みです。'
+    actions.push(uri('📋 お客様情報を入力する', intakeLink(id)))
   } else if (menu.stage === 'review') {
     text = '変更申請を確認中です。スタッフからのご案内まで発送をお待ちください。'
   } else {
