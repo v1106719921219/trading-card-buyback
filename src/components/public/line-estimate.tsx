@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { LineIntakeTerms } from './line-intake-terms'
 import { QRCodeSVG } from 'qrcode.react'
 import { Minus, Plus, QrCode, Trash2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -73,10 +72,9 @@ function PhoneHandoff({ draft, count, total, back }: {draft:Draft; count:number;
         <p className="text-xs text-zinc-600">このQRコードは他の方に共有しないでください。</p>
       </div>
       <p className="text-center text-sm leading-relaxed">スマホでQRコードを読み取ってください。<br />{sendGuide}</p>
-      {!draft.review && <>
+      {!draft.review && (
         <p className="text-center text-xs text-zinc-600">登録済みの方は前回の情報で受け付けます。</p>
-        <LineIntakeTerms viaLine />
-      </>}
+      )}
     </>}
     <button className="rounded-lg border p-2 text-sm font-bold" onClick={back}>見積に戻る</button>
   </>
@@ -185,7 +183,6 @@ export function LineEstimate({ selected, products, update, open, setOpen, unavai
               aria-pressed={review} onClick={()=>setReview(!review)}>
               {review ? '通常の申し込みに戻す' : '登録情報を変更する・法人で申し込む'}
             </button>
-            {!review && <LineIntakeTerms viaLine />}
             <p className="text-center text-xs text-zinc-600">{sendGuide}</p>
             {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
             <SubmitButtons busy={busy} prepare={prepare} />
