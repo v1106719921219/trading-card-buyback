@@ -69,9 +69,21 @@ async function candidate(line:string) {
     return {orders:o.data as Order[],proofs:k.data as Proof[]}
   }))
   const orders=[...main.orders,...other.orders]
-  const name=orders.find(r=>!test(r.customer_name))?.customer_name
+  const proofs=[...main.proofs,...other.proofs]
+  const originals=proofs.filter(p=>norm(p.customer_name) && !test(p.customer_name))
+  const name=orders.find(r=>!test(r.customer_name))?.customer_name ?? originals[0]?.customer_name
   const cutoff=name ? await getKycReverificationCutoff(db,quadra,line,name) : null
-  const selection=chooseSource(orders,[...main.proofs,...other.proofs],cutoff)
+  const selection=chooseSource(orders,proofs,cutoff)
+  // An independent original approval can outlive a cancelled order. Only
+  // prefill the verified name, never any fields from an excluded order.
+  if (selection.state==='register' && originals.length) {
+    if (originals.some(p=>norm(p.customer_name)!==norm(name))) return {state:'manual'} as const
+    const original=originals.find(p=>approvalAfterCutoff(p.created_at,cutoff))
+    if (!original) return {state:'verify'} as const
+    return {state:'eligible' as const, partial:true, kycOnly:true,
+      customer:{customer_name:original.customer_name},
+      fingerprint:digest('kyc-only',[line,original.tenant_id,original.id,original.customer_name,cutoff])}
+  }
   if (selection.state!=='source') return selection
   const {order,proof}=selection
   const site=order.tenant_id===quadra?db:peer.client
@@ -94,7 +106,7 @@ async function candidate(line:string) {
     if (missing.has(key) || (key.startsWith('bank_') && [...missing].some(k=>k.startsWith('bank_'))))
       Object.assign(customer,{[key]:null})
   }
-  return {state:'eligible' as const, partial:missing.size>0, customer,
+  return {state:'eligible' as const, partial:missing.size>0, kycOnly:false, customer,
     fingerprint:digest('source',[line,order.tenant_id,order.id,proof.tenant_id,proof.id,cutoff,fields.split(',').map(k=>Reflect.get(input,k))])}
 }
 
@@ -114,10 +126,10 @@ export async function transfer(line:string, confirmation?:string) {
   const {key,raw,saved}=await receipt(line)
   const source=await candidate(line)
   if (source.state!=='eligible') return {state:source.state}
-  const {fingerprint,partial}=source
-  if (saved?.fingerprint===fingerprint) return {state:'done' as const,partial}
+  const {fingerprint,partial,kycOnly}=source
+  if (saved?.fingerprint===fingerprint) return {state:'done' as const,partial,kycOnly}
   const challenge=digest('confirm',[key,fingerprint,raw??null])
-  if (!confirmation) return {state:'confirm' as const,partial,confirmation:signPayload(version,{challenge},300)}
+  if (!confirmation) return {state:'confirm' as const,partial,kycOnly,confirmation:signPayload(version,{challenge},300)}
   if (readPayload<{challenge:string}>(confirmation,version)?.challenge!==challenge) return {state:'stale' as const}
   const record={consent:version,at:new Date().toISOString(),fingerprint}
   const value=encryptSecret(JSON.stringify(record),key)
@@ -127,7 +139,7 @@ export async function transfer(line:string, confirmation?:string) {
   if (result.error || !result.data) {
     if ((await receipt(line)).saved?.fingerprint!==fingerprint) throw Error('Transfer not saved')
   }
-  return {state:'done' as const,partial}
+  return {state:'done' as const,partial,kycOnly}
 }
 
 // Only for the regular application channel, after its own LINE authentication.

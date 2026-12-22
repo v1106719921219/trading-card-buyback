@@ -97,7 +97,7 @@ async function test(){
   assert.equal(await t.transferredCustomer(line),undefined)
   const start=await request()
   assert.equal(start.state,'confirm');assert.equal(start.partial,false)
-  assert.deepEqual(Object.keys(start).sort(),['confirmation','partial','state'])
+  assert.deepEqual(Object.keys(start).sort(),['confirmation','kycOnly','partial','state'])
   assert.equal((await request(start.confirmation+'bad')).state,'stale')
   orders[0].bank_account_number='1111111'
   assert.equal((await request(start.confirmation)).state,'stale')
@@ -121,6 +121,27 @@ async function test(){
   const updated=await t.transferredCustomer(line)
   assert.equal(updated.customer_address,'千葉見本');assert.equal(updated.bank_name,null);assert.equal(updated.bank_account_number,null)
   assert.equal(writes,2)
+  assert.equal(start.kycOnly,false)
+  for (const r of orders) r.status='キャンセル'
+  assert.equal(await t.transferredCustomer(line),null)
+  const ky=await request()
+  assert.equal(ky.state,'confirm');assert.equal(ky.kycOnly,true)
+  assert(!JSON.stringify(ky).includes(proof.customer_name))
+  assert.equal(writes,2)
+  proofs.push({...proof,id:'another',tenant_id:chiba,customer_name:'別人'})
+  assert.equal((await request(ky.confirmation)).state,'manual')
+  proofs.pop()
+  cutoff='2026-04-10';assert.equal((await request(ky.confirmation)).state,'verify');cutoff=null
+  proof.copy=true;assert.equal((await request()).state,'register');delete proof.copy
+  proof.status='rejected';assert.equal((await request()).state,'register');proof.status='approved'
+  proof.line_user_id=other;assert.equal((await request()).state,'register');proof.line_user_id=line
+  assert.equal(writes,2)
+  assert.deepEqual(await request(ky.confirmation),{state:'done',partial:true,kycOnly:true})
+  assert.equal(writes,3)
+  assert.deepEqual(await t.transferredCustomer(line),{customer_name:proof.customer_name})
+  cutoff='2026-04-10';assert.equal(await t.transferredCustomer(line),null);cutoff=null
+  proof.status='rejected';assert.equal(await t.transferredCustomer(line),null)
+  assert.equal(writes,3)
   console.log('PASS transfer: identity, friend, consent, cancellation, immutable deferral, ambiguous records, Chiba, stale checks, missing data, receipts, revocation.')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

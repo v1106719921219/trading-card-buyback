@@ -9,7 +9,7 @@ type Result=Awaited<ReturnType<typeof requestTransfer>>
 const primary='block w-full rounded-xl bg-emerald-700 px-4 py-4 text-center font-bold text-white disabled:opacity-45'
 const secondary='block w-full text-center text-sm font-medium underline underline-offset-4 py-3'
 const explanation={
-  register:'このLINEで引き継げる個人の買取申込が見つかりませんでした。以前と同じLINEかご確認ください。初めての方は申込時にお客様情報をご登録ください。',
+  register:'引き継げる申込や本人確認の記録が見つかりませんでした。以前の本人確認と同じLINEアカウントでお試しください。初めての方は申込時にお客様情報をご登録ください。',
   verify:'再利用できる本人確認の記録を確認できませんでした。申込画面で本人確認のご案内をご確認ください。',
   manual:'登録情報を自動で照合できませんでした。新しい公式LINEで「引き継ぎの相談」とお送りください。本人確認書類や口座番号はトークに送らないでください。',
   error:'現在、登録情報を確認できません。しばらくしてからもう一度お試しください。',
@@ -49,18 +49,24 @@ export function TransferForm(){
   }
   const done=result?.state==='done'
   const confirm=result?.state==='confirm'
+  const kycOnly=(done || confirm) && result.kycOnly
   return <main className="min-h-screen bg-stone-50 px-4 py-8 text-zinc-900">
     <div className="mx-auto max-w-lg">
       <p className="mb-6 text-xl font-black">買取<span className="text-orange-600">スクエア</span></p>
       <section className="space-y-5 rounded-2xl border border-stone-200 bg-white p-6 leading-7 shadow-sm" aria-live="polite">
         <p className="text-xs font-bold text-emerald-800">新公式LINE　@880evcoq</p>
-        <h1 className="text-2xl font-bold tracking-tight">{done?'引き継ぎが完了しました':confirm?'登録情報を確認できました':'登録情報の引き継ぎ'}</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{kycOnly
+          ? (done?'本人確認を引き継ぎました':'本人確認の記録が見つかりました')
+          : (done?'引き継ぎが完了しました':confirm?'登録情報を確認できました':'登録情報の引き継ぎ')}</h1>
         {!started?<p role="status">LINEの認証を確認しています…</p>:result?.state==='done'||result?.state==='confirm'?<>
-          <p>{done?'次回のお申し込みで、本人確認の状態を再確認して登録情報を自動入力します。':'以前の本人確認記録と照合できました。住所や振込先を次回の申し込みに利用します。'}</p>
-          {result.partial&&<p className="rounded-lg bg-orange-50 p-3 text-sm">不足している項目は申込画面でご入力ください。</p>}
+          {kycOnly?<p>{done
+            ? '次回のお申し込みで住所や振込先をご入力ください。本人確認の承認が有効であれば、再撮影は不要です。'
+            : '本人確認の記録だけを引き継げます。住所や振込先は次回のお申し込み時にご入力ください。'}</p>
+            :<p>{done?'次回のお申し込みで、本人確認の状態を再確認して登録情報を自動入力します。':'以前の本人確認記録と照合できました。住所や振込先を次回の申し込みに利用します。'}</p>}
+          {result.partial&&!kycOnly&&<p className="rounded-lg bg-orange-50 p-3 text-sm">不足している項目は申込画面でご入力ください。</p>}
           <p className="text-sm text-zinc-600">進行中のお取引は、これまでの公式LINEでご案内します。ここでは新しい買取申込は行いません。</p>
           {done?<a className={primary} href="https://kaitorisquare.com/prices">買取商品を見る</a>:<>
-            <button className={primary} onClick={run} disabled={busy}>{busy?'確認中…':'登録情報を引き継ぐ'}</button>
+            <button className={primary} onClick={run} disabled={busy}>{busy?'確認中…':kycOnly?'本人確認を引き継ぐ':'登録情報を引き継ぐ'}</button>
             <button className={secondary} disabled={busy} onClick={()=>{setConsent(false);setResult(null)}}>今は引き継がない</button>
           </>}
         </>:result?<>
@@ -72,7 +78,13 @@ export function TransferForm(){
           <a className={secondary} href="https://kaitorisquare.com/prices">商品一覧へ</a>
         </>:<>
           <p>以前の買取申込と同じLINEで、本人確認の記録・住所・振込先を照合します。個人のお客様が対象です。</p>
-          <p className="rounded-lg bg-stone-50 p-4 text-sm">東京・山口と別法人の千葉の間で、引き継ぎに必要な氏名・LINEの識別情報・本人確認結果・登録情報・振込先を照合し、次回の申込に利用します。本人確認書類の画像は転送しません。</p>
+          <div className="space-y-2 rounded-lg bg-stone-50 p-4 text-sm">
+            <p>引き継ぎに必要な氏名・LINEの識別情報・本人確認結果・住所・振込先などを共有し、次回のお申し込みに利用します。本人確認書類の画像は転送しません。</p>
+            <details>
+              <summary className="cursor-pointer underline underline-offset-4">情報の共有先を確認する</summary>
+              <p className="mt-2">買取スクエア（東京・山口）と千葉の運営会社（別法人）です。</p>
+            </details>
+          </div>
           <label className="flex items-start gap-3 text-sm font-medium">
             <input type="checkbox" className="mt-1 size-5 shrink-0 accent-emerald-700" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/>
             上記の情報共有と登録情報の利用に同意します

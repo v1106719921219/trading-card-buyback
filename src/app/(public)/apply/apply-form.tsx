@@ -625,7 +625,10 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           if(result.lineText){openChat(result.lineText);return}
         }
         const data = await getLinePrefillByIdToken(state.idToken).catch(()=>null)
-        if (data) {
+        if (data && !('bank_account_number' in data)) {
+          // Identity-only transfer: preserve the draft and keep the customer form open.
+          setCustomerName(current=>current || data.customer_name || '')
+        } else if (data) {
           fillCustomerFields(data)
           setLinePrefilled(true)
         }
