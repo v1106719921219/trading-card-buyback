@@ -97,7 +97,7 @@ async function test(){
   assert.equal(await t.transferredCustomer(line),undefined)
   const start=await request()
   assert.equal(start.state,'confirm');assert.equal(start.partial,false)
-  assert.deepEqual(Object.keys(start).sort(),['confirmation','kycOnly','partial','state'])
+  assert.deepEqual(Object.keys(start).sort(),['confirmation','kycOnly','partial','reviewRequired','state'])
   assert.equal((await request(start.confirmation+'bad')).state,'stale')
   orders[0].bank_account_number='1111111'
   assert.equal((await request(start.confirmation)).state,'stale')
@@ -123,6 +123,7 @@ async function test(){
   assert.equal(writes,2)
   assert.equal(start.kycOnly,false)
   for (const r of orders) r.status='キャンセル'
+  orders[1].kyc_request_id='unrelated'
   assert.equal(await t.transferredCustomer(line),null)
   const ky=await request()
   assert.equal(ky.state,'confirm');assert.equal(ky.kycOnly,true)
@@ -136,12 +137,47 @@ async function test(){
   proof.status='rejected';assert.equal((await request()).state,'register');proof.status='approved'
   proof.line_user_id=other;assert.equal((await request()).state,'register');proof.line_user_id=line
   assert.equal(writes,2)
-  assert.deepEqual(await request(ky.confirmation),{state:'done',partial:true,kycOnly:true})
+  assert.deepEqual(await request(ky.confirmation),{state:'done',partial:true,kycOnly:true,reviewRequired:false})
   assert.equal(writes,3)
   assert.deepEqual(await t.transferredCustomer(line),{customer_name:proof.customer_name})
   cutoff='2026-04-10';assert.equal(await t.transferredCustomer(line),null);cutoff=null
   proof.status='rejected';assert.equal(await t.transferredCustomer(line),null)
   assert.equal(writes,3)
+  proof.status='approved'
+  orders.splice(1)
+  // Earlier name-only consent cannot release address/bank information.
+  assert.deepEqual(await t.transferredCustomer(line),{customer_name:proof.customer_name})
+  const cancelled=await request()
+  assert.equal(cancelled.state,'confirm');assert.equal(cancelled.reviewRequired,true)
+  assert.equal(cancelled.kycOnly,false);assert.equal(cancelled.partial,false)
+  for(const field of [name,person.bank_account_number,line,order.customer_address])assert(!JSON.stringify(cancelled).includes(field))
+  order.bank_account_number='1111111'
+  assert.equal((await request(cancelled.confirmation)).state,'stale')
+  order.bank_account_number=person.bank_account_number
+  assert.equal(writes,3)
+  assert.equal((await request(cancelled.confirmation)).state,'done')
+  const prefilled=await t.transferredCustomer(line)
+  assert.equal(prefilled.reviewRequired,true)
+  assert.equal(prefilled.bank_account_number,person.bank_account_number)
+  assert.equal(prefilled.customer_address,person.customer_address)
+  assert.equal(order.status,'キャンセル')
+  for(const [key,value] of [['applicant_type','corporate'],['customer_name','異なる氏名'],['kyc_request_id','other'],['identity_verified_at',null]]){
+    const old=order[key];order[key]=value
+    assert.equal(await t.transferredCustomer(line),null)
+    assert.equal((await request()).kycOnly,true)
+    order[key]=old
+  }
+  orders.push({...order,id:'tie'})
+  assert.equal((await request()).kycOnly,true);orders.pop()
+  proof.status='rejected';assert.equal(await t.transferredCustomer(line),null);proof.status='approved'
+  cutoff='2026-04-10';assert.equal((await request()).state,'verify');cutoff=null
+  order.bank_account_number='invalid'
+  const partial=await request();assert.equal(partial.partial,true)
+  assert.equal((await request(partial.confirmation)).state,'done')
+  const invalid=await t.transferredCustomer(line)
+  assert.equal(invalid.bank_name,null);assert.equal(invalid.bank_account_number,null)
+  assert.equal(invalid.customer_address,person.customer_address)
+  assert.equal(writes,5)
   console.log('PASS transfer: identity, friend, consent, cancellation, immutable deferral, ambiguous records, Chiba, stale checks, missing data, receipts, revocation.')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

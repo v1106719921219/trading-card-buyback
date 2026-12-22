@@ -14,7 +14,7 @@ export type Approval = {
   expires_at: string | null; source?: SharedSite
 }
 
-export function peerFor(tenant: string) {
+export function peerFor(tenant: string, timeoutMs = 4000) {
   const current = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').replace(/\/$/, '')
   const here = (Object.keys(sites) as SharedSite[]).find(k => sites[k].url === current && sites[k].tenant === tenant)
   if (!here) return null
@@ -23,7 +23,7 @@ export function peerFor(tenant: string) {
   const url = process.env[`${config.prefix}_SUPABASE_URL`]?.replace(/\/$/, '')
   const key = process.env[`${config.prefix}_SUPABASE_SERVICE_ROLE_KEY`]
   if (url !== config.url || !key) return null
-  const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(4000) }) } })
+  const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }) } })
   return { source, tenant: config.tenant, client }
 }
 
@@ -50,8 +50,8 @@ export async function findApprovedKyc(client: SupabaseClient, tenant: string, li
   return approved ? { ...approved, source: peer.source } : null
 }
 
-export async function getKycReverificationCutoff(client: SupabaseClient, tenant: string, lineUserId: string, name: string) {
-  const peer = peerFor(tenant)
+export async function getKycReverificationCutoff(client: SupabaseClient, tenant: string, lineUserId: string, name: string, timeoutMs = 4000) {
+  const peer = peerFor(tenant, timeoutMs)
   const dates = await Promise.all([
     readReverificationCutoff(client, tenant, lineUserId, name),
     peer ? readReverificationCutoff(peer.client, peer.tenant, lineUserId, name) : Promise.resolve(null),

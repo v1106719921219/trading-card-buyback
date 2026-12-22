@@ -154,6 +154,8 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
   const [showBuybackDialog, setShowBuybackDialog] = useState(false)
 
   // Repeater lookup state
+  const [reviewRequired, setReviewRequired] = useState(false)
+  const [reviewedDetails, setReviewedDetails] = useState<string | null>(null)
   const [customerLoaded, setCustomerLoaded] = useState(!!prefillCustomer)
 
   // Customer form（LINE経由の場合は過去注文の情報を初期値としてプレフィル）
@@ -568,6 +570,10 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
     ? (OCCUPATION_PRESETS.includes(customerOccupation as typeof OCCUPATION_PRESETS[number]) ? customerOccupation : 'その他')
     : ''
 
+  const currentDetails = JSON.stringify([applicantType, customerName, effectivePrefecture, effectiveAddress,
+    bankName, bankBranch, bankAccountType, bankAccountNumber, bankAccountHolder])
+  const needsReview = reviewRequired && reviewedDetails !== currentDetails
+
   function canProceed() {
     if (step === 0) return (walkIn || cart.length > 0) && !!selectedOfficeId
     if (step === 1) {
@@ -629,6 +635,11 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           // Identity-only transfer: preserve the draft and keep the customer form open.
           setCustomerName(current=>current || data.customer_name || '')
         } else if (data) {
+          if ('reviewRequired' in data && data.reviewRequired) {
+            setReviewRequired(true)
+            // A restored draft may have opened the final step before LINE authentication.
+            setStep(current => Math.min(current, 1))
+          }
           fillCustomerFields(data)
           setLinePrefilled(true)
         }
@@ -731,7 +742,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
 
   const confirmationLabel = intake?.start ? '同意してLINEを開く' : intake ? '同意して申し込む' : '申込を確定する'
   async function handleSubmit(consent: IntakeConsent | false) {
-    if (submittingRef.current) return
+    if (submittingRef.current || needsReview) return
     submittingRef.current = true
     setLoading(true)
     setSubmitError(null)
@@ -1359,7 +1370,9 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
               {linePrefilled && (
                 <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
                   <CheckCircle className="mr-1 inline h-4 w-4" />
-                  LINE本人確認済みのため、お客様情報を自動入力しました。内容をご確認ください。
+                  {reviewRequired
+                    ? 'キャンセル済みの申込情報を自動入力しました。住所や振込先に変更があれば、ここで修正してください。'
+                    : 'LINE本人確認済みのため、お客様情報を自動入力しました。内容をご確認ください。'}
                 </div>
               )}
 
@@ -1812,6 +1825,14 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
                 </div>
               </div>
 
+              {reviewRequired && (
+                <label className="flex cursor-pointer items-start gap-3 rounded-lg bg-orange-50 p-4 text-sm font-medium">
+                  <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-emerald-700"
+                    checked={!needsReview} disabled={!canProceed()}
+                    onChange={event=>setReviewedDetails(event.target.checked ? currentDetails : null)} />
+                  住所と振込先を確認しました
+                </label>
+              )}
             </CardContent>
           </Card>
         )}
@@ -2038,7 +2059,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           {!intake && step < 2 ? (
             <Button
               onClick={() => {setStep(step + 1);if(intake)window.scrollTo(0,0)}}
-              disabled={!canProceed()}
+              disabled={!canProceed() || (step === 1 && needsReview)}
               size="lg"
             >
               次へ
@@ -2047,7 +2068,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
           ) : (
             <Button
               onClick={()=>handleSubmit(intake ? intakeConsent[isCorporate ? 'corporate' : 'individual'] : false)}
-              disabled={loading || (!!intake && !intakeReady) || (needsKyc && !kycDone && !deferKyc) || (needsRegistryUpload && registryFiles.length === 0) || (!customerNotInvoiceIssuer && !invoiceNumberValid)}
+              disabled={loading || needsReview || (!!intake && !intakeReady) || (needsKyc && !kycDone && !deferKyc) || (needsRegistryUpload && registryFiles.length === 0) || (!customerNotInvoiceIssuer && !invoiceNumberValid)}
               size="lg"
               className={intake?"w-full bg-emerald-700 py-6 text-base hover:bg-emerald-800":"text-base px-3 sm:px-8"}
             >
@@ -2056,7 +2077,7 @@ export function ApplyForm({ intake, quoteToken, initialCategories, initialProduc
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                   送信中...
                 </>
-              ) : intake && !intakeReady ? '必要な情報を入力してください' : deferKyc && !kycDone ? (
+              ) : intake && !intakeReady ? '必要な情報を入力してください' : needsReview ? '住所と振込先をご確認ください' : deferKyc && !kycDone ? (
                 '本人確認待ちで仮受付する'
               ) : needsKyc && !kycDone ? (
                 '本人確認の撮影後に確定できます'
