@@ -88,16 +88,18 @@ export async function verifyLineIdToken(idToken: string, channelId?: string): Pr
 
 async function verifyLineIdTokenForChannel(idToken: string, channelId: string): Promise<VerifiedResult | null> {
   // キャッシュヒット（期限内のみ）
-  const cached = resultCache.get(idToken)
+  // Keep each login channel's verification separate even for the same subject.
+  const cacheKey = channelId + ':' + idToken
+  const cached = resultCache.get(cacheKey)
   if (cached) {
     if (cached.exp * 1000 > Date.now()) return { userId: cached.userId, name: cached.name }
-    resultCache.delete(idToken)
+    resultCache.delete(cacheKey)
   }
 
   // まずサーバー内で署名検証（LINE APIへの往復なし）
   const local = await verifyLocally(idToken, channelId)
   if (local) {
-    cacheResult(idToken, local)
+    cacheResult(cacheKey, local)
     return local
   }
 
@@ -121,7 +123,7 @@ async function verifyLineIdTokenForChannel(idToken: string, channelId: string): 
     if (payload.aud !== channelId || !payload.sub) return null
 
     const result = { userId: payload.sub, name: payload.name ?? null }
-    cacheResult(idToken, result, payload.exp)
+    cacheResult(cacheKey, result, payload.exp)
     return result
   } catch (err) {
     console.error('[LINE verify] エラー:', err)
@@ -129,11 +131,11 @@ async function verifyLineIdTokenForChannel(idToken: string, channelId: string): 
   }
 }
 
-function cacheResult(idToken: string, result: VerifiedResult, exp?: number) {
+function cacheResult(cacheKey: string, result: VerifiedResult, exp?: number) {
   // トークンのexpをキャッシュ期限に使う（API経路でexpが無い場合は10分）
-  const expSec = exp ?? decodeExp(idToken) ?? Math.floor(Date.now() / 1000) + 10 * 60
+  const expSec = exp ?? decodeExp(cacheKey.slice(cacheKey.indexOf(':') + 1)) ?? Math.floor(Date.now() / 1000) + 10 * 60
   if (resultCache.size > 500) resultCache.clear()
-  resultCache.set(idToken, { ...result, exp: expSec })
+  resultCache.set(cacheKey, { ...result, exp: expSec })
 }
 
 function decodeExp(idToken: string): number | null {

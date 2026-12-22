@@ -1,6 +1,7 @@
 'use server'
 
 import { createAdminClient } from '@/lib/supabase/admin'
+import { quadra } from '@/lib/square-line/estimate'
 import { requireTenantId } from '@/lib/tenant'
 
 const CUSTOMER_COLUMNS = 'customer_name, customer_line_name, customer_email, customer_phone, customer_birth_date, customer_occupation, customer_prefecture, customer_address, customer_not_invoice_issuer, invoice_issuer_number, customer_identity_method, bank_name, bank_branch, bank_account_type, bank_account_number, bank_account_holder'
@@ -21,6 +22,15 @@ export async function getLinePrefillByIdToken(idToken: string) {
 
   const tenantId = await requireTenantId()
   const supabase = createAdminClient()
+
+  // An explicit transfer is scoped to the original login identity. Never overwrite
+  // old push IDs or fall back to a cancelled order when a receipt is stale.
+  if (tenantId === quadra && process.env.LINE_LOGIN_CHANNEL_ID === '2011335597'
+      && process.env.DISABLE_LINE_TRANSFER !== 'true') {
+    const { transferredCustomer } = await import('@/lib/square-line/transfer')
+    const linked = await transferredCustomer(verified.userId)
+    if (linked !== undefined) return linked ? { ...linked, corporate: null } : null
+  }
 
   // このLINEユーザーの直近の注文（＝本人の過去情報）
   const { data: customer } = await supabase
