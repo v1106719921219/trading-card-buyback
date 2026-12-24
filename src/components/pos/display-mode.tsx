@@ -22,7 +22,7 @@ export function useDisplayMode() {
   return useSyncExternalStore(observeMode, displayMode, () => 'loading' as const)
 }
 
-export function FullscreenButton() {
+export function FullscreenButton({ welcome = false }: { welcome?: boolean }) {
   const [guide, setGuide] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -35,9 +35,11 @@ export function FullscreenButton() {
     void enterFullscreen().catch(() => setGuide(true))
   }
   return <>
-    <Button variant="outline" className="h-11 rounded-full bg-white/75 px-4" onClick={expand}>
+    {welcome ? <button type="button" className="cursor-pointer py-4" aria-label="いらっしゃいませ（全画面表示）" onClick={expand}>
+      いらっしゃいませ
+    </button> : <Button variant="outline" className="h-11 rounded-full bg-white/75 px-4" onClick={expand}>
       <Maximize2 aria-hidden/>全画面表示
-    </Button>
+    </Button>}
     <Dialog open={guide} onOpenChange={setGuide}>
       <DialogContent>
         <DialogHeader>

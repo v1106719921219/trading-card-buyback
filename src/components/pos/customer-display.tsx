@@ -129,25 +129,27 @@ export function CustomerDisplay({store}:{store:string}) {
   async function sign(request:string, png:string) {
     return await channel.current?.send({kind:'signature',view:view.current,request,png})
   }
+  const welcome = online && !bill
   return <main ref={screen} className="fixed inset-0 flex h-dvh flex-col overflow-hidden overscroll-none bg-[#f7f5f0] text-[#202925]">
-    <header className="flex shrink-0 items-center justify-between border-b border-black/10 px-[4vw] py-3">
+    {!welcome && <header className="flex shrink-0 items-center justify-between border-b border-black/10 px-[4vw] py-3">
       <strong className="text-lg tracking-wide">{store}</strong>
       <div className="flex items-center gap-4">
       {bill?.number ? <span className="font-semibold tabular-nums">買取受付　{bill.number}</span> :
         <span className="flex items-center gap-2 text-sm"><span className={'size-2.5 rounded-full '+(online?'bg-emerald-600':'bg-amber-500')}/>{online?'接続中':'接続待ち'}</span>}
       {mode==='browser' && bill?.mode!=='sign' && bill?.mode!=='zeroSign' && <FullscreenButton/>}
       </div>
-    </header>
-    {!bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
+    </header>}
+    {welcome ? <div className="m-auto px-8 text-center text-4xl font-bold">
+      {mode === 'browser' ? <FullscreenButton welcome/> : <p>いらっしゃいませ</p>}
+    </div> : !bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
       {code && <p className="text-6xl font-bold tracking-widest">{code}</p>}
-      <p className={online?'text-4xl font-bold':'text-xl font-medium leading-relaxed'}>{canScan && status===setup ? 'レジの「設定」で接続用QRを表示し、下のボタンで読み取ってください。' : status}</p>
+      <p className="text-xl font-medium leading-relaxed">{canScan && status===setup ? 'レジの「設定」で接続用QRを表示し、下のボタンで読み取ってください。' : status}</p>
       {canScan && <DisplayPairCamera/>}
       {!online && retryable && <Button className="h-12 px-8 text-base" onClick={() => {
         setRetryable(false)
         setStatus(waiting)
         channel.current?.retry()
       }}>再接続</Button>}
-      {online && <p className="text-xl text-stone-600">こちらに金額が表示されます</p>}
     </div> : (bill.mode==='sign' || bill.mode==='zeroSign') && bill.request ?
       <SignPanel key={bill.request} bill={bill} onSubmit={sign}/> : <BillPanel bill={bill}/>}
   </main>
