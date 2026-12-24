@@ -1,7 +1,8 @@
 'use client'
 
-import { X } from 'lucide-react'
-import { formatYen, sumAppraisal } from '@/lib/pos-buyback'
+import { Button } from '@/components/ui/button'
+import { ArrowRight, X } from 'lucide-react'
+import { formatYen, needsItemRank, sumAppraisal } from '@/lib/pos-buyback'
 import type { OrderItem } from '@/types/database'
 
 /**
@@ -17,6 +18,7 @@ export function SummaryPane({
   selectedId,
   busy,
   collecting = false,
+  onGrade,
 }: {
   items: OrderItem[]
   customerLabel: string
@@ -27,13 +29,19 @@ export function SummaryPane({
   selectedId?: string | null
   busy?: boolean
   collecting?: boolean
+  onGrade?: (id?: string) => void
 }) {
   const { count, total } = sumAppraisal(items)
+  const ungraded = onGrade ? items.filter(needsItemRank) : []
   return (
     <aside className="flex h-full flex-col rounded-2xl border bg-card">
       <div className="border-b px-4 py-3">
         <h2 className="font-bold">{collecting ? '登録した商品' : '査定明細'}</h2>
         <p className="text-xs text-muted-foreground">{customerLabel}</p>
+        {onGrade && <Button type="button" disabled={busy} className="mt-3 h-12 w-full text-base" onClick={() => onGrade(ungraded[0]?.id)}>
+          ② 状態ランクを入力{ungraded.length ? '（残り' + ungraded.length + '行）' : '・確認'} <ArrowRight />
+        </Button>}
+        {collecting && !onGrade && <p className="mt-2 text-xs text-muted-foreground">{items.length ? 'まとめ買取はランク入力不要です。' : '商品と枚数を追加すると、ここに「状態ランクを入力」が表示されます。'}</p>}
       </div>
       <div className="flex-1 overflow-y-auto">
         {items.length === 0 ? (
@@ -65,8 +73,12 @@ export function SummaryPane({
                     <td className="px-3 py-2">
                       <div className="font-medium leading-tight">{i.product_name}</div>
                       <div className="mt-0.5 flex flex-wrap gap-1 text-xs text-muted-foreground">
-                        {collecting && !i.condition_rank && !i.price_band_id && <span className="text-amber-800">ランク未設定</span>}
-                        {i.condition_rank ? <span className="rounded bg-muted px-1.5">{i.condition_rank}</span> : null}
+                        {onGrade && !i.price_band_id ? (
+                          <button type="button" disabled={busy} onClick={() => onGrade(i.id)}
+                            className="mt-1 inline-flex min-h-9 items-center gap-1 rounded-lg border border-primary px-2 font-semibold text-primary">
+                            {i.condition_rank ? 'ランク ' + i.condition_rank + ' を変更' : 'ランクを入力'} <ArrowRight className="h-3 w-3" />
+                          </button>
+                        ) : i.condition_rank ? <span className="rounded bg-muted px-1.5">{i.condition_rank}</span> : null}
                         {i.price_band_id ? <span className="rounded bg-muted px-1.5">まとめ</span> : null}
                         {deducted ? <span>価格表 {formatYen(i.list_price!)}</span> : null}
                         {i.deduction_reason ? <span>／ {i.deduction_reason}</span> : null}

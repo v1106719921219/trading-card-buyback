@@ -50,7 +50,10 @@ export function AppraiseScreen({
   const locked = order.status !== '申込'
 
   const [mode, setMode] = useState<Mode>('search')
-  const [grading, setGrading] = useState(false)
+  const [grading, setGrading] = useState<string | null>(null)
+  function openGrading(id = '') {
+    if (!pending) setGrading(id)
+  }
   const [rankCode, setRankCode] = useState<string | null>(perItem ? null : ranks[0]?.code ?? null)
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const searchField = useRef<HTMLInputElement>(null)
@@ -322,9 +325,9 @@ export function AppraiseScreen({
 
   const hasSingles = items.some(i => !i.price_band_id)
   const needsGradingStep = perItem && !locked && hasSingles
-  if (grading && needsGradingStep) {
+  if (grading !== null && needsGradingStep) {
     return <ItemGrading order={order} items={items} ranks={ranks} customerLabel={customerLabel}
-      confirming={pending} onBack={() => setGrading(false)} onConfirm={next} />
+      initialId={grading} confirming={pending} onBack={() => setGrading(null)} onConfirm={next} />
   }
 
   return (
@@ -332,6 +335,9 @@ export function AppraiseScreen({
       <BuySteps current="査定" orderNumber={order.order_number} />
       <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[1fr_minmax(320px,38%)]">
         <div className="flex min-w-0 flex-col gap-4">
+          {needsGradingStep && <Button type="button" className="h-12 w-full text-base lg:hidden" disabled={pending} onClick={() => openGrading()}>
+            ② 状態ランクを入力 <ArrowRight />
+          </Button>}
           {locked ? (
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
               <span>この受付は査定確定済みです。明細を直すには査定をやり直してください。</span>
@@ -401,7 +407,7 @@ export function AppraiseScreen({
                   placeholder="型番 または 名前（型番が最優先）例: SV4a 349 / リザードン"
                   className="h-12 text-base"
                   disabled={locked}
-                  autoFocus
+                  autoFocus={!perItem || !items.length}
                 />
                 <div className="mt-2 max-h-72 overflow-y-auto rounded-xl border">
                   {query.trim() === '' ? (
@@ -610,6 +616,7 @@ export function AppraiseScreen({
             customerLabel={customerLabel}
             onRemove={locked ? undefined : remove}
             collecting={perItem && !locked}
+            onGrade={needsGradingStep ? openGrading : undefined}
             onSelect={locked || perItem ? undefined : openEdit}
             onUpdateItem={locked ? undefined : updateItemInline}
             selectedId={editing?.id ?? null}
@@ -625,9 +632,9 @@ export function AppraiseScreen({
             受付に戻る
           </Link>
         </Button>
-        <Button type="button" onClick={needsGradingStep ? () => setGrading(true) : next}
+        <Button type="button" onClick={needsGradingStep ? () => openGrading() : next}
           disabled={pending || items.length === 0} className="h-12 px-6 text-base">
-          {needsGradingStep || (perItem && !items.length) ? '② 状態ランクの入力へ' : '査定結果を提示'}
+          {needsGradingStep || (perItem && !items.length) ? '② 状態ランクを入力' : '査定結果を提示'}
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
