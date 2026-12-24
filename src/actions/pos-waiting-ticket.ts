@@ -27,12 +27,16 @@ export async function pendingWaitingTickets(): Promise<{ ids: string[]; error?: 
   return { ids: result.data.map(row => row.id) }
 }
 
-export async function reserveWaitingTicket(id: string, manual: boolean): Promise<Reservation> {
+export async function reserveWaitingTicket(id: string, manual: boolean, checkedAddress?: string): Promise<Reservation> {
   const { user, tenant, error } = await requirePosUser()
   if (!user || tenant.slug !== 'yamaguchi-cardshop' || user.tenant_id !== tenant.id || !tenant.printer_address) {
     return { error: error ?? '番号札のプリンタ設定をご確認ください' }
   }
   if (!z.uuid().safeParse(id).success || typeof manual !== 'boolean') return { error: '受付を確認してください' }
+  // 古いタブや接続先の変更前に確認した端末が自動発行を先取りしないようにする。
+  if (!manual && checkedAddress !== tenant.printer_address) {
+    return { error: 'プリンタの設定を再取得するためPOSを再読み込みしてください' }
+  }
   const db = await createClient()
   let query = db.from('orders').select('order_number, created_at, ticket_printed_at, customer_name')
     .eq('tenant_id', user.tenant_id).eq('channel', 'store').eq('id', id)
@@ -47,7 +51,8 @@ export async function reserveWaitingTicket(id: string, manual: boolean): Promise
   // 自動送信は受付ごとに一度。応答不明時は現物を確認してから手動で再発行する。
   const key = user.tenant_id + ':waiting-ticket:' + id
   const first = await consumeLimit(key + ':auto', 1, AUTO_WINDOW + 60)
-  if (!manual && !first) return { skip: true }
+  if (!manual && !first) return { error: '番号札 ' + intakeNumberFromOrderNumber(data.order_number) +
+    ' はすでに発行処理が開始されています。用紙が出ていない場合は「進行中の受付」から印刷してください' }
   if (!(await consumeLimit(key, 1, 20))) return { error: 'ほかの端末で処理中か、発行直後です。20秒後にご確認ください' }
   return {
     address: tenant.printer_address,

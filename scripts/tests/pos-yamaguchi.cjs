@@ -50,6 +50,7 @@ const db = { from(table) {
       return this
     },
     is(k,v){return this.eq(k,v)},
+    not(k,op,v){assert.equal(op,'is');rows=rows.filter(r=>r[k]!==v);return this},
     gte(k,v){rows=rows.filter(r=>Date.parse(r[k])>=Date.parse(v));return this},
     in(k,v){rows=rows.filter(r=>v.includes(r[k]));return this},
     update(v){patch=v;return this},delete(){remove=true;return this},
@@ -137,7 +138,34 @@ async function grading(){
   console.log('PASS price bands only and free-text product with deferred unit price')
 }
 
+async function ticketChecks(){
+  assert.equal(p.defaultTicketDevice('Mozilla Macintosh','MacIntel',0),false)
+  assert.equal(p.defaultTicketDevice('Mozilla Macintosh','MacIntel',5),true)
+  assert.equal(p.defaultTicketDevice('Mozilla iPad','iPad',5),true)
+  assert.equal(p.defaultTicketDevice('Mozilla Android','Linux',5),false)
+  assert.doesNotMatch(p.buildEposRequestXml([]),/<(feed|cut|symbol)\b/)
+  const used = new Set()
+  const api=load('src/actions/pos-waiting-ticket.ts',{...deps,
+    '@/lib/shared-rate-limit':{consumeLimit:async key=>{if(used.has(key))return false;used.add(key);return true}}})
+  tenant.printer_address='192.168.11.25'
+  tables.orders=[{id,tenant_id:tenant.id,status:'申込',channel:'store',line_push_user_id:'owner',
+    ticket_printed_at:null,order_number:'ST-20261224-003',customer_name:'テスト',created_at:new Date().toISOString()}]
+  assert.equal((await api.pendingWaitingTickets()).ids.length,1)
+  assert.ok((await api.reserveWaitingTicket(id,false)).error)
+  assert.ok((await api.reserveWaitingTicket(id,false,'other')).error)
+  assert.equal(used.size,0)
+  const both=await Promise.all([1,2].map(()=>api.reserveWaitingTicket(id,false,tenant.printer_address)))
+  assert.equal(both.filter(r=>r.ticket).length,1)
+  assert.equal(both.find(r=>r.ticket).ticket.intakeNumber,'003')
+  assert.equal(used.size,2)
+  assert.ok((await api.reserveWaitingTicket(id,true)).error)
+  tables.orders[0].ticket_printed_at=new Date().toISOString()
+  assert.equal((await api.pendingWaitingTickets()).ids.length,0)
+  assert.ok((await api.reserveWaitingTicket(id,false,tenant.printer_address)).skip)
+  console.log('PASS iPad, no paper probe, old tab, changed address, concurrent reservation, printed ticket')
+}
 async function run(){
+  await ticketChecks()
   await grading()
   const base = { tenant_id:tenant.id, channel:'store', line_user_id:'owner', line_push_user_id:'notify', created_at:new Date().toISOString() }
   tables.orders = [{...base, id, status:'検品完了', updated_at:'v1', inspected_total_amount:13500, paid_amount:0, high_value_approval_status:null}]
