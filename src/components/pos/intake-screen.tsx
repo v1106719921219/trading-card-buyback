@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Search, UserPlus, ArrowRight, Plus, Minus, X, Printer, MessageCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { ModelInput } from '@/components/pos/model-input'
 import { Input } from '@/components/ui/input'
 import { WaitingTicketPanel, useWaitingTickets } from '@/components/pos/waiting-tickets'
 import { BuySteps } from '@/components/pos/buy-steps'
@@ -42,7 +43,9 @@ export function IntakeScreen({
   queue,
   printerAddress,
   storeName,
+  numericFirst = false,
 }: {
+  numericFirst?: boolean
   intakes: OpenIntake[]
   queue?: { at: number; waiting: number | null }
   printerAddress: string | null
@@ -361,7 +364,7 @@ export function IntakeScreen({
           <div className="mt-4">
             <span className="text-sm text-muted-foreground">商品名（分かるものだけでよい）</span>
             <div className="mt-1 flex gap-2">
-              <Input
+              <ModelInput numericFirst={numericFirst}
                 value={itemQuery}
                 onChange={(e) => setItemQuery(e.target.value)}
                 onKeyDown={(e) => {

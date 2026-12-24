@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
 // iPad・タッチ対応の手書き署名キャンバス。署名の有無と画像(dataURL)を親に渡す。
-export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: string | null) => void; disabled?: boolean }) {
+export function SignaturePad({ onChange, disabled, compact = false }: { compact?: boolean; onChange: (dataUrl: string | null) => void; disabled?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)
   const dirty = useRef(false)
@@ -30,7 +30,13 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
 
   function pos(e: React.PointerEvent<HTMLCanvasElement>) {
     const rect = canvasRef.current!.getBoundingClientRect()
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+    // 回転やツールバーの開閉後も、描画済みの画像を保ったまま座標を合わせる。
+    const canvas = canvasRef.current!
+    const scale = canvas.getContext('2d')!.getTransform().a
+    return {
+      x: (e.clientX - rect.left - canvas.clientLeft) * canvas.width / (canvas.clientWidth * scale),
+      y: (e.clientY - rect.top - canvas.clientTop) * canvas.height / (canvas.clientHeight * scale),
+    }
   }
 
   function start(e: React.PointerEvent<HTMLCanvasElement>) {
@@ -92,7 +98,7 @@ export function SignaturePad({ onChange, disabled }: { onChange: (dataUrl: strin
       <canvas
         ref={canvasRef}
         // 指で名前を書くには縦の余白が要るので、以前より高くしてある（h-40 → h-56）
-        className="h-56 w-full touch-none rounded-md border-2 border-dashed border-gray-400 bg-white"
+        className={(compact ? 'h-[clamp(8rem,calc(100dvh-23rem),16rem)]' : 'h-56') + ' block w-full touch-none rounded-md border-2 border-dashed border-gray-400 bg-white'}
         onPointerDown={start}
         onPointerMove={move}
         onPointerUp={end}

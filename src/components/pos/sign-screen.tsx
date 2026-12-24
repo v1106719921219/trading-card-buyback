@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, FileText } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { SignaturePad } from '@/components/admin/signature-pad'
 import { getStoreDocumentUrl, signAgreement } from '@/actions/pos-checkout'
@@ -23,12 +24,14 @@ export function SignScreen({
   identity,
   storeName,
   existing,
+  compact = false,
 }: {
   order: Order
   items: OrderItem[]
   identity: StoreIdentityCheck
   storeName: string
   existing: StoreAgreement | null
+  compact?: boolean
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -61,106 +64,141 @@ export function SignScreen({
     })
   }
 
-  return (
-    <div className="flex flex-1 flex-col">
-      <BuySteps current="署名" orderNumber={order.order_number} />
-      <div className="mx-auto w-full max-w-3xl flex-1 space-y-4 p-4">
-        <article className="rounded-2xl border bg-card p-5 text-sm leading-relaxed">
-          <h1 className="text-center text-lg font-bold">{AGREEMENT_TEMPLATE.title}</h1>
-          <p className="mt-1 text-center text-xs text-muted-foreground">
-            {storeName} ・ 受付 {intakeNumberFromOrderNumber(order.order_number)}（{order.order_number}）
-          </p>
+  const terms = (
+    <>
+      <h2 className="font-bold">誓約事項</h2>
+      <ol className="mt-1 list-decimal space-y-1 pl-5">
+        {AGREEMENT_TEMPLATE.pledges.map((p) => (
+          <li key={p}>{p}</li>
+        ))}
+      </ol>
 
-          <h2 className="mt-5 font-bold">売渡人</h2>
+      <h2 className="mt-3 font-bold">個人情報の利用目的</h2>
+      <p className="mt-1">{AGREEMENT_TEMPLATE.privacy}</p>
+    </>
+  )
+  const agreement = (
+    <article className="rounded-2xl border bg-card p-5 text-sm leading-relaxed">
+      <h1 className="text-center text-lg font-bold">{AGREEMENT_TEMPLATE.title}</h1>
+      <p className="mt-1 text-center text-xs text-muted-foreground">
+        {storeName} ・ 受付 {intakeNumberFromOrderNumber(order.order_number)}（{order.order_number}）
+      </p>
+
+      <h2 className="mt-5 font-bold">売渡人</h2>
+      <dl className="mt-1 grid grid-cols-[6em_1fr] gap-y-1">
+        <dt className="text-muted-foreground">氏名</dt>
+        <dd>{identity.name}</dd>
+        <dt className="text-muted-foreground">住所</dt>
+        <dd>{identity.address}</dd>
+        <dt className="text-muted-foreground">生年月日</dt>
+        <dd>
+          {identity.birth_date}（{identity.age_at_check} 歳）
+        </dd>
+        <dt className="text-muted-foreground">職業</dt>
+        <dd>{identity.occupation}</dd>
+        <dt className="text-muted-foreground">本人確認</dt>
+        <dd>{identityMethodLabel(identity.method, identity.document_type)}</dd>
+      </dl>
+
+      {identity.guardian_name ? (
+        <>
+          <h2 className="mt-5 font-bold">保護者（親権者等）</h2>
           <dl className="mt-1 grid grid-cols-[6em_1fr] gap-y-1">
             <dt className="text-muted-foreground">氏名</dt>
-            <dd>{identity.name}</dd>
-            <dt className="text-muted-foreground">住所</dt>
-            <dd>{identity.address}</dd>
-            <dt className="text-muted-foreground">生年月日</dt>
-            <dd>
-              {identity.birth_date}（{identity.age_at_check} 歳）
-            </dd>
-            <dt className="text-muted-foreground">職業</dt>
-            <dd>{identity.occupation}</dd>
+            <dd>{identity.guardian_name}</dd>
+            <dt className="text-muted-foreground">続柄</dt>
+            <dd>{guardianRelationLabel(identity.guardian_relation)}</dd>
             <dt className="text-muted-foreground">本人確認</dt>
-            <dd>{identityMethodLabel(identity.method, identity.document_type)}</dd>
+            <dd>{identity.guardian_document_type ? identityDocumentLabel(identity.guardian_document_type) : '（書類の提示なし）'}</dd>
           </dl>
+          <p className="mt-2 rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{AGREEMENT_TEMPLATE.guardian_consent}（保護者の同意署名は本人確認の画面で記録済み。申込書 PDF に載ります）</p>
+        </>
+      ) : null}
 
-          {identity.guardian_name ? (
-            <>
-              <h2 className="mt-5 font-bold">保護者（親権者等）</h2>
-              <dl className="mt-1 grid grid-cols-[6em_1fr] gap-y-1">
-                <dt className="text-muted-foreground">氏名</dt>
-                <dd>{identity.guardian_name}</dd>
-                <dt className="text-muted-foreground">続柄</dt>
-                <dd>{guardianRelationLabel(identity.guardian_relation)}</dd>
-                <dt className="text-muted-foreground">本人確認</dt>
-                <dd>{identity.guardian_document_type ? identityDocumentLabel(identity.guardian_document_type) : '（書類の提示なし）'}</dd>
-              </dl>
-              <p className="mt-2 rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{AGREEMENT_TEMPLATE.guardian_consent}（保護者の同意署名は本人確認の画面で記録済み。申込書 PDF に載ります）</p>
-            </>
-          ) : null}
+      <h2 className="mt-5 font-bold">売渡品目</h2>
+      <table className="mt-1 w-full">
+        <thead className="text-xs text-muted-foreground">
+          <tr>
+            <th className="py-1 text-left font-normal">品名</th>
+            <th className="py-1 text-right font-normal">数量</th>
+            <th className="py-1 text-right font-normal">単価</th>
+            <th className="py-1 text-right font-normal">金額</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i) => (
+            <tr key={i.id} className="border-t">
+              <td className="py-1">
+                {i.product_name}
+                {i.condition_rank ? <span className="ml-1 text-xs text-muted-foreground">（{i.condition_rank}）</span> : null}
+              </td>
+              <td className="py-1 text-right tabular-nums">{i.quantity}</td>
+              <td className="py-1 text-right tabular-nums">{formatYen(i.unit_price)}</td>
+              <td className="py-1 text-right tabular-nums">{formatYen(i.unit_price * i.quantity)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t font-bold">
+            <td className="py-2">合計 {count} 点</td>
+            <td colSpan={3} className="py-2 text-right text-lg tabular-nums">
+              {formatYen(total)}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
 
-          <h2 className="mt-5 font-bold">売渡品目</h2>
-          <table className="mt-1 w-full">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-1 text-left font-normal">品名</th>
-                <th className="py-1 text-right font-normal">数量</th>
-                <th className="py-1 text-right font-normal">単価</th>
-                <th className="py-1 text-right font-normal">金額</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((i) => (
-                <tr key={i.id} className="border-t">
-                  <td className="py-1">
-                    {i.product_name}
-                    {i.condition_rank ? <span className="ml-1 text-xs text-muted-foreground">（{i.condition_rank}）</span> : null}
-                  </td>
-                  <td className="py-1 text-right tabular-nums">{i.quantity}</td>
-                  <td className="py-1 text-right tabular-nums">{formatYen(i.unit_price)}</td>
-                  <td className="py-1 text-right tabular-nums">{formatYen(i.unit_price * i.quantity)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t font-bold">
-                <td className="py-2">合計 {count} 点</td>
-                <td colSpan={3} className="py-2 text-right text-lg tabular-nums">
-                  {formatYen(total)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+      <div className="mt-5">{terms}</div>
+    </article>
+  )
+  const signing = (
+    <section className={compact ? 'space-y-1' : 'rounded-2xl border bg-card p-4'}>
+      <h2 className="font-bold">売渡人 署名</h2>
+      <p className="mb-2 text-sm">申込書の内容に同意し、売却を申し込むとともに、買取代金を現金で受領したことの署名です。{!compact && 'iPad をお客様に向けて、指かペンで署名してもらってください。'}</p>
+      <SignaturePad onChange={setSignature} disabled={pending} compact={compact} />
+    </section>
+  )
 
-          <h2 className="mt-5 font-bold">誓約事項</h2>
-          <ol className="mt-1 list-decimal space-y-1 pl-5">
-            {AGREEMENT_TEMPLATE.pledges.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ol>
-
-          <h2 className="mt-5 font-bold">個人情報の利用目的</h2>
-          <p className="mt-1">{AGREEMENT_TEMPLATE.privacy}</p>
-        </article>
-
-        {existing ? (
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm">
-            <span>署名済みです（{new Date(existing.signed_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}）。そのまま支払いに進めます。</span>
-            <Button type="button" variant="outline" size="sm" onClick={openPdf} disabled={pending || !existing.pdf_path}>
-              <FileText className="h-4 w-4" />
-              申込書 PDF を開く
-            </Button>
-          </section>
-        ) : (
-          <section className="rounded-2xl border bg-card p-4">
-            <h2 className="mb-1 font-bold">売渡人 署名</h2>
-            <p className="mb-3 text-xs text-muted-foreground">上記の内容に同意し、売却を申し込むとともに、買取代金を現金で受領したことの署名です。iPad をお客様に向けて、指かペンで署名してもらってください。</p>
-            <SignaturePad onChange={setSignature} disabled={pending} />
-          </section>
-        )}
+  return (
+    <div className={compact ? 'flex min-w-0 flex-1 flex-col md:sticky md:top-0 md:h-dvh md:flex-none' : 'flex flex-1 flex-col'}>
+      <BuySteps current="署名" orderNumber={order.order_number} />
+      <div className={compact
+        ? 'mx-auto grid w-full max-w-6xl flex-1 gap-3 p-3 md:min-h-0 md:grid-cols-2 md:grid-rows-1'
+        : 'mx-auto w-full max-w-3xl flex-1 space-y-4 p-4'}>
+        {compact ? (
+          <article className="rounded-2xl border bg-card p-4 text-sm leading-5 md:overflow-y-auto md:overscroll-contain">
+            <h1 className="mb-3 font-bold sm:text-base">{AGREEMENT_TEMPLATE.title}</h1>
+            {terms}
+          </article>
+        ) : agreement}
+        <div className={compact ? 'min-w-0 space-y-3 rounded-2xl border bg-card p-3 md:overflow-y-auto md:overscroll-contain' : undefined}>
+          {compact && (
+            <div className="flex items-center justify-between gap-2 border-b pb-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm">{identity.name} 様 ・ {count} 点</p>
+                <p className="text-2xl font-bold tabular-nums">{formatYen(total)}</p>
+              </div>
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button variant="outline" className="h-11 px-2"><FileText />本人情報・明細</Button>
+                </DialogTrigger>
+                <DialogContent className="max-h-[90dvh] gap-2 overflow-y-auto p-3 sm:max-w-3xl" aria-describedby={undefined}>
+                  <DialogTitle className="px-2 py-1">本人情報・売渡品目</DialogTitle>
+                  {agreement}
+                </DialogContent>
+              </Dialog>
+            </div>
+          )}
+          {existing ? (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm">
+              <span>署名済みです（{new Date(existing.signed_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}）。そのまま支払いに進めます。</span>
+              <Button type="button" variant="outline" size="sm" onClick={openPdf} disabled={pending || !existing.pdf_path}>
+                <FileText className="h-4 w-4" />
+                申込書 PDF を開く
+              </Button>
+            </section>
+          ) : signing}
+        </div>
       </div>
 
       <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t bg-card px-4 py-3">

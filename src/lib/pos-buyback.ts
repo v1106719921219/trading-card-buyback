@@ -64,6 +64,16 @@ export function applyConditionRate(listPrice: number, rate: number | string | nu
   return Math.floor(listPrice * r)
 }
 
+// 受付時の価格表に選択ランクを適用。自由入力や廃止済みランクに架空の基準額を付けない。
+export function appraisalReference(item: {
+  list_price?: number | null; condition_rank?: string | null; price_band_id?: string | null
+}, ranks: readonly ConditionRankLike[]) {
+  if (item.list_price == null) return null
+  if (item.price_band_id) return item.list_price
+  const rank = ranks.find(r => r.code === item.condition_rank)
+  return rank ? applyConditionRate(item.list_price, rank.rate) : null
+}
+
 /** 新しい店舗テナントに最初に入れる状態ランク表（設定タブで後から変えられる） */
 export const DEFAULT_CONDITION_RANKS: { code: string; label: string; rate: number | null; description: string; sort_order: number }[] = [
   { code: 'A', label: '美品', rate: 1, description: '目立つ傷・白かけなし', sort_order: 1 },

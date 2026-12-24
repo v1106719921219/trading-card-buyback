@@ -2,8 +2,9 @@
 
 import { Button } from '@/components/ui/button'
 import { ArrowRight, X } from 'lucide-react'
-import { formatYen, needsItemRank, sumAppraisal } from '@/lib/pos-buyback'
-import type { OrderItem } from '@/types/database'
+import { PriceChange } from '@/components/pos/unit-price'
+import { appraisalReference, formatYen, needsItemRank, sumAppraisal } from '@/lib/pos-buyback'
+import type { ConditionRank, OrderItem } from '@/types/database'
 
 /**
  * 査定明細（右側の固定パネル）。査定・提示の両方で使う。
@@ -19,6 +20,8 @@ export function SummaryPane({
   busy,
   collecting = false,
   onGrade,
+  ranks,
+  onEditPrice,
 }: {
   items: OrderItem[]
   customerLabel: string
@@ -29,6 +32,8 @@ export function SummaryPane({
   selectedId?: string | null
   busy?: boolean
   collecting?: boolean
+  ranks?: ConditionRank[]
+  onEditPrice?: (item: OrderItem) => void
   onGrade?: (id?: string) => void
 }) {
   const { count, total } = sumAppraisal(items)
@@ -80,6 +85,7 @@ export function SummaryPane({
                           </button>
                         ) : i.condition_rank ? <span className="rounded bg-muted px-1.5">{i.condition_rank}</span> : null}
                         {i.price_band_id ? <span className="rounded bg-muted px-1.5">まとめ</span> : null}
+                        {ranks && <PriceChange reference={appraisalReference(i, ranks)} price={i.unit_price} />}
                         {deducted ? <span>価格表 {formatYen(i.list_price!)}</span> : null}
                         {i.deduction_reason ? <span>／ {i.deduction_reason}</span> : null}
                       </div>
@@ -98,7 +104,12 @@ export function SummaryPane({
                       )}
                     </td>
                     <td className="px-2 py-2 text-right tabular-nums">
-                      {onUpdateItem && (!collecting || i.price_band_id) ? (
+                      {onEditPrice && !needsItemRank(i) ? (
+                        <button type="button" disabled={busy} className="min-h-11 rounded-lg border px-1.5 text-primary"
+                          onClick={() => onEditPrice(i)}>
+                          {formatYen(i.unit_price)}<span className="block whitespace-nowrap text-xs">単価変更</span>
+                        </button>
+                      ) : onUpdateItem && (!collecting || i.price_band_id) ? (
                         <NumberCell
                           value={i.unit_price}
                           disabled={busy}
