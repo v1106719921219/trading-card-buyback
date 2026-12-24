@@ -633,12 +633,15 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
 export async function markTicketPrinted(orderId: string): Promise<ActionResult> {
   const { user, error } = await requirePosUser()
   if (error || !user) return { error }
+  if (!uuid.safeParse(orderId).success) return { error: '受付を確認してください' }
   const db = await createClient()
   const { error: updateError } = await db
     .from('orders')
     .update({ ticket_printed_at: new Date().toISOString() })
     .eq('tenant_id', user.tenant_id)
+    .eq('channel', 'store')
     .eq('id', orderId)
+    .select('id').single()
   if (updateError) return { error: sanitizeError(updateError) }
   return {}
 }

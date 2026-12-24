@@ -19,7 +19,7 @@ export default async function CheckinPage() {
     return <CheckinUnavailable message="LINEチェックインは準備中です。受付はスタッフにお声がけください" />
   }
   const storeName = resolveReceiptHeader(tenant).store_name
-  return <CheckinLiff liffId={tenant.line_liff_id} storeName={storeName} />
+  return <CheckinLiff liffId={tenant.line_liff_id} storeName={storeName} waitingTicket={tenant.slug === 'yamaguchi-cardshop' && !!tenant.printer_address} />
 }
 
 function CheckinUnavailable({ message }: { message: string }) {

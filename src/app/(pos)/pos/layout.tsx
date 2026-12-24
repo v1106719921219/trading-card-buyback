@@ -5,6 +5,7 @@ import { logout } from '@/actions/auth'
 import { createClient } from '@/lib/supabase/server'
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
+import { WaitingTickets } from '@/components/pos/waiting-tickets'
 import { PosShell } from '@/components/pos/pos-shell'
 import { getCurrentOperatorName } from '@/lib/pos-operator'
 import { countHeldRequests } from '@/lib/pos-catalog'
@@ -76,7 +77,9 @@ export default async function PosLayout({ children }: { children: React.ReactNod
       operatorName={operatorName}
       badges={{ '/pos/stock': heldRequests }}
     >
-      {children}
+      {tenant.slug === 'yamaguchi-cardshop' ? (
+        <WaitingTickets address={tenant.printer_address ?? null}>{children}</WaitingTickets>
+      ) : children}
     </PosShell>
   )
 }

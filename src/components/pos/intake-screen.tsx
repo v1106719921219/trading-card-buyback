@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Search, UserPlus, ArrowRight, Plus, Minus, X, Printer, MessageCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { WaitingTicketPanel, useWaitingTickets } from '@/components/pos/waiting-tickets'
 import { BuySteps } from '@/components/pos/buy-steps'
 import {
   addAppraisalItem,
@@ -45,6 +46,8 @@ export function IntakeScreen({
   storeName: string
 }) {
   const router = useRouter()
+  const tickets = useWaitingTickets()
+  const waitingEnabled = !!tickets
   const [pending, startTransition] = useTransition()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<StoreCustomerHit[] | null>(null)
@@ -119,6 +122,10 @@ export function IntakeScreen({
   const [printingId, setPrintingId] = useState<string | null>(null)
   async function printTicket(o: OpenIntake) {
     if (!printerAddress) return
+    if (tickets && o.line_checkin) {
+      if (!o.ticket_printed_at || window.confirm('同じ番号の番号札を再発行しますか？')) tickets.issue(o.id)
+      return
+    }
     setPrintingId(o.id)
     const res = await sendIntakeTicket(printerAddress, {
       storeName,
@@ -145,6 +152,8 @@ export function IntakeScreen({
   useEffect(() => {
     if (!printerAddress) return
     for (const o of intakes) {
+      // 山口のLINE受付は共通の番号札処理だけで発行する。
+      if (waitingEnabled && o.line_checkin) continue
       if (!(o.line_checkin || o.kiosk_checkin) || o.ticket_printed_at || autoPrintedRef.current.has(o.id)) continue
       autoPrintedRef.current.add(o.id)
       void (async () => {
@@ -166,7 +175,7 @@ export function IntakeScreen({
         router.refresh()
       })()
     }
-  }, [intakes, printerAddress, storeName, router])
+  }, [intakes, printerAddress, storeName, router, waitingEnabled])
 
   // 受付画面を開いたままのiPadで、他の端末から届くLINEチェックインにも気づけるよう、一覧を定期的に読み直す
   useEffect(() => {
@@ -254,6 +263,7 @@ export function IntakeScreen({
     <div className="flex flex-1 flex-col">
       <BuySteps current="受付" />
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4">
+        <WaitingTicketPanel address={printerAddress} storeName={storeName} />
         <section className="rounded-2xl border bg-card p-4">
           <h2 className="mb-3 font-bold">お客様</h2>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -442,12 +452,14 @@ export function IntakeScreen({
                   ) : null}
                   {(o.line_checkin || o.kiosk_checkin) && printerAddress ? (
                     <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                      {o.ticket_printed_at ? '受付票 印刷済み' : '受付票 印刷中…'}
+                      {tickets && o.line_checkin
+                        ? (tickets.printing === o.id ? '番号札 発行中…' : o.ticket_printed_at ? '番号札 発行済み' : '番号札 未確認')
+                        : (o.ticket_printed_at ? '受付票 印刷済み' : '受付票 印刷中…')}
                     </span>
                   ) : null}
                   <div className="flex-1 text-sm">
                     <div className="font-medium">
-                      受付 {intakeNumberFromOrderNumber(o.order_number)} ・ {o.customer_name} 様
+                      {tickets && o.line_checkin ? '買取お待ち番号' : '受付'} {intakeNumberFromOrderNumber(o.order_number)} ・ {o.customer_name} 様
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {o.intake_count != null ? `持込 ${o.intake_count} 点 ・ ` : ''}
@@ -455,7 +467,11 @@ export function IntakeScreen({
                       {o.item_count > 0 ? ` ・ 明細 ${o.item_count} 点 ${formatYen(o.total_amount)}` : ''}
                     </div>
                   </div>
-                  {printerAddress ? (
+                  {printerAddress && tickets && o.line_checkin ? (
+                    <Button type="button" variant="outline" size="sm" disabled={!!tickets.printing} onClick={() => printTicket(o)}>
+                      <Printer className="h-4 w-4" />{o.ticket_printed_at ? '再発行' : '番号札を印刷'}
+                    </Button>
+                  ) : printerAddress ? (
                     <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={printingId === o.id} onClick={() => printTicket(o)} title="受付票を印刷">
                       <Printer className="h-4 w-4" />
                     </Button>

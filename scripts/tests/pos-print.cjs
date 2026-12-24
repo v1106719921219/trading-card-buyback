@@ -59,3 +59,22 @@ const noItems = p.commandsToEposBody(p.buildIntakeTicketCommands({
 assert.equal((noItems.match(/--------------------------------/g) || []).length, 1);
 
 console.log('pos-print: ok');
+
+const sample = {
+  storeName: '山口 & トレカ',
+  intakeNumber: '009',
+  createdAt: '2026-12-23T15:09:00Z',
+  customerName: '印字禁止',
+  orderNumber: 'ST-20261224-009',
+  itemNames: ['秘密の商品'],
+  lineUserId: 'secret-id',
+};
+const waiting = p.buildEposRequestXml(p.buildWaitingTicketCommands(sample));
+for (const part of ['山口 &amp; トレカ','買取お待ち番号','2026/12/24 00:09','<text width="4" height="4"/><text>009\n</text><text width="1" height="1"/>','買取カウンター']) {
+  assert.ok(waiting.includes(part), part);
+}
+for (const part of ['印字禁止','ST-20261224','秘密の商品','secret-id','再発行']) assert.ok(!waiting.includes(part));
+assert.equal(waiting.match(/<cut /g).length, 1);
+const reprint = p.commandsToEposBody(p.buildWaitingTicketCommands({...sample, reprint:true}));
+assert.ok(reprint.includes('再発行') && reprint.includes('009') && reprint.includes('00:09'));
+console.log('waiting ticket: ok');

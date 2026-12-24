@@ -39,7 +39,7 @@ function daysInMonth(year: number, month: number) {
   return new Date(year, month, 0).getDate()
 }
 
-export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: string }) {
+export function CheckinLiff({ liffId, storeName, waitingTicket = false }: { liffId: string; storeName: string; waitingTicket?: boolean }) {
   const [stage, setStage] = useState<Stage>('loading')
   const [error, setError] = useState('')
   const [name, setName] = useState('')
@@ -361,9 +361,10 @@ export function CheckinLiff({ liffId, storeName }: { liffId: string; storeName: 
 
         {stage === 'done' ? (
           <div className="w-full rounded-2xl border bg-card p-6">
-            <p className="text-sm text-muted-foreground">受付番号</p>
+            <p className="text-sm text-muted-foreground">{waitingTicket ? '買取お待ち番号' : '受付番号'}</p>
             <p className="mt-1 text-4xl font-bold tabular-nums">{intakeNumber}</p>
-            <p className="mt-4 text-sm">チェックインが完了しました。商品とこの画面をスタッフにお見せください。順番にご案内します。</p>
+            <p className="mt-4 text-sm">チェックインが完了しました。商品とこの画面をスタッフにお見せください。</p>
+            <p className="mt-2 text-sm">{waitingTicket ? '同じ番号の番号札をスタッフから受け取り、お呼びするまでお持ちください。' : '順番にご案内します。'}</p>
           </div>
         ) : null}
 
