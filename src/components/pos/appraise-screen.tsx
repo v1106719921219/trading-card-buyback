@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowRight, Layers, PencilLine, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ModelInput } from '@/components/pos/model-input'
 import { Input } from '@/components/ui/input'
+import { printAppraisal } from './zero-appraisal-button'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { UnitPriceDialog } from '@/components/pos/unit-price'
 import { ItemGrading } from '@/components/pos/item-grading'
@@ -320,6 +321,14 @@ export function AppraiseScreen({
       if (res.error) {
         toast.error(res.error)
         return
+      }
+      if (res.printRevision) {
+        try {
+          await printAppraisal(order.id, res.printRevision)
+          toast.success('受付 ' + intakeNumberFromOrderNumber(order.order_number) + ' の査定明細を1枚印刷しました。')
+        } catch {
+          toast.error('査定は保存済みです。用紙が出ていない場合は「提示」で査定明細を再印刷してください。', { duration: 15000 })
+        }
       }
       if (res.notified === false) toast.error('査定は保存しました。LINEの送信を確認できません。店頭でお呼び出しください。', { duration: 12000 })
       if (wait) {

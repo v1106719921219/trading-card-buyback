@@ -1,7 +1,5 @@
 'use client'
 
-import { buyDisplay } from '@/lib/pos-display'
-import { useDisplay } from './display-bridge'
 
 import { useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
@@ -18,12 +16,14 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { BuySteps } from '@/components/pos/buy-steps'
+import { useWaitingTickets } from './waiting-tickets'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import { SignaturePad } from '@/components/admin/signature-pad'
 import { saveIdentityCheck } from '@/actions/pos-checkout'
 import { walkAwayAppraisal } from '@/actions/pos-buyback'
 import {
   AGREEMENT_TEMPLATE,
+  agreementText,
   GUARDIAN_RELATIONS,
   IDENTITY_DOCUMENT_TYPES,
   calcAge,
@@ -74,9 +74,9 @@ export function IdentityScreen({
   customer: StoreCustomer | null
   existing: StoreIdentityCheck | null
 }) {
-  useDisplay(buyDisplay(order.order_number,items))
   const router = useRouter()
   const [pending, startTransition] = useTransition()
+  const zero = !!useWaitingTickets() && order.inspected_total_amount === 0
   const src = existing ?? customer
   // 本人確認書類の提示のみに統一（2026-12-04 決定）。既存の手書き記録を開いたときだけ、その内容で表示を保つ
   const [method] = useState<IdentityMethod>(existing?.method ?? 'id_document')
@@ -366,7 +366,7 @@ export function IdentityScreen({
 
               <div className="mt-4">
                 <h3 className="font-bold">保護者の同意署名</h3>
-                <p className="mb-2 mt-1 text-xs text-muted-foreground">{AGREEMENT_TEMPLATE.guardian_consent}　iPad を保護者に向けて署名してもらってください。この署名は申込書 PDF に残ります。</p>
+                <p className="mb-2 mt-1 text-xs text-muted-foreground">{zero ? agreementText(false,true,true).guardian_consent : AGREEMENT_TEMPLATE.guardian_consent}　iPad を保護者に向けて署名してもらってください。この署名は申込書 PDF に残ります。</p>
                 <SignaturePad onChange={setGuardianSignature} disabled={pending} />
               </div>
 

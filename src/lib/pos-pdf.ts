@@ -168,7 +168,7 @@ export async function generateAgreementPdf(
   // 署名
   ensureSpace(45)
   doc.setFontSize(9)
-  doc.text(snapshot.payment_method === 'bank_transfer' ? '上記の内容と本人名義の指定口座への銀行振込に同意し、売却を申し込みます。' : '上記の内容に同意し、売却を申し込むとともに、買取代金を現金で受領しました。', left, y)
+  doc.text(snapshot.payment_method === 'no_payment' ? '上記の商品を無償で店舗に譲り渡すことに同意します。代金の支払いはありません。' : snapshot.payment_method === 'bank_transfer' ? '上記の内容と本人名義の指定口座への銀行振込に同意し、売却を申し込みます。' : '上記の内容に同意し、売却を申し込むとともに、買取代金を現金で受領しました。', left, y)
   y += 6
   doc.text('お客様ご署名', left, y + 4)
   doc.setDrawColor(120)
@@ -251,7 +251,7 @@ export async function generateReceiptPdf(data: ReceiptData): Promise<Buffer> {
   if (data.store.license_number) text('古物商許可番号 ' + data.store.license_number, 8, true)
   if (data.store.invoice) text('登録番号 ' + data.store.invoice, 9, true)
   rule()
-  text('買取明細書', 13, true)
+  text(data.total === 0 ? 'お引き取り明細書' : '買取明細書', 13, true)
   if (data.customerName) text(data.customerName + ' 様', 11)
   text(data.transfer && data.paidOn ? '振込日 ' + data.paidOn.replaceAll('-', '/') : '日時 ' + formatDateTimeJst(data.paidAt))
   text('取引番号 ' + data.orderNumber + '（受付 ' + data.intakeNumber + '）', 8)
@@ -266,7 +266,7 @@ export async function generateReceiptPdf(data: ReceiptData): Promise<Buffer> {
   rule()
   if (subtotal !== data.total) text('調整額', 9, false, formatYen(data.total - subtotal))
   text('合計 ' + data.count + '点', 12, false, formatYen(data.total))
-  text('支払方法　' + (data.transfer ? '銀行振込' : '現金'), 10)
+  text('支払方法　' + (data.total === 0 ? '0円引取・お支払いなし' : data.transfer ? '銀行振込' : '現金'), 10)
   text('本人確認 済（' + data.identityLabel + '）', 8)
   rule()
   text(data.store.notes, 8)

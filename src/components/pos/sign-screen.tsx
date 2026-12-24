@@ -42,9 +42,10 @@ export function SignScreen({
   const [pending, startTransition] = useTransition()
   const [signature, setSignature] = useState<string | null>(null)
   const [transfer, setTransfer] = useState(existing?.content_snapshot.payment_method === 'bank_transfer')
-  const template = agreementText(transfer, compact)
-  const next = transfer ? '振込手続きへ' : '現金支払いへ'
   const { count, total } = sumAppraisal(items)
+  const zero = compact && total === 0
+  const template = agreementText(transfer, compact, zero)
+  const next = zero ? '支払いへ（0円引取）' : transfer ? '振込手続きへ' : '現金支払いへ'
 
   const [remote,setRemote] = useState<{id:string;revision:string} | null>(null)
   const revision = signedRevision(order,identity,items)
@@ -52,7 +53,7 @@ export function SignScreen({
   const method = transfer ? 'bank_transfer' : 'cash'
   const display = useDisplay(existing ? null : {
     ...buyDisplay(order.order_number,items), method, invoice,
-    mode: remote && !stale ? 'sign' : 'buy',
+    mode: remote && !stale ? (zero ? 'zeroSign' : 'sign') : 'buy',
     request: stale ? undefined : remote?.id,
     received: !!remote && !!signature,
   }, remote && !stale && !signature ? setSignature : undefined)
@@ -68,7 +69,7 @@ export function SignScreen({
       return
     }
     startTransition(async () => {
-      const res = await signAgreement(order.id, signature, method, remote?.revision)
+      const res = await signAgreement(order.id, signature, zero ? 'no_payment' : method, remote?.revision ?? (zero ? revision : undefined))
       if (res.error) {
         toast.error(res.error)
         return
@@ -186,13 +187,13 @@ export function SignScreen({
           signature ? <>
             <p className="text-sm font-bold text-emerald-700">署名を受信しました。確認して下の保存ボタンを押してください。</p>
             <Image alt="お客様の署名" unoptimized src={signature} width={480} height={156} className="h-32 w-full rounded-lg border bg-white object-contain"/>
-          </> : <p>{display === 'online' ? 'お客様用iPadで署名をお待ちしています。' : '接続を確認してください。この端末でも署名できます。'}</p>}
+          </> : <p>{display === 'online' ? 'お客様用iPadで署名をお待ちしています。署名欄が出ない場合はお客様用画面を再読み込みしてください。' : '接続を確認してください。この端末でも署名できます。'}</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={pending} onClick={()=>switchPad(false)}>この端末で署名</Button>
           {(signature || stale) && <Button disabled={pending || display!=='online'} onClick={()=>switchPad(true)}>署名を依頼し直す</Button>}
         </div>
       </div> : <>
-      <p className="mb-2 text-sm">{transfer ? '申込内容と銀行振込に同意のうえ、ご署名ください。' : '申込内容と現金の受領をご確認のうえ、ご署名ください。'}{!compact && 'iPad をお客様に向けて、指かペンで署名してもらってください。'}</p>
+      <p className="mb-2 text-sm">{zero ? 'お支払いがないことと、商品を店舗にお渡しいただくことをご確認のうえ、ご署名ください。' : transfer ? '申込内容と銀行振込に同意のうえ、ご署名ください。' : '申込内容と現金の受領をご確認のうえ、ご署名ください。'}{!compact && 'iPad をお客様に向けて、指かペンで署名してもらってください。'}</p>
       <SignaturePad key={String(transfer)} onChange={setSignature} disabled={pending} compact={compact} />
       </>}
     </section>
@@ -210,15 +211,15 @@ export function SignScreen({
               <h1 className="font-bold sm:text-base">{template.title}</h1>
               <span className="text-xs">{storeName} {invoice && '登録番号 ' + invoice}</span>
             </div>
-            <div role="group" aria-label="支払方法" className="my-2 flex gap-2">
+            {zero ? <p className="my-2 font-semibold">0円でお引き取り・お支払いなし</p> : <div role="group" aria-label="支払方法" className="my-2 flex gap-2">
               {[false, true].map(bank => <Button type="button" key={String(bank)} className="h-11 flex-1"
                 aria-pressed={bank === transfer} variant={bank === transfer ? 'default' : 'outline'}
                 disabled={pending || !!existing || (bank && !allowTransfer)}
                 onClick={() => { if (bank !== transfer) { switchPad(false); setTransfer(bank) } }}>
                 {bank ? '銀行振込' : '現金'}
               </Button>)}
-            </div>
-            {!allowTransfer && !existing && <p className="text-xs">銀行振込にはLINEチェックインが必要です。</p>}
+            </div>}
+            {!zero && !allowTransfer && !existing && <p className="text-xs">銀行振込にはLINEチェックインが必要です。</p>}
             {terms}
           </article>
         ) : agreement}

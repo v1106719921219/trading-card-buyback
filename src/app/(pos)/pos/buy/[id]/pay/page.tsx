@@ -15,7 +15,6 @@ export default async function PosPayPage({ params }: { params: Promise<{ id: str
   if (order.status === '振込済' || order.status === '振込確認済') redirect(`/pos/buy/${id}/done`)
   if (order.status !== '検品完了') redirect(`/pos/buy/${id}`)
   const [identity, agreement, tenant] = await Promise.all([loadIdentityCheck(id), loadAgreement(id), getTenant()])
-  if (tenant?.slug === 'yamaguchi-cardshop' && order.inspected_total_amount === 0 && items.length && items.every(i => i.unit_price === 0)) redirect(`/pos/buy/${id}/present`)
   if (!identity) redirect(`/pos/buy/${id}/identity`)
   if (!agreement) redirect(`/pos/buy/${id}/sign`)
   let transfer
@@ -27,7 +26,7 @@ export default async function PosPayPage({ params }: { params: Promise<{ id: str
     transfer = { agreement: agreement.id, registered: !!result.data, failed: !!result.error, manager: user.role !== 'staff', name: identity.name }
   }
   return (
-    <PayScreen key={agreement.id} transfer={transfer}
+    <PayScreen key={agreement.id} transfer={transfer} zero={tenant?.slug === 'yamaguchi-cardshop' && agreement.content_snapshot.payment_method === 'no_payment'}
       order={order}
       items={items}
       approvalThreshold={tenant?.high_value_approval_threshold ?? null}

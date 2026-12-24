@@ -3,7 +3,7 @@ import { intakeNumberFromOrderNumber } from './pos-buyback'
 
 export type DisplayLine = { name: string; price: number; qty: number; rank?: string | null }
 export type DisplayBill = {
-  mode: 'sale' | 'price' | 'buy' | 'sign' | 'pay'
+  mode: 'sale' | 'price' | 'buy' | 'sign' | 'zeroSign' | 'pay'
   lines: DisplayLine[]
   total: number
   number?: string
@@ -16,9 +16,9 @@ export type DisplayBill = {
 }
 type BuyItem = Pick<OrderItem, 'product_name' | 'condition_rank' | 'quantity' | 'unit_price'>
 export function buyDisplay(number: string, items: BuyItem[], amount?: number): DisplayBill {
-  const lines = items.map(i => ({ name: i.product_name, qty: i.quantity, price: i.unit_price, rank: i.condition_rank }))
-  return { mode: 'buy', number: intakeNumberFromOrderNumber(number), lines,
-    total: amount ?? lines.reduce((n,i) => n + i.qty * i.price, 0) }
+  // The printed quote is the customer's itemization. Do not broadcast the lines.
+  return { mode: 'buy', number: intakeNumberFromOrderNumber(number), lines: [],
+    total: amount ?? items.reduce((n,i) => n + i.quantity * i.unit_price, 0) }
 }
 
 // The staff client and server compare the signed revision. These IDs do not go to the second screen.
@@ -34,7 +34,7 @@ export type ScreenMessage =
   | { kind: 'unlink' }
 
 export function matchesSignature(msg: ScreenMessage, activeView: string, bill: DisplayBill | null) {
-  return msg.kind === 'signature' && !!activeView && msg.view === activeView && bill?.mode === 'sign'
+  return msg.kind === 'signature' && !!activeView && msg.view === activeView && (bill?.mode === 'sign' || bill?.mode === 'zeroSign')
     && !!bill.request && !bill.received && msg.request === bill.request && typeof msg.png === 'string'
     && msg.png.length <= 700022 && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/=]{489,}$/.test(msg.png)
 }

@@ -5,8 +5,16 @@ import { requirePosUser } from '@/lib/pos-auth'
 import { createClient } from '@/lib/supabase/server'
 import { formatDateTimeJst, intakeNumberFromOrderNumber, resolveReceiptHeader } from '@/lib/pos-buyback'
 
-/** 読み取り専用。確定した0円査定の現在の明細だけを返す。 */
+/** 提示用。支払い・在庫を変更せず、確定した版だけを印刷する。 */
+export async function appraisalReceipt(id: string, updatedAt: string) {
+  return readAppraisal(id, updatedAt, false)
+}
+
 export async function zeroAppraisalReceipt(id: string, updatedAt: string) {
+  return readAppraisal(id, updatedAt, true)
+}
+
+async function readAppraisal(id: string, updatedAt: string, zeroOnly: boolean) {
   const { tenant, user } = await requirePosUser()
   if (!user || tenant.slug !== 'yamaguchi-cardshop' || tenant.id !== user.tenant_id || !z.uuid().safeParse(id).success) {
     return { error: '山口店の受付をご確認ください。' }
@@ -18,17 +26,19 @@ export async function zeroAppraisalReceipt(id: string, updatedAt: string) {
     .eq('tenant_id', tenant.id).eq('channel', 'store').eq('id', id).maybeSingle()
   const items = data?.order_items ?? []
   const returned = data?.status === 'キャンセル' && data.notes?.includes('持ち帰り（査定のみで終了）')
-  if (error || !data || data.updated_at !== updatedAt || (data.status !== '検品完了' && !returned) ||
-      data.inspected_total_amount !== 0 || (data.paid_amount ?? 0) !== 0 || !items.length ||
-      !items.every(i => i.unit_price === 0 && i.quantity > 0)) {
-    return { error: '確定した0円の査定を確認できません。受付を開き直してください。' }
+  const amount = items.reduce((n, i) => n + i.unit_price * i.quantity, 0)
+  if (!updatedAt || error || !data || data.updated_at !== updatedAt || (data.status !== '検品完了' && !returned) ||
+      data.inspected_total_amount !== amount || (data.paid_amount ?? 0) !== 0 || !items.length ||
+      ((zeroOnly || returned) && amount !== 0) || !Number.isSafeInteger(amount) ||
+      !items.every(i => Number.isSafeInteger(i.unit_price) && i.unit_price >= 0 && Number.isSafeInteger(i.quantity) && i.quantity > 0)) {
+    return { error: '確定した査定内容を確認できません。受付を開き直してください。' }
   }
   return {
     address: tenant.printer_address,
     receipt: {
       store: resolveReceiptHeader(tenant), items, customerName: data.customer_name || undefined,
       orderNumber: data.order_number, intakeNumber: intakeNumberFromOrderNumber(data.order_number),
-      paidAtJst: formatDateTimeJst(new Date().toISOString()), amount: 0, appraisalOnly: true,
+      paidAtJst: formatDateTimeJst(new Date().toISOString()), amount, appraisalOnly: true,
       reprint: !!returned,
     },
   }

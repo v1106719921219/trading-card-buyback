@@ -1,8 +1,6 @@
 'use client'
 
-import { ZeroAppraisalButton } from './zero-appraisal-button'
-import { buyDisplay } from '@/lib/pos-display'
-import { DisplayStatus, useDisplay } from './display-bridge'
+import { printAppraisal, ZeroAppraisalButton } from './zero-appraisal-button'
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
@@ -32,7 +30,6 @@ import type { Order, OrderItem } from '@/types/database'
  * お客様に画面を向けて合計を見せる。「持ち帰る」は査定のみで終了（記録は残す）。
  */
 export function PresentScreen({ order, items }: { order: Order; items: OrderItem[] }) {
-  const display = useDisplay(buyDisplay(order.order_number,items))
   const router = useRouter()
   const [saving, startTransition] = useTransition()
   const [printing, setPrinting] = useState(false)
@@ -49,7 +46,7 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
   const qty = Number(quantity)
   const valid = !!target && Number.isSafeInteger(qty) && qty > 0 && qty <= target.quantity
   const next = total - (valid ? target.unit_price * qty : 0)
-  const canReturn = valid && qty < count && next > 0
+  const canReturn = valid && qty < count && next >= 0
 
   function partialCancel() {
     if (!target || !canReturn || pending) return
@@ -60,7 +57,17 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
           original: target.quantity, unitPrice: target.unit_price, total,
         })
         if (result.error) toast.error(result.error, { duration: 10000 })
-        else toast.success(target.product_name + ' ' + qty + '点を返却してください。残り ' + formatYen(next))
+        else {
+          toast.success(target.product_name + ' ' + qty + '点を返却してください。残り ' + formatYen(next))
+          if (result.printRevision) {
+            try {
+              await printAppraisal(order.id, result.printRevision)
+              toast.success('変更後の査定明細をお渡しください。')
+            } catch {
+              toast.error('変更は保存済みです。紙が出ていない場合は査定明細を再印刷してください。', { duration: 15000 })
+            }
+          }
+        }
       } catch {
         toast.error('更新結果を確認できません。再操作の前に明細をご確認ください')
       } finally {
@@ -101,18 +108,18 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
           <section className="rounded-2xl border bg-card px-4 py-10 text-center">
             <p className="text-sm text-muted-foreground">買取合計（{count} 点）</p>
             <p className="mt-2 text-6xl font-bold tabular-nums">{formatYen(total)}</p>
-            <p className="mt-4 text-sm text-muted-foreground">{display==='online' ? 'お客様用iPadに査定額を表示しています' : 'お客様にこの画面を向けて金額を確認してもらいます'}</p>
-            <p><DisplayStatus status={display}/></p>
+            <p className="mt-4 text-sm text-muted-foreground">{yamaguchi ? '受付番号を確認し、最新の査定明細をお客様にお渡しください。' : 'お客様にこの画面を向けて金額を確認してもらいます'}</p>
+            {yamaguchi && <div className="mt-3"><ZeroAppraisalButton key={order.updated_at} presentation id={order.id} updatedAt={order.updated_at} disabled={saving} onBusy={setPrinting}/></div>}
           </section>
           {yamaguchi && <Button variant="outline" className="h-12 text-base" disabled={pending}
             onClick={() => router.replace('/pos/buy')}>お客様待ち・受付一覧に戻る</Button>}
           {zero ? <section className="space-y-2 rounded-2xl border bg-card p-4 text-sm">
-            <ZeroAppraisalButton id={order.id} updatedAt={order.updated_at} disabled={saving} onBusy={setPrinting}/>
-            <p>お支払いはありません。商品をお返ししたら「持ち帰る」で終了してください。</p>
+            <h2 className="font-bold">0円でお引き取りする場合</h2>
+            <p>同意を確認し、本人確認・署名のあと「支払い」で在庫に入れます。返却する場合は「持ち帰る」を選んでください。</p>
           </section> : <section className="rounded-2xl border bg-card p-4 text-sm">
             <h2 className="mb-1 font-bold">この金額で進める場合</h2>
             <p className="text-muted-foreground">
-              本人確認 → 申込書への署名 → 現金のお渡し、の順です。署名は 1 回で、査定額への同意・誓約・受領を兼ねます。
+              本人確認 → 申込書への署名 → お支払いの順で進めます。
             </p>
           </section>}
         </div>
@@ -127,7 +134,7 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
             <ArrowLeft className="h-4 w-4" />
             査定に戻る
           </Button>
-          {yamaguchi && !zero && count > 1 && <Button type="button" variant="outline" disabled={pending}
+          {yamaguchi && count > 1 && <Button type="button" variant="outline" disabled={pending}
             onClick={() => { setReturnId(items[0].id); setQuantity('1') }}>
             一部キャンセル
           </Button>}
@@ -136,10 +143,10 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
             持ち帰る（査定のみで終了）
           </Button>
         </div>
-        {!zero && <Button type="button" onClick={() => router.push(`/pos/buy/${order.id}/identity`)} disabled={pending} className="h-12 px-6 text-base">
-          同意して本人確認へ
+        <Button type="button" onClick={() => router.push(`/pos/buy/${order.id}/identity`)} disabled={pending} className="h-12 px-6 text-base">
+          {zero ? '0円引取に同意・本人確認へ' : '同意して本人確認へ'}
           <ArrowRight className="h-4 w-4" />
-        </Button>}
+        </Button>
       </div>
 
       <AlertDialog open={!!target} onOpenChange={open => { if (!open && !pending) setReturnId('') }}>

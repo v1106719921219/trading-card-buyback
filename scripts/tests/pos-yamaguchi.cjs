@@ -56,6 +56,12 @@ const db = { from(table) {
     in(k,v){rows=rows.filter(r=>v.includes(r[k]));return this},
     update(v){patch=v;return this},delete(){remove=true;return this},
     insert(v){
+      if(table==='store_agreements'){
+        const row={...v,id:itemId,voided_at:null}
+        tables[table].push(row)
+        rows=[row]
+        return this
+      }
       if(table==='order_items'){
         const row={...v,id:tables.order_items.length ? itemId : id}
         tables[table].push(row)
@@ -265,11 +271,14 @@ async function testZeroWait(){
   const print=()=>actions.zeroAppraisalReceipt(id,'v1')
   assert.ok((await print()).error)
   const saved=await flow.confirmAppraisal(id)
+  assert.equal(saved.printRevision,'v1')
   assert.equal(saved.total,0)
   assert.equal(saved.notified,true)
   assert.equal(order.status,'検品完了')
   assert.equal((await scan.checkAppraisalTicket(order.order_number)).path,'/pos/buy/'+id)
-  assert.equal((await flow.confirmAppraisal(id)).total,0)
+  const resumed = await flow.confirmAppraisal(id)
+  assert.equal(resumed.total,0)
+  assert.equal(resumed.printRevision,undefined)
   assert.equal(calls.length,1)
   assert.match(calls[0],/003/)
   assert.ok(!calls[0].includes('円'))
@@ -298,7 +307,91 @@ async function testZeroWait(){
   delete tenant.invoice_registration_number
   console.log('PASS zero appraisal, no payment or writes, reprint, waiting, resume, single LINE, failed LINE')
 }
+async function testPaperAndIntake() {
+  const receipts = load('src/actions/pos-zero-appraisal.ts',deps)
+  const base = {tenant_id:tenant.id,order_id:id}
+  const row = {...base,id:itemId,product_name:'テストカード',quantity:3,inspected_quantity:3,unit_price:500,condition_rank:'A',created_at:'2026-12-24'}
+  const order = {id,tenant_id:tenant.id,channel:'store',order_number:'ST-20261224-005',payment_method:null,
+    status:'申込',updated_at:'r1',order_items:[row],paid_amount:0}
+  tables.orders=[order]
+  tables.order_items=[row]
+  tenant.printer_address='mock.local'
+  const first = await buy.confirmAppraisal(id)
+  assert.equal(first.printRevision,'r1')
+  const quote = await receipts.appraisalReceipt(id, first.printRevision)
+  assert.equal(quote.receipt.amount,1500)
+  assert.ok((await receipts.zeroAppraisalReceipt(id,'r1')).error)
+  const paper = p.buildEposRequestXml(p.buildPaidReceipt(quote.receipt))
+  for (const text of ['テストカード','3点 × 500円','1,500円','査定合計','取引は未成立']) assert.ok(paper.includes(text), text)
+  assert.equal(paper.match(/<cut /g).length,1)
+  assert.ok(!paper.includes('現金お支払い'))
+  assert.equal((await buy.confirmAppraisal(id)).printRevision,undefined)
+  assert.ok((await receipts.appraisalReceipt(id,'stale')).error)
+  row.unit_price=0
+  assert.ok((await receipts.appraisalReceipt(id,'r1')).error)
+  order.updated_at='r2'
+  order.inspected_total_amount=0
+  const identity = {...base,id:'identity',revoked_at:null,method:'id_document',document_type:'drivers_license',
+    name:'テスト',address:'山口',occupation:'会社員',birth_date:'1991-01-01',age_at_check:35}
+  const display = load('src/lib/pos-display.ts',{'./pos-buyback':deps['@/lib/pos-buyback']})
+  const checkout = load('src/actions/pos-checkout.ts',{...deps,
+    '@/lib/pos-display':display,'@/lib/payment-display':{jstToday:()=> '2026-12-24'},
+    'node:crypto':require('node:crypto'),'@/lib/pos-pdf':{generateAgreementPdf:async()=>Buffer.from('test')}
+  })
+  tables.store_identity_checks=[]
+  tables.store_agreements=[]
+  tables.kobutsu_ledger=[]
+  tables.order_payments=[]
+  tables.security_audit_events=[]
+  const rev = display.signedRevision(order,identity,[row])
+  const finish = () => checkout.completeZeroIntake(id,'r2',itemId)
+  assert.ok((await finish()).error)
+  tables.store_identity_checks=[identity]
+  assert.ok((await finish()).error)
+  const png = 'data:image/png;base64,'+'A'.repeat(540)
+  assert.ok((await checkout.signAgreement(id,png,'cash',rev)).error)
+  assert.ok((await checkout.signAgreement(id,png,'no_payment','stale')).error)
+  db.storage={from(bucket){assert.equal(bucket,'store-documents');return {upload:async()=>({error:null})}}}
+  const moves=[]
+  db.rpc=async(name,args)=>{assert.equal(name,'store_intake_paid_orders');assert.equal(args.p_tenant,tenant.id);moves.push(name);return {data:1}}
+  const result = await checkout.signAgreement(id,png,'no_payment',rev)
+  assert.equal(result.agreementId,itemId)
+  const signed=tables.store_agreements[0]
+  const snap=signed.content_snapshot
+  assert.equal(snap.total,0)
+  assert.equal(snap.payment_method,'no_payment')
+  assert.match(snap.pledges.join(''),/無償/)
+  assert.doesNotMatch(snap.pledges.join(''),/現金を?で?受領/)
+  assert.ok((await checkout.recordStoreCashPayment(id,'r2',itemId)).error)
+  assert.ok((await checkout.completeZeroIntake(id,'r1',itemId)).error)
+  row.quantity=2
+  assert.ok((await finish()).error)
+  row.quantity=3
+  row.unit_price=100
+  assert.ok((await finish()).error)
+  row.unit_price=0
+  assert.equal(order.status,'検品完了')
+  assert.equal(moves.length,0)
+  const done=await finish()
+  assert.equal(done.error,undefined)
+  assert.equal(done.amount,0)
+  assert.equal(order.status,'振込済')
+  assert.equal(order.payment_method,null)
+  assert.equal(order.paid_amount,0)
+  assert.ok((await finish()).error)
+  assert.equal(moves.length,1)
+  assert.equal(tables.kobutsu_ledger[0].total_amount,0)
+  assert.equal(tables.order_payments.length,0)
+  assert.equal(tables.security_audit_events[0].action,'store_zero_intake')
+  p.queueReceipt(id,0)
+  assert.equal(p.takeReceipt(id,0),true)
+  assert.equal(p.takeReceipt(id,0),false)
+  delete db.rpc; delete db.storage; delete tenant.printer_address
+  console.log('PASS: single quote on confirmation, reprint guards, signed zero intake, duplicate/stale rejection, stock call without payment')
+}
+
 async function run(){
+  await testPaperAndIntake()
   await testZeroWait()
   await ticketChecks()
   await pricingTest()

@@ -389,8 +389,19 @@ export interface ReceiptHeader {
 
 export type StoreHeader = Required<ReceiptHeader> & { invoice?: string }
 
-export function agreementText(transfer: boolean, yamaguchi: boolean) {
+export function agreementText(transfer: boolean, yamaguchi: boolean, zero = false) {
   if (!yamaguchi) return AGREEMENT_TEMPLATE
+  if (zero && !transfer) return {
+    ...AGREEMENT_TEMPLATE,
+    version: '2026-12-24.zero.1',
+    title: '0円引取申込書',
+    pledges: [
+      'お引き取り品は私の所有物で、盗品・遺失物・偽造品ではありません。',
+      '紙の査定明細に記載された商品を店舗に無償で譲り渡します。代金の支払いはありません。',
+      '記載した住所・氏名・職業・年齢は事実と相違ありません。',
+    ],
+    guardian_consent: '私は親権者（または未成年後見人）として、本商品の無償での引き渡しに同意します。',
+  }
   return {
     ...AGREEMENT_TEMPLATE,
     title: '買取申込書',
@@ -424,7 +435,8 @@ export function resolveReceiptHeader(tenant: {
 }
 
 export interface AgreementSnapshot {
-  payment_method?: 'cash' | 'bank_transfer'
+  payment_method?: 'cash' | 'bank_transfer' | 'no_payment'
+  zero_revision?: string
   template_version: string
   title: string
   order_number: string
@@ -463,7 +475,8 @@ export function buildAgreementSnapshot(input: {
   witnessedByName: string
 }): AgreementSnapshot {
   const { count, total } = sumAppraisal(input.items)
-  const terms = agreementText(!!input.transfer, !!input.yamaguchi)
+  const zero = !!input.yamaguchi && !input.transfer && total === 0
+  const terms = agreementText(!!input.transfer, !!input.yamaguchi, zero)
   const g = input.identity
   const guardian =
     g.guardian_name && g.guardian_relation
@@ -472,11 +485,11 @@ export function buildAgreementSnapshot(input: {
           relation: g.guardian_relation,
           relation_label: guardianRelationLabel(g.guardian_relation),
           document_label: g.guardian_document_type ? identityDocumentLabel(g.guardian_document_type) : null,
-          consent: AGREEMENT_TEMPLATE.guardian_consent,
+          consent: terms.guardian_consent,
         }
       : null
   return {
-    payment_method: input.transfer ? 'bank_transfer' : 'cash',
+    payment_method: zero ? 'no_payment' : input.transfer ? 'bank_transfer' : 'cash',
     template_version: terms.version,
     title: terms.title,
     order_number: input.orderNumber,
