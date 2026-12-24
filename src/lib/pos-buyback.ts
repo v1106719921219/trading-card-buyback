@@ -98,6 +98,11 @@ export function sumAppraisal(items: AppraisalItemLike[]): { count: number; total
   )
 }
 
+// まとめ買取は価格帯で確定するため、個別の状態ランクは不要。
+export function needsItemRank(item: { price_band_id?: string | null; condition_rank?: string | null }) {
+  return !item.price_band_id && !item.condition_rank?.trim()
+}
+
 export interface AppraisalItemInput {
   product_id: string | null
   product_name: string

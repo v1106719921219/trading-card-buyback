@@ -16,6 +16,7 @@ export function SummaryPane({
   onUpdateItem,
   selectedId,
   busy,
+  collecting = false,
 }: {
   items: OrderItem[]
   customerLabel: string
@@ -25,12 +26,13 @@ export function SummaryPane({
   onUpdateItem?: (itemId: string, patch: { quantity?: number; unit_price?: number }) => void
   selectedId?: string | null
   busy?: boolean
+  collecting?: boolean
 }) {
   const { count, total } = sumAppraisal(items)
   return (
     <aside className="flex h-full flex-col rounded-2xl border bg-card">
       <div className="border-b px-4 py-3">
-        <h2 className="font-bold">査定明細</h2>
+        <h2 className="font-bold">{collecting ? '登録した商品' : '査定明細'}</h2>
         <p className="text-xs text-muted-foreground">{customerLabel}</p>
       </div>
       <div className="flex-1 overflow-y-auto">
@@ -63,6 +65,7 @@ export function SummaryPane({
                     <td className="px-3 py-2">
                       <div className="font-medium leading-tight">{i.product_name}</div>
                       <div className="mt-0.5 flex flex-wrap gap-1 text-xs text-muted-foreground">
+                        {collecting && !i.condition_rank && !i.price_band_id && <span className="text-amber-800">ランク未設定</span>}
                         {i.condition_rank ? <span className="rounded bg-muted px-1.5">{i.condition_rank}</span> : null}
                         {i.price_band_id ? <span className="rounded bg-muted px-1.5">まとめ</span> : null}
                         {deducted ? <span>価格表 {formatYen(i.list_price!)}</span> : null}
@@ -74,7 +77,7 @@ export function SummaryPane({
                         <NumberCell
                           value={i.quantity}
                           disabled={busy}
-                          className="w-12"
+                          className={collecting ? 'h-10 w-14 text-base' : 'w-12'}
                           min={1}
                           onCommit={(v) => onUpdateItem(i.id, { quantity: v })}
                         />
@@ -83,7 +86,7 @@ export function SummaryPane({
                       )}
                     </td>
                     <td className="px-2 py-2 text-right tabular-nums">
-                      {onUpdateItem ? (
+                      {onUpdateItem && (!collecting || i.price_band_id) ? (
                         <NumberCell
                           value={i.unit_price}
                           disabled={busy}
@@ -119,7 +122,7 @@ export function SummaryPane({
         )}
       </div>
       <div className="flex items-end justify-between border-t px-4 py-3">
-        <span className="text-sm text-muted-foreground">合計 {count} 点</span>
+        <span className="text-sm text-muted-foreground">{collecting ? '仮合計' : '合計'} {count} 点</span>
         <span className="text-2xl font-bold tabular-nums">{formatYen(total)}</span>
       </div>
     </aside>
@@ -157,8 +160,8 @@ function NumberCell({
       }}
       onBlur={(e) => {
         const v = Number(e.target.value)
-        if (Number.isInteger(v) && v >= min && v !== value) onCommit(v)
-        else e.target.value = String(value)
+        e.target.value = String(value)
+        if (Number.isSafeInteger(v) && v >= min && v !== value) onCommit(v)
       }}
       className={['rounded border bg-background px-1 py-0.5 text-right tabular-nums', className ?? ''].join(' ')}
     />
