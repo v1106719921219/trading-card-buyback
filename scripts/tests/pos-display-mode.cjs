@@ -15,7 +15,7 @@ function load(name) {
   const js = ts.transpileModule(fs.readFileSync('src/lib/' + name + '.ts','utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
-  vm.runInNewContext(js, { module: m, exports: m.exports, window: windowMock, navigator: nav,
+  vm.runInNewContext(js, { module: m, exports: m.exports, window: windowMock, navigator: nav, getComputedStyle: el => el.style,
     crypto: require('node:crypto').webcrypto, TextEncoder, TextDecoder, require: () => ({}) })
   return m.exports
 }
@@ -45,6 +45,24 @@ async function run() {
   for (const key of ['id','scope','start_url']) assert.equal(manifest[key], '/display')
   assert.equal(manifest.display, 'standalone')
   assert.match(fs.readFileSync('src/app/display/page.tsx','utf8'), /customer-display\.webmanifest/)
+  const { allowDisplayPan } = load('pos-display-mode')
+  const pane = { scrollHeight: 500, clientHeight: 300, scrollTop: 0, style: { overflowY:'auto' } }
+  const row = { closest: () => pane }
+  assert.equal(allowDisplayPan({ closest: () => null }, 25), false)
+  assert.equal(allowDisplayPan(row, 25), false)
+  assert.equal(allowDisplayPan(row, -25), true)
+  pane.scrollTop = 100
+  assert.equal(allowDisplayPan(row, 10), true)
+  assert.equal(allowDisplayPan(row, -10), true)
+  pane.scrollTop = 200
+  assert.equal(allowDisplayPan(row, -15), false)
+  assert.equal(allowDisplayPan(row, 15), true)
+  pane.scrollHeight = pane.clientHeight
+  assert.equal(allowDisplayPan(row, 15), false)
+  assert.equal(allowDisplayPan(row, -15), false)
+  pane.parentElement = { closest: () => ({ ...pane, scrollHeight: 700, scrollTop: 50 }) }
+  assert.equal(allowDisplayPan(row, -15), true)
+  console.log('PASS: fixed welcome screen, scrollable lines, both edges, nested signature layout')
   const { fragment } = await load('pos-display-link').createInvite()
   const origin = 'https://yamaguchi-cardshop.kaitorisquare.com'
   const value = origin + '/display#' + fragment

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, PenLine } from 'lucide-react'
+import { containDisplayScroll } from '@/lib/pos-display-mode'
 import { DisplayPairCamera, FullscreenButton, useDisplayMode } from './display-mode'
 import { SignaturePad } from '@/components/admin/signature-pad'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,10 @@ type Connection = ReturnType<typeof connectDisplay>
 
 export function CustomerDisplay({store}:{store:string}) {
   const mode=useDisplayMode()
+  const screen=useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (screen.current) return containDisplayScroll(screen.current)
+  }, [])
   const [status,setStatus]=useState(waiting)
   const [bill,setBill]=useState<DisplayBill|null>(null)
   const [code,setCode]=useState('')
@@ -124,7 +129,7 @@ export function CustomerDisplay({store}:{store:string}) {
   async function sign(request:string, png:string) {
     return await channel.current?.send({kind:'signature',view:view.current,request,png})
   }
-  return <main className="flex h-dvh flex-col overflow-hidden bg-[#f7f5f0] text-[#202925]">
+  return <main ref={screen} className="fixed inset-0 flex h-dvh flex-col overflow-hidden overscroll-none bg-[#f7f5f0] text-[#202925]">
     <header className="flex shrink-0 items-center justify-between border-b border-black/10 px-[4vw] py-3">
       <strong className="text-lg tracking-wide">{store}</strong>
       <div className="flex items-center gap-4">
@@ -175,7 +180,7 @@ function BillPanel({bill}:{bill:DisplayBill}) {
     </div>
     <section className="flex min-h-0 flex-col rounded-2xl border border-black/5 bg-white px-6 py-4">
       <h2 className="border-b pb-3 text-lg font-semibold">商品明細　{bill.lines.reduce((n,l)=>n+l.qty,0)}点</h2>
-      <div className="min-h-0 overflow-auto text-lg"><Lines bill={bill}/></div>
+      <div data-display-scroll className="min-h-0 overflow-auto overscroll-none text-lg"><Lines bill={bill}/></div>
     </section>
   </div>
 }
@@ -197,13 +202,13 @@ function SignPanel({bill,onSubmit}:{bill:DisplayBill;onSubmit:(request:string,pn
     <h1 className="text-3xl font-bold">署名をレジに送りました</h1>
     <p>スタッフの確認をお待ちください。</p>
   </div>
-  return <div className="grid min-h-0 flex-1 gap-4 p-4 md:grid-cols-2 md:grid-rows-1 max-md:overflow-auto">
+  return <div data-display-scroll className="grid min-h-0 flex-1 gap-4 overscroll-none p-4 md:grid-cols-2 md:grid-rows-1 max-md:overflow-auto">
     <article className="flex min-h-0 flex-col rounded-2xl bg-white p-4 max-md:min-h-60">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h1 className="text-lg font-bold">{details?'買取商品明細':terms.title}</h1>
         <Button variant="outline" onClick={()=>setDetails(v=>!v)}>{details?'確認事項に戻る':'明細を確認'}</Button>
       </div>
-      <div className="overflow-auto text-sm leading-relaxed">
+      <div data-display-scroll className="overflow-auto overscroll-none text-sm leading-relaxed">
         {details ? <Lines bill={bill}/> : <>
           {bill.invoice && <p className="text-xs">登録番号 {bill.invoice}</p>}
           <h2 className="mt-2 font-bold">ご確認事項</h2>
@@ -213,7 +218,7 @@ function SignPanel({bill,onSubmit}:{bill:DisplayBill;onSubmit:(request:string,pn
         </>}
       </div>
     </article>
-    <section className="flex min-w-0 flex-col justify-center gap-3 rounded-2xl bg-white p-4 md:overflow-auto">
+    <section data-display-scroll className="flex min-w-0 flex-col justify-center-safe gap-3 overflow-visible overscroll-none rounded-2xl bg-white p-4 md:overflow-auto">
       <p className="font-bold">買取金額 ・ {transfer?'銀行振込':'現金'}</p>
       <strong className="text-4xl tabular-nums text-[#ae3c17]">{formatYen(bill.total)}</strong>
       <h2 className="flex items-center gap-2 text-lg font-bold"><PenLine className="size-5"/>お客様ご署名</h2>
