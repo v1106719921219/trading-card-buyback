@@ -37,7 +37,10 @@ const {checkAppraisalTicket:check}=load('src/actions/pos-ticket-scan.ts',{
 ;(async()=>{
   for(const code of [qr,barcode]) assert.equal((await check(scannedTicket(code))).path,'/pos/buy/'+id+'/appraise')
   for(const x of ['ST-20261223-003','003','test',qr]) assert.ok((await check(x)).error)
-  for(const [key,value] of [['tenant_id','other'],['channel','online'],['status','検品完了'],['status','振込済'],['status','キャンセル']]){
+  row.status='検品完了'
+  for(const code of [qr,barcode]) assert.equal((await check(scannedTicket(code))).path,'/pos/buy/'+id)
+  row.status='申込'
+  for(const [key,value] of [['tenant_id','other'],['channel','online'],['status','振込済'],['status','キャンセル']]){
     const orig=row[key];row[key]=value
     for(const code of [qr,barcode]) assert.ok((await check(scannedTicket(code))).error)
     row[key]=orig

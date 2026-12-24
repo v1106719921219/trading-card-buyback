@@ -12,7 +12,7 @@ import { calculatePricing, missingBase, pricingFor, formatYen, needsItemRank, pl
 import type { ConditionRank, Order, OrderItem, PosPricing } from '@/types/database'
 
 
-export function ItemGrading({ initialId, order, items: savedItems, ranks, customerLabel, confirming, onBack, onConfirm }: {
+export function ItemGrading({ initialId, order, items: savedItems, ranks, customerLabel, confirming, onBack, onConfirm, onWait }: {
   initialId: string
   order: Order
   items: OrderItem[]
@@ -21,6 +21,7 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
   confirming: boolean
   onBack: () => void
   onConfirm: () => void
+  onWait: () => void
 }) {
   const router = useRouter()
   useEffect(() => {
@@ -154,7 +155,12 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
             onClick={() => document.getElementById('grade-' + missing[0].id)?.scrollIntoView({ block: 'center' })}>
             未設定の行へ（残り {missing.length} 行）
           </Button>
-        ) : <Button type="button" className="h-12 px-6 text-base" disabled={busy || !items.length} onClick={onConfirm}>査定結果を提示<ArrowRight /></Button>}
+        ) : <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" className="h-12" disabled={busy || !items.length} onClick={onWait}>
+            {order.line_push_user_id ? '査定完了・LINEで呼び出して受付へ' : '査定完了・受付に戻る'}
+          </Button>
+          <Button type="button" className="h-12 px-5 text-base" disabled={busy || !items.length} onClick={onConfirm}>査定結果を提示<ArrowRight /></Button>
+        </div>}
       </div>
       {draft && <UnitPriceDialog item={draft} extra ranks={ranks} busy={busy}
         onClose={() => setDraft(null)} onSave={(price, reason, pricing) => save(draft, draft.condition_rank ?? null, price, reason, pricing)} />}

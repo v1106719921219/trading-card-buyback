@@ -314,11 +314,18 @@ export function AppraiseScreen({
     })
   }
 
-  function next() {
+  function next(wait = false) {
     startTransition(async () => {
       const res = await confirmAppraisal(order.id)
       if (res.error) {
         toast.error(res.error)
+        return
+      }
+      if (res.notified === false) toast.error('査定は保存しました。LINEの送信を確認できません。店頭でお呼び出しください。', { duration: 12000 })
+      if (wait) {
+        if (res.notified !== false) toast.success('受付 ' + intakeNumberFromOrderNumber(order.order_number) +
+          (res.notified ? ' の査定完了をLINEでお知らせしました。' : ' の査定を保存しました。') + '店舗控えのスキャンで再開できます。')
+        router.replace('/pos/buy')
         return
       }
       router.push(`/pos/buy/${order.id}/present`)
@@ -341,7 +348,7 @@ export function AppraiseScreen({
   const needsGradingStep = perItem && !locked && hasSingles
   if (grading !== null && needsGradingStep) {
     return <ItemGrading order={order} items={items} ranks={ranks} customerLabel={customerLabel}
-      initialId={grading} confirming={pending} onBack={() => setGrading(null)} onConfirm={next} />
+      initialId={grading} confirming={pending} onBack={() => setGrading(null)} onConfirm={() => next()} onWait={() => next(true)} />
   }
 
   return (
@@ -658,7 +665,12 @@ export function AppraiseScreen({
             受付に戻る
           </Link>
         </Button>
-        <Button type="button" onClick={needsGradingStep ? () => openGrading() : next}
+        {perItem && !locked && !needsGradingStep && items.length > 0 && (
+          <Button type="button" variant="outline" className="ml-auto h-12" disabled={pending} onClick={() => next(true)}>
+            {order.line_push_user_id ? '査定完了・LINEで呼び出して受付へ' : '査定完了・受付に戻る'}
+          </Button>
+        )}
+        <Button type="button" onClick={needsGradingStep ? () => openGrading() : () => next()}
           disabled={pending || items.length === 0} className="h-12 px-6 text-base">
           {needsGradingStep || (perItem && !items.length) ? '② 状態ランクを入力' : '査定結果を提示'}
           <ArrowRight className="h-4 w-4" />
