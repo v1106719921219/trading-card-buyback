@@ -12,6 +12,7 @@ export type PrintCommand =
   | { type: 'text'; value: string }
   | { type: 'feed'; lines?: number }
   | { type: 'qr'; value: string }
+  | { type: 'barcode'; value: string }
   | { type: 'image'; data: string; height: number }
   | { type: 'cut' }
 
@@ -33,6 +34,8 @@ export function commandsToEposBody(commands: PrintCommand[]): string {
           return `<text>${escapeXml(c.value)}</text>`
         case 'feed':
           return c.lines && c.lines > 1 ? `<feed line="${c.lines}"/>` : `<feed/>`
+        case 'barcode':
+          return '<barcode type="code128" width="2" height="72" hri="below" align="center">{B' + escapeXml(c.value) + '</barcode>'
         case 'qr':
           return `<symbol type="qrcode_model_2" level="level_m" width="5">${escapeXml(c.value)}</symbol>`
         case 'image':
@@ -146,7 +149,7 @@ export type WaitingTicket = {
   reprint?: boolean
 }
 
-export type WaitingTicketPair = WaitingTicket & { customerName: string; orderId?: string }
+export type WaitingTicketPair = WaitingTicket & { customerName: string; orderId?: string; orderNumber?: string }
 
 function waitingHeader(ticket: WaitingTicket, copy: 'customer' | 'store'): PrintCommand[] {
   const stamp = new Intl.DateTimeFormat('ja-JP', {
@@ -185,6 +188,10 @@ export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[
 }
 
 function buildStoreCopy(ticket: WaitingTicketPair): PrintCommand[] {
+  // 12文字のCODE128-Bなら、左右の余白を含めて58mm紙の384ドットにも収まる。
+  const parts = /^ST-(\d{8})-(\d{3})$/.exec(ticket.orderNumber ?? '')
+  const barcode = ticket.orderId && parts ? 'Y' + parts[1] + parts[2] :
+    !ticket.orderId && ticket.intakeNumber === '000' ? 'Y00000000000' : null
   // お客様の入力から改行・制御文字を取り除き、氏名欄の外に印字させない。
   const name = ticket.customerName.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
   return [
@@ -208,6 +215,12 @@ function buildStoreCopy(ticket: WaitingTicketPair): PrintCommand[] {
     { type: 'feed' },
     { type: 'qr', value: 'https://yamaguchi-cardshop.kaitorisquare.com/pos/buy' + (ticket.orderId ? '/' + ticket.orderId : '') },
     { type: 'feed' },
+    ...(barcode ? [
+      { type: 'text', value: 'スキャナーで査定開始\n' },
+      { type: 'feed' },
+      { type: 'barcode', value: barcode },
+      { type: 'feed' },
+    ] as PrintCommand[] : []),
     { type: 'text', value: '【店舗保管用】お渡し禁止\n' },
     { type: 'feed', lines: 2 },
     { type: 'cut' },

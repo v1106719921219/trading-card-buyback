@@ -82,7 +82,7 @@ assert.equal(pb.isMinor(17), true);
 assert.equal(pb.isMinor(18), false);
 assert.equal(pb.identityMethodLabel('id_document', 'drivers_license'), '運転免許証の提示');
 assert.equal(pb.identityMethodLabel('handwritten', null), '面前での手書き');
-assert.equal(pb.IDENTITY_DOCUMENT_TYPES.find(d => d.value === 'health_insurance').photoAllowed, false);
+assert.equal(pb.IDENTITY_DOCUMENT_TYPES.some(d => d.value === 'health_insurance'), false);
 
 // 台帳の品目
 same(pb.buildLedgerItems([

@@ -10,6 +10,7 @@
  */
 
 import type { Tenant } from '@/lib/tenant'
+import { signedRevision } from '@/lib/pos-display'
 import { verifyTransferOwner } from '@/lib/pos-transfer'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -285,7 +286,7 @@ export async function saveIdentityCheck(orderId: string, input: IdentityInput): 
 // 申込書兼受領書への署名
 // ---------------------------------------------------------------------------
 
-export async function signAgreement(orderId: string, signatureDataUrl: string, method: 'cash' | 'bank_transfer' = 'cash'): Promise<ActionResult<{ agreementId: string }>> {
+export async function signAgreement(orderId: string, signatureDataUrl: string, method: 'cash' | 'bank_transfer' = 'cash', revision?: string): Promise<ActionResult<{ agreementId: string }>> {
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const { order, items, error: orderError } = await loadStoreOrder(user.tenant_id, orderId)
@@ -294,6 +295,9 @@ export async function signAgreement(orderId: string, signatureDataUrl: string, m
   if (items.length === 0) return { error: '明細がありません' }
   const identity = await loadActiveIdentity(user.tenant_id, orderId)
   if (!identity) return { error: '先に本人確認を記録してください' }
+  if (revision !== undefined && revision !== signedRevision(order,identity,items)) {
+    return { error: '署名中に受付または明細が変わりました。再読み込みしてもう一度署名してください' }
+  }
   const existing = await loadActiveAgreement(user.tenant_id, orderId)
   const transfer = method === 'bank_transfer'
   const yamaguchi = tenant.slug === 'yamaguchi-cardshop'

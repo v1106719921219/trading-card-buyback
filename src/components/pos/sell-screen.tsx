@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { completeSale, findSellable, type SellableHit } from '@/actions/pos-sales'
 import { findOripaPrizeByBarcode, markOripaDraw } from '@/actions/pos-oripa'
 import { OripaDrawPanel } from '@/components/pos/oripa-draw-panel'
+import { DisplayStatus, useDisplay } from './display-bridge'
 import { formatYen } from '@/lib/pos-buyback'
 import { addToCart, cartKey, cartTotals, changeDue, daysSince, setCartQuantity, toSaleLines, type CartLine } from '@/lib/pos-sales'
 import { oripaRemaining, type SellOripa } from '@/lib/pos-oripa'
@@ -37,6 +38,14 @@ export function SellScreen({ bands, oripas = [], registerOpen }: { bands: PriceB
   const { count, total, tax } = cartTotals(cart)
   const tenderedNum = tendered.trim() === '' ? NaN : Number(tendered)
   const change = Number.isInteger(tenderedNum) ? changeDue(total, tenderedNum) : null
+
+  const display = useDisplay(mode === 'check'
+    ? checked?.sale_price != null ? {mode:'price',total:checked.sale_price,lines:[{name:checked.name,qty:1,price:checked.sale_price}]} : null
+    : !cart.length ? null : {
+        mode:'sale',total,tax,
+        lines:cart.map(l => ({name:l.name,price:l.unitPrice,qty:l.quantity})),
+        tendered:Number.isSafeInteger(tenderedNum) && tenderedNum >= 0 ? tenderedNum : undefined,
+      })
 
   function put(line: CartLine) {
     const res = addToCart(cart, line)
@@ -142,6 +151,7 @@ export function SellScreen({ bands, oripas = [], registerOpen }: { bands: PriceB
       <div className="flex min-w-0 flex-1 flex-col gap-4 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="mr-auto text-lg font-bold">販売</h1>
+          <DisplayStatus status={display}/>
           <div className="flex rounded-lg border p-0.5 text-sm">
             <button type="button" onClick={() => { setMode('sell'); setChecked(null) }} className={`rounded-md px-3 py-1.5 ${mode === 'sell' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}>
               カートに入れる

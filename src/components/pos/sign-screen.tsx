@@ -1,5 +1,8 @@
 'use client'
 
+import { buyDisplay, signedRevision } from '@/lib/pos-display'
+import { DisplayStatus, useDisplay } from './display-bridge'
+import Image from 'next/image'
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -43,13 +46,29 @@ export function SignScreen({
   const next = transfer ? '振込手続きへ' : '現金支払いへ'
   const { count, total } = sumAppraisal(items)
 
+  const [remote,setRemote] = useState<{id:string;revision:string} | null>(null)
+  const revision = signedRevision(order,identity,items)
+  const stale = !!remote && remote.revision !== revision
+  const method = transfer ? 'bank_transfer' : 'cash'
+  const display = useDisplay(existing ? null : {
+    ...buyDisplay(order.order_number,items), method, invoice,
+    mode: remote && !stale ? 'sign' : 'buy',
+    request: stale ? undefined : remote?.id,
+    received: !!remote && !!signature,
+  }, remote && !stale && !signature ? setSignature : undefined)
+
+  function switchPad(useRemote:boolean) {
+    setSignature(null)
+    setRemote(useRemote ? {id:crypto.randomUUID(),revision} : null)
+  }
+
   function submit() {
     if (!signature) {
       toast.error('署名してください')
       return
     }
     startTransition(async () => {
-      const res = await signAgreement(order.id, signature, transfer ? 'bank_transfer' : 'cash')
+      const res = await signAgreement(order.id, signature, method, remote?.revision)
       if (res.error) {
         toast.error(res.error)
         return
@@ -158,9 +177,24 @@ export function SignScreen({
   )
   const signing = (
     <section className={compact ? 'space-y-1' : 'rounded-2xl border bg-card p-4'}>
-      <h2 className="font-bold">お客様ご署名</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-bold">お客様ご署名</h2>
+        <DisplayStatus status={display}/>
+      </div>
+      {remote ? <div className="space-y-3 py-3">
+        {stale ? <p role="alert">受付が変わりました。再度署名を依頼してください。</p> :
+          signature ? <>
+            <p className="text-sm font-bold text-emerald-700">署名を受信しました。確認して下の保存ボタンを押してください。</p>
+            <Image alt="お客様の署名" unoptimized src={signature} width={480} height={156} className="h-32 w-full rounded-lg border bg-white object-contain"/>
+          </> : <p>{display === 'online' ? 'お客様用iPadで署名をお待ちしています。' : '接続を確認してください。この端末でも署名できます。'}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={pending} onClick={()=>switchPad(false)}>この端末で署名</Button>
+          {(signature || stale) && <Button disabled={pending || display!=='online'} onClick={()=>switchPad(true)}>署名を依頼し直す</Button>}
+        </div>
+      </div> : <>
       <p className="mb-2 text-sm">{transfer ? '申込内容と銀行振込に同意のうえ、ご署名ください。' : '申込内容と現金の受領をご確認のうえ、ご署名ください。'}{!compact && 'iPad をお客様に向けて、指かペンで署名してもらってください。'}</p>
       <SignaturePad key={String(transfer)} onChange={setSignature} disabled={pending} compact={compact} />
+      </>}
     </section>
   )
 
@@ -180,7 +214,7 @@ export function SignScreen({
               {[false, true].map(bank => <Button type="button" key={String(bank)} className="h-11 flex-1"
                 aria-pressed={bank === transfer} variant={bank === transfer ? 'default' : 'outline'}
                 disabled={pending || !!existing || (bank && !allowTransfer)}
-                onClick={() => { if (bank !== transfer) { setSignature(null); setTransfer(bank) } }}>
+                onClick={() => { if (bank !== transfer) { switchPad(false); setTransfer(bank) } }}>
                 {bank ? '銀行振込' : '現金'}
               </Button>)}
             </div>
@@ -225,6 +259,7 @@ export function SignScreen({
             本人確認に戻る
           </Link>
         </Button>
+        {display && !existing && !remote && <Button className="h-12" variant="outline" disabled={display!=='online' || pending} onClick={()=>switchPad(true)}>お客様用iPadで署名</Button>}
         {existing ? (
           <Button asChild className="h-12 px-6 text-base">
             <Link href={`/pos/buy/${order.id}/pay`}>
@@ -233,7 +268,7 @@ export function SignScreen({
             </Link>
           </Button>
         ) : (
-          <Button type="button" onClick={submit} disabled={pending || !signature} className="h-12 px-6 text-base">
+          <Button type="button" onClick={submit} disabled={pending || !signature || stale} className="h-12 px-6 text-base">
             署名を保存して{next}
             <ArrowRight className="h-4 w-4" />
           </Button>

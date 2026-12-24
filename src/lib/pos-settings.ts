@@ -10,7 +10,7 @@ export type Validation<T> = { ok: true; value: T } | { ok: false; error: string 
 // ---------------------------------------------------------------------------
 
 export const CUSTOMER_PRICE_DISPLAYS: { value: 'ipad' | 'qr' | 'none'; label: string; note: string }[] = [
-  { value: 'ipad', label: 'iPad の客向け画面', note: '会計中に客向けの画面へ売価と合計を出す（段階 2）' },
+  { value: 'ipad', label: 'iPad の客向け画面', note: '山口店では販売・買取の金額表示と買取時の署名に使用します' },
   { value: 'qr', label: 'QR コードの価格ページ', note: 'レジ横の QR から価格ページを開いてもらう（段階 2）' },
   { value: 'none', label: '表示しない', note: '口頭で伝える' },
 ]

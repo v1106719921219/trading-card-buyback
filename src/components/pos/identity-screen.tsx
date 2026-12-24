@@ -1,5 +1,8 @@
 'use client'
 
+import { buyDisplay } from '@/lib/pos-display'
+import { useDisplay } from './display-bridge'
+
 import { useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -71,6 +74,7 @@ export function IdentityScreen({
   customer: StoreCustomer | null
   existing: StoreIdentityCheck | null
 }) {
+  useDisplay(buyDisplay(order.order_number,items))
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const src = existing ?? customer

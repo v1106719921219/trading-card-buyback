@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
 import { WaitingTickets } from '@/components/pos/waiting-tickets'
+import { DisplayBridge } from '@/components/pos/display-bridge'
 import { PosShell } from '@/components/pos/pos-shell'
 import { getCurrentOperatorName } from '@/lib/pos-operator'
 import { countHeldRequests } from '@/lib/pos-catalog'
@@ -78,7 +79,9 @@ export default async function PosLayout({ children }: { children: React.ReactNod
       badges={{ '/pos/stock': heldRequests }}
     >
       {tenant.slug === 'yamaguchi-cardshop' ? (
-        <WaitingTickets address={tenant.printer_address ?? null}>{children}</WaitingTickets>
+        <DisplayBridge enabled={(tenant.customer_price_display ?? 'ipad') === 'ipad'}>
+          <WaitingTickets address={tenant.printer_address ?? null}>{children}</WaitingTickets>
+        </DisplayBridge>
       ) : children}
     </PosShell>
   )

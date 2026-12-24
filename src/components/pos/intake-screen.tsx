@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
+import { TicketScanner } from '@/components/pos/ticket-scanner'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Search, UserPlus, ArrowRight, Plus, Minus, X, Printer, MessageCircle } from 'lucide-react'
@@ -271,6 +272,7 @@ export function IntakeScreen({
     <div className="flex flex-1 flex-col">
       <BuySteps current="受付" />
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4">
+        {numericFirst && <TicketScanner disabled={pending} dirty={!!(selected || isNew || query || newName || newPhone || itemQuery || draftItems.length || kind !== 'singles')} />}
         {queue && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border bg-card px-4 py-3">
           <strong>本日の査定待ち　<span className="text-xl tabular-nums text-primary">{queue.waiting == null ? '集計中' : queue.waiting + '人'}</span></strong>
           <span className="text-xs text-muted-foreground">査定中を含む・受付1件を1人として集計</span>
@@ -288,7 +290,7 @@ export function IntakeScreen({
               placeholder="電話番号 または 氏名"
               inputMode="search"
               className="h-12 text-base"
-              autoFocus
+              autoFocus={!numericFirst}
             />
             <Button type="button" onClick={search} disabled={pending || !query.trim()} className="h-12 px-5">
               <Search className="h-4 w-4" />

@@ -61,6 +61,7 @@ export async function reserveWaitingTicket(id: string, manual: boolean, checkedA
       intakeNumber: intakeNumberFromOrderNumber(data.order_number),
       createdAt: data.created_at,
       orderId: id,
+      orderNumber: data.order_number,
       customerName: data.customer_name ?? '',
       reprint: !!data.ticket_printed_at || !first,
     },
