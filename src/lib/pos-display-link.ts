@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/client'
+import { createClient } from '@supabase/supabase-js'
 import type { ScreenMessage } from './pos-display'
 
 // Only a temporary public wrapping key goes into the setup QR. The display generates
@@ -72,7 +72,12 @@ export async function displayCipher(secret: string) {
 }
 
 export function connectTopic(topic: string, onData: (data:string) => void, onReady?: () => void) {
-  const client = createClient()
+  // 招待の切断中に同じソケットを再利用すると、次の購読が開始されない場合がある。
+  // 接続ごとに独立した匿名クライアントを使い、POSのログインセッションには触れない。
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+  const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, key, {
+    accessToken: async () => key,
+  })
   const channel = client.channel('lobby-screen-' + topic, { config:{ broadcast:{ ack:true } } })
   let closed = false
   channel.on('broadcast',{event:'packet'}, ({payload}) => {
@@ -93,14 +98,42 @@ export function connectTopic(topic: string, onData: (data:string) => void, onRea
 export function connectDisplay(secret: string, onMessage: (m: ScreenMessage) => void, onReady?: () => void) {
   let closed = false
   let link: ReturnType<typeof connectTopic> | undefined
+  let generation = 0
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let misses = 0
   const cipher = displayCipher(secret)
-  void Promise.all([linkCode(secret),cipher]).then(([{topic},box]) => {
+  const identity = linkCode(secret)
+  // 購読成功だけでは相手側の接続を確認できない。暗号化された応答が届くまで再試行する。
+  function watch() {
+    clearTimeout(retry)
+    const delay = [12000, 20000, 40000, 120000][Math.min(misses, 3)]
+    retry = setTimeout(() => {
+      if (closed) return
+      if (document.hidden) { watch(); return }
+      misses++
+      reopen()
+    }, delay)
+  }
+  function reopen() {
     if (closed) return
-    link = connectTopic(topic, async data => {
-      const message = await box.open(data)
-      if (!closed && message) onMessage(message)
-    }, onReady)
-  }).catch(() => {})
+    const current = ++generation
+    link?.close()
+    link = undefined
+    watch()
+    void Promise.all([identity,cipher]).then(([{topic},box]) => {
+      if (closed || current !== generation) return
+      link = connectTopic(topic, async data => {
+        const message = await box.open(data)
+        if (closed || current !== generation || !message) return
+        misses = 0
+        watch()
+        onMessage(message)
+      }, () => {
+        if (!closed && current === generation) onReady?.()
+      })
+    }).catch(() => {})
+  }
+  reopen()
   return {
     async send(message: ScreenMessage) {
       try {
@@ -108,6 +141,12 @@ export function connectDisplay(secret: string, onMessage: (m: ScreenMessage) => 
         return await link?.send(data) ?? false
       } catch { return false }
     },
-    close() { closed = true; link?.close() },
+    retry() { misses = 0; reopen() },
+    close() {
+      if (closed) return
+      closed = true
+      clearTimeout(retry)
+      link?.close()
+    },
   }
 }
