@@ -22,9 +22,16 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     orientation: store ? 'landscape' : 'any',
     background_color: '#ffffff',
     theme_color: tenant?.primary_color ?? '#2563eb',
-    icons: [
-      { src: '/icon.png', sizes: '192x192', type: 'image/png' },
-      { src: '/apple-icon.png', sizes: '180x180', type: 'image/png' },
-    ],
+    // 店舗では店舗用のロゴ（public/store/）を出す。通販のアイコンと見分けがつくようにするため
+    icons: store
+      ? [
+          { src: '/store/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/store/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/store/apple-icon.png', sizes: '180x180', type: 'image/png' },
+        ]
+      : [
+          { src: '/icon.png', sizes: '192x192', type: 'image/png' },
+          { src: '/apple-icon.png', sizes: '180x180', type: 'image/png' },
+        ],
   }
 }
