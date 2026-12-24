@@ -59,16 +59,18 @@ export async function readCard(orderId: string, jpeg: string): Promise<Result> {
     const query = cardQuery(reading)
     if (!query || !reading.name.trim() || !reading.clear) return { error: 'カード名・型番を読み取れません。手動で検索してください' }
     const res = await searchStoreProducts(query)
+    if (res.error || res.incomplete) return { error: '価格表をすべて確認できません。商品を検索してください' }
     return { reading, products: res.products ?? [] }
   } catch {
     return { error: '画像を認識できませんでした。手動で検索できます' }
   }
 }
 
-const selection = z.array(z.object({
+const scanEntry = z.object({
   hash: z.string().regex(/^[0-9a-f]{64}$/), kind: z.enum(['catalog', 'store']),
   id: z.uuid(), price: z.number().int().nonnegative().max(100000000),
-})).min(1).max(batchSize)
+})
+const selection = z.array(scanEntry).min(1).max(batchSize)
 
 // 同一受付・同一スキャンの再送時は主キー制約で全件を止める。状態を別々に選べるように1枚1行。
 function lineId(orderId: string, hash: string) {
@@ -76,7 +78,7 @@ function lineId(orderId: string, hash: string) {
   return [hex.slice(0, 8), hex.slice(8, 12), '4' + hex.slice(13, 16), 'a' + hex.slice(17, 20), hex.slice(20, 32)].join('-')
 }
 
-export async function importCards(orderId: string, input: z.input<typeof selection>): Promise<{ error?: string }> {
+export async function importCards(orderId: string, input: z.input<typeof selection>): Promise<{ error?: string; reselect?: boolean }> {
   const parsed = selection.safeParse(input)
   if (!parsed.success || new Set(parsed.data.map(i => i.hash)).size !== parsed.data.length) return { error: '同じ画像がないか確認してください' }
   const ctx = await scanContext(orderId)
@@ -96,7 +98,7 @@ export async function importCards(orderId: string, input: z.input<typeof selecti
     }
   }
   if (parsed.data.some(i => products.get(i.kind + i.id)?.price !== i.price)) {
-    return { error: '価格表が変更されています。商品を再検索してください' }
+    return { error: '価格表が変更されています。商品を再検索してください', reselect: true }
   }
   if ([...products.values()].some(p => !p.name.trim() || p.name.length > 200)) {
     return { error: '価格表の商品名をご確認ください' }
@@ -117,6 +119,26 @@ export async function importCards(orderId: string, input: z.input<typeof selecti
   if (!open) return { error: denied }
   const { error } = await db.from('order_items').insert(rows)
   if (error) return { error: error.code === '23505' ? '登録済みの画像を含むため追加しませんでした。明細を更新してください' : '登録できませんでした。明細をご確認ください' }
+  revalidatePath('/pos/buy/' + orderId + '/appraise')
+  revalidatePath('/pos/buy')
+  return {}
+}
+
+/** この撮影で追加した、まだ編集されていない1行だけを取り消す。 */
+export async function undoScannedCard(orderId: string, input: z.input<typeof scanEntry>): Promise<{ error?: string }> {
+  const parsed = scanEntry.safeParse(input)
+  if (!parsed.success) return { error: denied }
+  const ctx = await scanContext(orderId)
+  if (!ctx) return { error: denied }
+  const { db, tenant } = ctx
+  const entry = parsed.data
+  const { data, error } = await db.from('order_items').delete()
+    .eq('tenant_id', tenant.id).eq('order_id', orderId).eq('id', lineId(orderId, entry.hash))
+    .eq(entry.kind === 'catalog' ? 'catalog_product_id' : 'store_product_id', entry.id)
+    .eq('quantity', 1).eq('unit_price', entry.price).eq('list_price', entry.price)
+    .is('condition_rank', null).is('pos_pricing', null).is('deduction_reason', null)
+    .select('id').maybeSingle()
+  if (error || !data) return { error: '取り消せませんでした。スキャンを終了し、明細をご確認ください' }
   revalidatePath('/pos/buy/' + orderId + '/appraise')
   revalidatePath('/pos/buy')
   return {}

@@ -18,9 +18,19 @@ for (const wrong of [{ clear: false }, { number: '49/190' }, { set: 'SV4' }, { r
 for (const suffix of [' PSA10', ' ミラー', ' BOX']) {
   assert.equal(lib.suggestCard(reading, [{ ...product, name: product.name + suffix }]), null)
 }
+assert.equal(lib.liveMatch(reading, [product]), product)
+const plain = { ...product, name: 'テストドラゴン SAR', model_number: '349/190', set_number: 'SV4a' }
+assert.equal(lib.liveMatch(reading, [plain]), plain)
+assert.equal(lib.liveMatch(reading, [plain, { ...plain, kind: 'store' }]), null)
+assert.equal(lib.liveMatch(reading, [plain, { ...plain, name: plain.name + ' ミラー' }]), null)
+assert.equal(lib.liveMatch(reading, [{ ...plain, name: 'テストドラゴンex SAR' }]), null)
+assert.equal(lib.liveMatch({ ...reading, clear: false }, [plain]), null)
+assert.equal(lib.liveMatch({ ...reading, number: '49/190' }, [plain]), null)
+assert.equal(lib.liveMatch(reading, [{ ...plain, name: plain.name + ' PSA10' }]), null)
+assert.equal(lib.liveMatch(reading, []), null)
 const tenant = { id: 'store', slug: 'yamaguchi-cardshop' }
 const user = { id: 'cashier', tenant_id: tenant.id }
-let open = true, calls = 0, inserted = [], request
+let open = true, incomplete = false, calls = 0, inserted = [], request
 class Model {
   messages = { create: async input => {
     request = input
@@ -30,10 +40,21 @@ class Model {
 }
 const db = { from(table) {
   const filters = {}
+  let deleting = false
   return {
     select() { return this },
     eq(k, v) { filters[k] = v; return this },
+    delete() { deleting = true; return this },
+    is(k, v) { filters[k] = v; return this },
     maybeSingle() {
+      if (deleting) {
+        assert.equal(table, 'order_items')
+        assert.equal(filters.tenant_id, tenant.id)
+        assert.equal(filters.order_id, id)
+        assert.equal(filters.condition_rank, null)
+        const idx = inserted.findIndex(r => Object.entries(filters).every(([key,val]) => (r[key] ?? null) === val))
+        return { data: idx < 0 ? null : inserted.splice(idx, 1)[0] }
+      }
       assert.equal(table, 'orders')
       assert.deepEqual(filters, { id, channel: 'store', status: '申込', tenant_id: tenant.id })
       return { data: open ? { id } : null }
@@ -53,7 +74,7 @@ const api = load('src/actions/pos-card-scan.ts', {
   '@/lib/pos-catalog': { catalogTenantId: () => 'online', loadCatalogProduct: async () => product },
   '@/lib/shared-rate-limit': { consumeLimit: async () => true },
   '@anthropic-ai/sdk': { default: Model }, sharp: { default: require('sharp') },
-  './pos-buyback': { searchStoreProducts: async () => ({ products: [product] }) },
+  './pos-buyback': { searchStoreProducts: async () => ({ products: [product], incomplete }) },
 })
 async function test() {
   const jpeg = (await require('sharp')({ create: { width: 200, height: 300, channels: 3, background: 'white' } }).jpeg().toBuffer()).toString('base64')
@@ -71,6 +92,9 @@ async function test() {
   assert.equal(calls, 0)
   assert.equal((await api.readCard(id, jpeg)).products[0].name, product.name)
   assert.equal(calls, 1)
+  incomplete = true
+  assert.ok((await api.readCard(id, jpeg)).error)
+  incomplete = false
   assert.ok(!JSON.stringify(request).includes(id))
   assert.ok((await api.importCards(id, [a, a])).error)
   assert.ok((await api.importCards(id, [{ ...a, price: 201 }])).error)
@@ -85,6 +109,25 @@ async function test() {
     assert.equal(row.catalog_product_id, id)
     assert.equal(row.unit_price, 200)
   }
+  const first = inserted[0].id
+  assert.ok((await api.undoScannedCard(id, { ...b, price: 201 })).error)
+  inserted[1].condition_rank = 'A'
+  assert.ok((await api.undoScannedCard(id, b)).error)
+  inserted[1].condition_rank = null
+  inserted[1].quantity = 2
+  assert.ok((await api.undoScannedCard(id, b)).error)
+  inserted[1].quantity = 1
+  open = false
+  assert.ok((await api.undoScannedCard(id, b)).error)
+  open = true
+  user.tenant_id = 'other'
+  assert.ok((await api.undoScannedCard(id, b)).error)
+  user.tenant_id = tenant.id
+  assert.equal(inserted.length, 2)
+  assert.ok(!(await api.undoScannedCard(id, b)).error)
+  assert.ok((await api.undoScannedCard(id, b)).error)
+  assert.equal(inserted.length, 1)
+  assert.equal(inserted[0].id, first)
   console.log('PASS card scan: match, privacy, scope, repricing, individual ranks and duplicate protection')
 }
 test().catch(e => { console.error(e); process.exitCode = 1 })

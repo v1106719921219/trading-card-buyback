@@ -218,15 +218,16 @@ export interface StoreProductHit {
 }
 
 /** 価格表から型番・名前で探す（空白区切りの語をすべて含むもの、最大 50 件）。価格表は通販の商品を読む */
-export async function searchStoreProducts(query: string): Promise<ActionResult<{ products: StoreProductHit[] }>> {
+export async function searchStoreProducts(query: string): Promise<ActionResult<{ products: StoreProductHit[]; incomplete?: boolean }>> {
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   if (searchTerms(query).length === 0) return { products: [] }
   const [res, own] = await Promise.all([searchCatalog(tenant, { q: query, limit: 50 }), searchApprovedStoreProducts(user.tenant_id, query)])
   if (res.error) return { error: res.error }
   return {
+    ...(own === null ? { incomplete: true } : {}),
     products: [
-      ...own,
+      ...(own ?? []),
       ...res.products.map((p): StoreProductHit => ({
       id: p.id,
       kind: 'catalog',
@@ -244,12 +245,12 @@ export async function searchStoreProducts(query: string): Promise<ActionResult<{
 }
 
 /** 店舗で追加して承認済みの商品を探す（価格表の候補の先頭に出す）。移行前でテーブルが無ければ空 */
-async function searchApprovedStoreProducts(tenantId: string, query: string): Promise<StoreProductHit[]> {
+async function searchApprovedStoreProducts(tenantId: string, query: string): Promise<StoreProductHit[] | null> {
   const db = await createClient()
   let req = db.from('store_products').select('id, name, model_number, buy_price').eq('tenant_id', tenantId).eq('status', 'approved')
   for (const t of searchTerms(query)) req = req.or(`name.ilike.%${t}%,model_number.ilike.%${t}%`)
   const { data, error } = await req.order('buy_price', { ascending: false }).limit(20)
-  if (error) return []
+  if (error) return null // 店舗商品を検索できないときはスキャン時の自動選択を止める
   return ((data ?? []) as { id: string; name: string; model_number: string | null; buy_price: number }[]).map((p) => ({
     id: p.id,
     kind: 'store',
