@@ -18,6 +18,7 @@ export interface CatalogProduct {
   set_number: string | null
   image_url: string | null
   category_id: string | null
+  subcategory_id: string | null
   /** 通販の買取価格 */
   online_price: number
   /** 通販のシュリンクなし価格（ボックス）。無ければ null */
@@ -41,7 +42,7 @@ export function catalogTenantId(tenant: Pick<Tenant, 'id' | 'price_source_tenant
   return tenant.price_source_tenant_id ?? tenant.id
 }
 
-const COLUMNS = 'id, name, model_number, set_number, image_url, category_id, price, price_no_shrink, market_price, show_in_price_list, auto_closed_at'
+const COLUMNS = 'id, name, model_number, set_number, image_url, category_id, subcategory_id, price, price_no_shrink, market_price, show_in_price_list, auto_closed_at'
 
 interface ProductRow {
   id: string
@@ -50,6 +51,7 @@ interface ProductRow {
   set_number: string | null
   image_url: string | null
   category_id: string | null
+  subcategory_id: string | null
   price: number | null
   price_no_shrink: number | null
   market_price: number | null
@@ -82,6 +84,7 @@ function toCatalogProduct(row: ProductRow, override: number | undefined, pricing
     set_number: row.set_number,
     image_url: row.image_url,
     category_id: row.category_id,
+    subcategory_id: row.subcategory_id,
     online_price: online,
     online_price_no_shrink: row.price_no_shrink,
     market_price: row.market_price,
@@ -99,6 +102,7 @@ export const ADJUSTED_LIST_LIMIT = 200
 export interface CatalogQuery {
   q?: string
   categoryId?: string | null
+  subcategoryIds?: string[] | 'unassigned'
   adjustedOnly?: boolean
   limit?: number
   offset?: number
@@ -108,6 +112,7 @@ export interface CatalogQuery {
 export async function searchCatalog(tenant: CatalogTenant, query: CatalogQuery): Promise<{ products: CatalogProduct[]; hasMore: boolean; error?: string }> {
   const admin = createAdminClient()
   const pricing = pricingFromTenant(tenant)
+  if (query.subcategoryIds?.length === 0) return { products: [], hasMore: false }
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 100)
   const offset = Math.max(query.offset ?? 0, 0)
 
@@ -125,6 +130,8 @@ export async function searchCatalog(tenant: CatalogTenant, query: CatalogQuery):
     req = req.in('id', ids)
   }
   if (query.categoryId) req = req.eq('category_id', query.categoryId)
+  if (query.subcategoryIds === 'unassigned') req = req.is('subcategory_id', null)
+  else if (query.subcategoryIds) req = req.in('subcategory_id', query.subcategoryIds)
   for (const t of searchTerms(query.q)) {
     req = req.or(`name.ilike.%${t}%,model_number.ilike.%${t}%,set_number.ilike.%${t}%`)
   }
@@ -155,6 +162,14 @@ export async function listCatalogCategories(tenant: Pick<Tenant, 'id' | 'price_s
   const admin = createAdminClient()
   const { data } = await admin.from('categories').select('id, name').eq('tenant_id', catalogTenantId(tenant)).eq('is_active', true).order('sort_order').order('name')
   return (data ?? []) as { id: string; name: string }[]
+}
+
+/** 商品種別も商品と同じ取り込み元から取得。商品名や価格から包装状態を推測しない。 */
+export async function listCatalogSubcategories(tenant: Pick<Tenant, 'id' | 'price_source_tenant_id'>) {
+  const { data, error } = await createAdminClient().from('subcategories').select('id, category_id, name')
+    .eq('tenant_id', catalogTenantId(tenant)).eq('is_active', true).order('sort_order').order('name')
+  if (error) return null
+  return data as { id: string; category_id: string; name: string }[]
 }
 
 /** 取り込み元テナントの表示名（設定・価格表の見出し用） */
