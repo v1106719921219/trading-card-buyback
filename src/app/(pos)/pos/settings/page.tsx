@@ -2,6 +2,7 @@ import { getCurrentUser } from '@/actions/auth'
 import { getAppraisalMasters } from '@/actions/pos-buyback'
 import { createClient } from '@/lib/supabase/server'
 import { getTenant } from '@/lib/tenant'
+import { tenantOrigin } from '@/lib/tenant-slug'
 import { SettingsScreen } from '@/components/pos/settings-screen'
 import { catalogSourceName } from '@/lib/pos-catalog'
 import { pricingFromTenant } from '@/lib/pos-prices'
@@ -47,7 +48,7 @@ export default async function PosSettingsPage() {
         line_liff_id: tenant.line_liff_id ?? '',
         line_login_channel_id: tenant.line_login_channel_id ?? '',
       }}
-      checkinUrl={`https://${tenant.slug}.kaitorisquare.com/checkin`}
+      checkinUrl={`${tenantOrigin(tenant.slug)}/checkin`}
       adminLineLinked={!!tenant.line_admin_user_id}
       kioskConfigured={!!tenant.kiosk_token_hash}
     />

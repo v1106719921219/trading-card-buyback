@@ -11,6 +11,7 @@
  */
 
 import { z } from 'zod'
+import { tenantOrigin } from '@/lib/tenant-slug'
 import { revalidatePath } from 'next/cache'
 import { sanitizeError } from '@/lib/security'
 import { createClient } from '@/lib/supabase/server'
@@ -60,7 +61,7 @@ export async function issueKioskLink(): Promise<ActionResult<{ url: string }>> {
     details: { section: 'kiosk', configured: true },
   })
   revalidateSettings()
-  return { url: `https://${tenant.slug}.kaitorisquare.com/kiosk/register?key=${key}` }
+  return { url: `${tenantOrigin(tenant.slug)}/kiosk/register?key=${key}` }
 }
 
 /** 受付用の端末の登録を取り消す（登録済みの端末は受付の画面を開けなくなる） */
