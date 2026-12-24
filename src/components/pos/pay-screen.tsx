@@ -140,6 +140,7 @@ export function PayScreen({
                     本人名義と金額を照合し、銀行で送金完了を確認しました
                   </label>
                 </>}
+            <Button asChild variant="outline"><Link href="/pos/transfers">振込待ち一覧へ</Link></Button>
             <p className="text-sm">完了を記録すると、お客様がLINEから買取明細書を発行できます。</p>
           </section>}
 
