@@ -218,6 +218,15 @@ export function buildWaitingPrintJob(ticket: WaitingTicketPair, copies: TicketCo
   return [...buildWaitingTicketCommands(ticket), ...buildStoreCopy(ticket)]
 }
 
+// 印字・紙送り・カットを含まない通信確認。失敗しても受付の発行権は消費しない。
+export function checkWaitingPrinter(address: string) {
+  return sendCommands(address, [], true)
+}
+
+export function defaultTicketDevice(userAgent: string, platform: string, touches: number) {
+  return /iPad/i.test(userAgent) || (touches > 1 && (/Macintosh/.test(userAgent) || platform === 'MacIntel'))
+}
+
 export async function sendWaitingTicket(address: string, ticket: WaitingTicketPair, copies: TicketCopies): Promise<PrintResult> {
   return sendCommands(address, buildWaitingPrintJob(ticket, copies), true)
 }
