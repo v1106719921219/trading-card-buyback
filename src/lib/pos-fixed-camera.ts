@@ -32,7 +32,7 @@ export class CardDetector {
     this.emptyFrames = 0
   }
 
-  sample(frame: Uint8Array, now: number): CapturePhase {
+  sample(frame: Uint8Array, now: number, paused = false): CapturePhase {
     if (!this.mat) return 'setup'
     let changed = 0, drift = 0, sum = 0, squares = 0
     const quarters = [0,0,0,0]
@@ -54,7 +54,8 @@ export class CardDetector {
       if (this.emptyFrames < 2) return 'remove'
       this.locked = false
     }
-    if (empty || changed < n * 0.33 || quarters.some(v => v < n * 0.04) || texture < 225) {
+    // 処理待ちでもマットに戻ったことは検知し、次のカードの撮影だけ保留する。
+    if (paused || empty || changed < n * 0.33 || quarters.some(v => v < n * 0.04) || texture < 225) {
       this.anchor = undefined
       return empty ? 'empty' : 'align'
     }

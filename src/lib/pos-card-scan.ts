@@ -28,3 +28,27 @@ export function suggestCard(reading: Reading, hits: StoreProductHit[]) {
   if (rarity && !normalize(hit.name).split(/[^A-Z0-9]+/).includes(rarity)) return null
   return hit
 }
+
+// 自動追加は、名前の前方一致だけで別商品を採用しない。同番号の別仕様も手動で選ぶ。
+export function liveMatch(reading: Reading, hits: StoreProductHit[]) {
+  const match = suggestCard(reading, hits)
+  if (!match) return null
+  const name = normalize(reading.name).replace(/\s/g, '')
+  const code = cardQuery(reading)
+  const set = normalize(reading.set)
+  const rarity = normalize(reading.rarity)
+  const variants = hits.filter(h => {
+    const text = normalize([h.name, h.model_number, h.set_number].join(' '))
+    return normalize(h.name).replace(/\s/g, '').startsWith(name) &&
+      text.split(/[^A-Z0-9/-]+/).includes(code) && !/PSA|BGS|CGC|鑑定/.test(text)
+  })
+  if (variants.length !== 1) return null
+  const suffix = normalize(match.name).replace(/\s/g, '').slice(name.length)
+    .replace(/[\[\]【】(){}「」・]/g, '')
+  // 商品名の後ろに付く収録記号・カード番号・レアリティ以外の表記はスタッフに確認する。
+  let rest = suffix
+  for (const token of [code, set, rarity].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    rest = rest.replace(token, '')
+  }
+  return rest ? null : match
+}

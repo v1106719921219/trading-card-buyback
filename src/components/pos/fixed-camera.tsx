@@ -16,10 +16,17 @@ const prompts: Record<CapturePhase, string> = {
 }
 
 type Props = {
-  count: number; last?: string; onCapture: (jpeg: string) => void; onUndo: () => void; onFinish: () => void
-}
+  count: number
+  onCapture: (jpeg: string) => void
+  onFinish: () => void
+} & (
+  | { live: true; paused: boolean; children: React.ReactNode }
+  | { live?: false; last?: string; onUndo: () => void }
+)
 
-export function FixedCamera({ count, last, onCapture, onUndo, onFinish }: Props) {
+export function FixedCamera(props: Props) {
+  const { count, onCapture, onFinish, live } = props
+  const paused = live && props.paused
   const video = useRef<HTMLVideoElement>(null)
   const controls = useRef<{ calibrate: () => void; shoot: () => void } | null>(null)
   const [device, setDevice] = useState('')
@@ -30,9 +37,9 @@ export function FixedCamera({ count, last, onCapture, onUndo, onFinish }: Props)
   const [ready, setReady] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [auto, setAuto] = useState(false)
-  const full = count >= batchSize
-  const options = useRef({ zoom, onCapture })
-  useEffect(() => { options.current = { zoom, onCapture } }, [zoom, onCapture])
+  const full = !live && count >= batchSize
+  const options = useRef({ zoom, onCapture, paused })
+  useEffect(() => { options.current = { zoom, onCapture, paused } }, [zoom, onCapture, paused])
 
   useEffect(() => {
     if (full) return
@@ -94,7 +101,7 @@ export function FixedCamera({ count, last, onCapture, onUndo, onFinish }: Props)
         }
         let locked = false
         function shoot() {
-          if (!available() || locked) return
+          if (!available() || locked || options.current.paused) return
           const {x,y,w,h} = cameraCrop(player.videoWidth, player.videoHeight, options.current.zoom)
           const canvas = document.createElement('canvas')
           canvas.height = Math.min(1500, h)
@@ -132,7 +139,7 @@ export function FixedCamera({ count, last, onCapture, onUndo, onFinish }: Props)
           lastHeight = player.videoHeight
           if (!enabled) return
           try {
-            const next = detector.sample(frame(), performance.now())
+            const next = detector.sample(frame(), performance.now(), options.current.paused)
             if (next === 'capture') shoot()
             else {
               locked = next === 'remove'
@@ -175,12 +182,13 @@ export function FixedCamera({ count, last, onCapture, onUndo, onFinish }: Props)
     </div>
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
-        <strong className="text-lg tabular-nums">撮影済み　{count} / {batchSize} 枚</strong>
-        {auto && !full && ready && <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm text-emerald-900">自動撮影中</span>}
+        <strong className="text-lg tabular-nums">{live ? '明細に追加　' + count + '枚' : '撮影済み　' + count + ' / ' + batchSize + ' 枚'}</strong>
+        {auto && !full && ready && <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm text-emerald-900">{paused ? '次の撮影は待機中' : '自動撮影中'}</span>}
       </div>
-      <p className="text-sm font-medium" role="status">{full ? '上限に達しました。画像を確認してください。' : error || (!ready ? 'カメラを起動しています…' : prompts[phase])}</p>
-      {!full && <>
-        {cameras.length > 1 && <select className="min-h-10 w-full rounded-lg border px-2" aria-label="カメラを選択" value={device} onChange={e => restart(e.target.value)}>
+      <p className="text-sm font-medium" role="status">{full ? '上限に達しました。画像を確認してください。' : error || (!ready ? 'カメラを起動しています…' : paused && phase !== 'capture' && phase !== 'remove' ? '処理が終わるまで次のカードは撮影しません' : prompts[phase])}</p>
+      {live && props.children}
+      {!full && !paused && <>
+        {!auto && cameras.length > 1 && <select className="min-h-10 w-full rounded-lg border px-2" aria-label="カメラを選択" value={device} onChange={e => restart(e.target.value)}>
           <option value="">自動選択（背面優先）</option>
           {cameras.filter(c => c.deviceId).map((c,i) => <option key={c.deviceId} value={c.deviceId}>{c.label || 'カメラ ' + (i+1)}</option>)}
         </select>}
@@ -188,22 +196,23 @@ export function FixedCamera({ count, last, onCapture, onUndo, onFinish }: Props)
           {!auto && <label className="flex items-center gap-3 text-sm">撮影倍率
             <input className="min-w-0 flex-1" type="range" min="1" max="3" step="0.1" value={zoom} onChange={e => setZoom(Number(e.target.value))} />{zoom.toFixed(1)}倍
           </label>}
+          {live && !auto && <p className="text-xs leading-relaxed text-muted-foreground">開始後は枠内の静止画を1枚ずつAnthropicに送信します（有料）。カード表面だけを映し、手や身分証は入れないでください。</p>}
           <Button className="min-h-11" disabled={!ready} variant={auto ? 'outline' : 'default'} onClick={() => controls.current?.calibrate()}>
-            {auto ? '自動撮影を停止' : 'マットを記憶して自動撮影'}
+            {auto ? '自動撮影を停止' : live ? 'マットを記憶して自動スキャン開始' : 'マットを記憶して自動撮影'}
           </Button>
-          <Button className="min-h-11" variant="outline" disabled={!ready || (auto && (phase === 'remove' || phase === 'capture'))} onClick={() => controls.current?.shoot()}>
-            <Camera />手動で1枚撮る
-          </Button>
+          {(!live || !auto) && <Button className="min-h-11" variant="outline" disabled={!ready || (auto && (phase === 'remove' || phase === 'capture'))} onClick={() => controls.current?.shoot()}>
+            <Camera />{live ? 'この1枚だけ撮影して認識' : '手動で1枚撮る'}
+          </Button>}
         </>}
       </>}
-      {last && <div className="flex items-center justify-between gap-2">
+      {!live && props.last && <div className="flex items-center justify-between gap-2">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={'data:image/jpeg;base64,'+last} className="h-20 w-14 object-contain" alt="直前の画像"/>
-        <Button size="sm" variant="ghost" onClick={onUndo}><Undo2 />最後の1枚を除外</Button>
+        <img src={'data:image/jpeg;base64,'+props.last} className="h-20 w-14 object-contain" alt="直前の画像"/>
+        <Button size="sm" variant="ghost" onClick={props.onUndo}><Undo2 />最後の1枚を除外</Button>
       </div>}
-      <Button className="mt-auto min-h-12" variant={count ? 'default' : 'outline'} onClick={onFinish}>
-        <Check />{count ? '撮影を終えて画像を確認' : 'カメラを閉じて画像を選択'}
-      </Button>
+      {!paused && <Button className="mt-auto min-h-12" variant={count ? 'default' : 'outline'} onClick={onFinish}>
+        <Check />{live ? 'スキャンを終了して明細へ' : count ? '撮影を終えて画像を確認' : 'カメラを閉じて画像を選択'}
+      </Button>}
     </div>
   </section>
 }

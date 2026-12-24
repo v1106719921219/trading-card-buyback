@@ -19,10 +19,10 @@ const half = card.map((v,i) => i<w*h/2 ? v : 15)
 const move = card.map(v=>v>40?v-26:v)
 const detector = new CardDetector()
 let now=0, captured=0
-function feed(pixels,n) {
+function feed(pixels,n,paused=false) {
   let phase
   for(let i=0;i<n;i++) {
-    phase = detector.sample(pixels,now+=140)
+    phase = detector.sample(pixels,now+=140,paused)
     if (phase==='capture') captured++
   }
   return phase
@@ -50,4 +50,15 @@ assert.equal(captured,2)
 feed(mat,3)
 feed(card,15)
 assert.equal(captured,3)
+// Recognition can finish before or after the first card is removed.
+feed(card,30,true)
+feed(card,10)
+assert.equal(captured,3)
+assert.equal(feed(mat,3,true),'empty')
+feed(card,20,true)
+assert.equal(captured,3)
+feed(card,4)
+assert.equal(captured,3)
+feed(card,5)
+assert.equal(captured,4)
 console.log('PASS centered portrait crop, motion, hold, removal, identical cards, manual capture lock')

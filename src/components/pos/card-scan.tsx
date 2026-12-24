@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { LiveCardScan } from './live-card-scan'
 import { FixedCamera } from './fixed-camera'
 import { ScanLine, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
@@ -51,6 +52,7 @@ export function CardScan({ orderId, number, disabled }: { orderId: string; numbe
       document.removeEventListener('visibilitychange', pause)
     }
   }, [])
+  const [live, setLive] = useState(false)
   const [camera, setCamera] = useState(false)
   const [open, setOpen] = useState(false)
   const [rows, setRows] = useState<Scan[]>([])
@@ -154,7 +156,12 @@ export function CardScan({ orderId, number, disabled }: { orderId: string; numbe
   }
 
   return <div className="mb-3 flex flex-wrap gap-2">
-    <Button type="button" className="h-11" disabled={disabled || refreshing} onClick={() => { setCamera(true); setOpen(true) }}><ScanLine />固定カメラでスキャン</Button>
+    <Button type="button" className="h-11" disabled={disabled || refreshing} onClick={() => setLive(true)}><ScanLine />固定カメラでスキャン</Button>
+    {live && <LiveCardScan orderId={orderId} number={number} onClose={() => {
+      setLive(false)
+      refresh(() => router.refresh())
+    }} />}
+    <Button type="button" variant="outline" disabled={disabled || refreshing} onClick={() => setOpen(true)}>まとめて撮影・画像選択</Button>
     <Button type="button" variant="ghost" disabled={disabled || refreshing} onClick={() => refresh(() => router.refresh())}>
       <RefreshCw />{refreshing ? '更新中' : '明細を更新'}
     </Button>
