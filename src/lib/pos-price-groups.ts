@@ -1,6 +1,6 @@
 type Subcategory = { id: string; category_id: string; name: string }
 
-const order = [
+export const productTypeOrder = [
   'シュリンク付きBOX', 'シュリンクなしBOX', 'BOX', 'スペシャルBOX', 'カートン', 'パック',
   'シングルカード', 'プロモカード', 'PSA10', 'PSA9', '鑑定品',
 ]
@@ -26,7 +26,7 @@ export function priceGroups(subs: Subcategory[], categoryId: string) {
     ids.push(sub.id)
     groups.set(name, ids)
   }
-  const priority = (name: string) => order.includes(name) ? order.indexOf(name) : order.length
+  const priority = (name: string) => productTypeOrder.includes(name) ? productTypeOrder.indexOf(name) : productTypeOrder.length
   return Array.from(groups, ([name, ids]) => ({ name, ids }))
     .sort((a, b) => priority(a.name) - priority(b.name))
 }

@@ -103,6 +103,8 @@ export interface CatalogQuery {
   q?: string
   categoryId?: string | null
   subcategoryIds?: string[] | 'unassigned'
+  productIds?: string[]
+  byName?: boolean
   adjustedOnly?: boolean
   limit?: number
   offset?: number
@@ -112,11 +114,12 @@ export interface CatalogQuery {
 export async function searchCatalog(tenant: CatalogTenant, query: CatalogQuery): Promise<{ products: CatalogProduct[]; hasMore: boolean; error?: string }> {
   const admin = createAdminClient()
   const pricing = pricingFromTenant(tenant)
-  if (query.subcategoryIds?.length === 0) return { products: [], hasMore: false }
+  if (query.subcategoryIds?.length === 0 || query.productIds?.length === 0) return { products: [], hasMore: false }
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 100)
   const offset = Math.max(query.offset ?? 0, 0)
 
   let req = admin.from('products').select(COLUMNS).eq('tenant_id', catalogTenantId(tenant)).eq('is_active', true)
+  if (query.productIds) req = req.in('id', query.productIds)
   if (query.adjustedOnly) {
     const { data: adjusted, error } = await admin
       .from('store_product_prices')
@@ -136,7 +139,8 @@ export async function searchCatalog(tenant: CatalogTenant, query: CatalogQuery):
     req = req.or(`name.ilike.%${t}%,model_number.ilike.%${t}%,set_number.ilike.%${t}%`)
   }
   // 1 件多く読んで「続きがあるか」を知る（件数の集計はしない）
-  const { data, error } = await req.order('price', { ascending: false }).order('id').range(offset, offset + limit)
+  req = query.byName ? req.order('name') : req.order('price', { ascending: false })
+  const { data, error } = await req.order('id').range(offset, offset + limit)
   if (error) {
     console.error('価格表を読めませんでした', error.message)
     return { products: [], hasMore: false, error: '価格表を読めませんでした。時間をおいてもう一度お試しください' }
