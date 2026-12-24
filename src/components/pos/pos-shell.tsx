@@ -145,7 +145,10 @@ export function PosShell({
         className="sticky top-0 z-20 flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-card px-2 py-1.5 md:h-screen md:w-[76px] md:flex-col md:items-stretch md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r md:px-1.5 md:py-2.5"
         style={{ paddingLeft: 'max(6px, env(safe-area-inset-left))' }}
       >
-        <div className="hidden pb-2 pt-1 text-center text-xs font-bold tracking-widest text-muted-foreground md:block">POS</div>
+        <div className="hidden pt-1 text-center text-xs font-bold tracking-widest text-muted-foreground md:block">POS</div>
+        {/* 店舗のロゴ（通販の管理画面と見分けがつくように）。細い左メニューに収まる幅で出す */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/store/logo-stacked.png" alt={tenantName} width={64} height={29} className="mx-auto mb-2 mt-1 hidden h-auto w-16 md:block" />
         {visibleRailItems(RAIL_ITEMS.filter(item => transfersEnabled || item.href !== '/pos/transfers'), profile.role).map((item) => {
           const on = isActive(pathname, item)
           const Icon = item.icon
