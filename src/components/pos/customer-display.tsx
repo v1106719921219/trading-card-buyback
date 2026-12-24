@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, PenLine } from 'lucide-react'
+import { containDisplayScroll } from '@/lib/pos-display-mode'
 import { DisplayPairCamera, FullscreenButton, useDisplayMode } from './display-mode'
 import { SignaturePad } from '@/components/admin/signature-pad'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,10 @@ type Connection = ReturnType<typeof connectDisplay>
 
 export function CustomerDisplay({store}:{store:string}) {
   const mode=useDisplayMode()
+  const screen=useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (screen.current) return containDisplayScroll(screen.current)
+  }, [])
   const [status,setStatus]=useState(waiting)
   const [bill,setBill]=useState<DisplayBill|null>(null)
   const [code,setCode]=useState('')
@@ -124,13 +129,13 @@ export function CustomerDisplay({store}:{store:string}) {
   async function sign(request:string, png:string) {
     return await channel.current?.send({kind:'signature',view:view.current,request,png})
   }
-  return <main className="flex h-dvh flex-col overflow-hidden bg-[#f7f5f0] text-[#202925]">
+  return <main ref={screen} className="fixed inset-0 flex h-dvh flex-col overflow-hidden overscroll-none bg-[#f7f5f0] text-[#202925]">
     <header className="flex shrink-0 items-center justify-between border-b border-black/10 px-[4vw] py-3">
       <strong className="text-lg tracking-wide">{store}</strong>
       <div className="flex items-center gap-4">
       {bill?.number ? <span className="font-semibold tabular-nums">買取受付　{bill.number}</span> :
         <span className="flex items-center gap-2 text-sm"><span className={'size-2.5 rounded-full '+(online?'bg-emerald-600':'bg-amber-500')}/>{online?'接続中':'接続待ち'}</span>}
-      {mode==='browser' && bill?.mode!=='sign' && <FullscreenButton/>}
+      {mode==='browser' && bill?.mode!=='sign' && bill?.mode!=='zeroSign' && <FullscreenButton/>}
       </div>
     </header>
     {!bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
@@ -143,7 +148,7 @@ export function CustomerDisplay({store}:{store:string}) {
         channel.current?.retry()
       }}>再接続</Button>}
       {online && <p className="text-xl text-stone-600">こちらに金額が表示されます</p>}
-    </div> : bill.mode==='sign' && bill.request ?
+    </div> : (bill.mode==='sign' || bill.mode==='zeroSign') && bill.request ?
       <SignPanel key={bill.request} bill={bill} onSubmit={sign}/> : <BillPanel bill={bill}/>}
   </main>
 }
@@ -160,8 +165,14 @@ function Lines({bill}:{bill:DisplayBill}) {
 }
 
 function BillPanel({bill}:{bill:DisplayBill}) {
+  if (bill.mode === 'buy' || bill.mode === 'pay') {
+    return <section className="m-auto px-6 text-center">
+      <h1 className="text-3xl font-bold">{bill.total === 0 ? 'お引き取り合計' : '買取合計'}</h1>
+      <p className="mt-5 text-[clamp(2rem,10vw,9rem)] font-black leading-tight tracking-tight text-[#ae3c17] tabular-nums">{formatYen(bill.total)}</p>
+    </section>
+  }
   const sale=bill.mode==='sale'
-  const title=sale?'お会計（税込）':bill.mode==='price'?'販売価格（税込）':bill.mode==='pay'?'買取金額':'買取査定額'
+  const title=sale?'お会計（税込）':'販売価格（税込）'
   return <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-[4vw] lg:grid-cols-[1fr_1fr] lg:grid-rows-1">
     <div className="flex flex-col justify-center gap-4">
       <h1 className="text-2xl font-bold">{title}</h1>
@@ -175,7 +186,7 @@ function BillPanel({bill}:{bill:DisplayBill}) {
     </div>
     <section className="flex min-h-0 flex-col rounded-2xl border border-black/5 bg-white px-6 py-4">
       <h2 className="border-b pb-3 text-lg font-semibold">商品明細　{bill.lines.reduce((n,l)=>n+l.qty,0)}点</h2>
-      <div className="min-h-0 overflow-auto text-lg"><Lines bill={bill}/></div>
+      <div data-display-scroll className="min-h-0 overflow-auto overscroll-none text-lg"><Lines bill={bill}/></div>
     </section>
   </div>
 }
@@ -184,9 +195,9 @@ function SignPanel({bill,onSubmit}:{bill:DisplayBill;onSubmit:(request:string,pn
   const [png,setPng]=useState<string|null>(null)
   const [sending,setSending]=useState(false)
   const [error,setError]=useState('')
-  const [details,setDetails]=useState(false)
   const transfer=bill.method==='bank_transfer'
-  const terms=agreementText(transfer,true)
+  const zero=bill.total===0 && !transfer
+  const terms=agreementText(transfer,true,zero)
   useEffect(()=>{
     if (!sending || bill.received) return
     const timer=setTimeout(()=>{ setSending(false); setError('レジへの送信を確認できません。もう一度送信してください。') },8000)
@@ -197,24 +208,23 @@ function SignPanel({bill,onSubmit}:{bill:DisplayBill;onSubmit:(request:string,pn
     <h1 className="text-3xl font-bold">署名をレジに送りました</h1>
     <p>スタッフの確認をお待ちください。</p>
   </div>
-  return <div className="grid min-h-0 flex-1 gap-4 p-4 md:grid-cols-2 md:grid-rows-1 max-md:overflow-auto">
+  return <div data-display-scroll className="grid min-h-0 flex-1 gap-4 overscroll-none p-4 md:grid-cols-2 md:grid-rows-1 max-md:overflow-auto">
     <article className="flex min-h-0 flex-col rounded-2xl bg-white p-4 max-md:min-h-60">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h1 className="text-lg font-bold">{details?'買取商品明細':terms.title}</h1>
-        <Button variant="outline" onClick={()=>setDetails(v=>!v)}>{details?'確認事項に戻る':'明細を確認'}</Button>
+        <h1 className="text-lg font-bold">{terms.title}</h1>
       </div>
-      <div className="overflow-auto text-sm leading-relaxed">
-        {details ? <Lines bill={bill}/> : <>
+      <div data-display-scroll className="overflow-auto overscroll-none text-sm leading-relaxed">
+        <>
           {bill.invoice && <p className="text-xs">登録番号 {bill.invoice}</p>}
           <h2 className="mt-2 font-bold">ご確認事項</h2>
           <ol className="list-decimal space-y-1 pl-5">{terms.pledges.map(t=><li key={t}>{t}</li>)}</ol>
           <h2 className="mt-3 font-bold">個人情報の利用目的</h2>
           <p>{terms.privacy}</p>
-        </>}
+        </>
       </div>
     </article>
-    <section className="flex min-w-0 flex-col justify-center gap-3 rounded-2xl bg-white p-4 md:overflow-auto">
-      <p className="font-bold">買取金額 ・ {transfer?'銀行振込':'現金'}</p>
+    <section data-display-scroll className="flex min-w-0 flex-col justify-center-safe gap-3 overflow-visible overscroll-none rounded-2xl bg-white p-4 md:overflow-auto">
+      <p className="font-bold">{zero ? '0円引取・お支払いなし' : transfer ? '買取合計・銀行振込' : '買取合計・現金'}</p>
       <strong className="text-4xl tabular-nums text-[#ae3c17]">{formatYen(bill.total)}</strong>
       <h2 className="flex items-center gap-2 text-lg font-bold"><PenLine className="size-5"/>お客様ご署名</h2>
       <SignaturePad compact onChange={setPng} disabled={sending}/>

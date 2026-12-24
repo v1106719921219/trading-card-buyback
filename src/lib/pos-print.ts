@@ -278,8 +278,10 @@ type PaidReceipt = {
 
 export function buildPaidReceipt(input: PaidReceipt): PrintCommand[] {
   const { store, items, amount, appraisalOnly } = input
-  if (appraisalOnly && (amount !== 0 || input.transfer || !items.length || items.some(i => i.unit_price !== 0 || i.quantity <= 0))) {
-    throw new Error('0円の査定明細をご確認ください')
+  if (appraisalOnly && (!Number.isSafeInteger(amount) || amount < 0 || input.transfer || !items.length ||
+      items.some(i => !Number.isSafeInteger(i.unit_price) || i.unit_price < 0 || !Number.isSafeInteger(i.quantity) || i.quantity <= 0) ||
+      items.reduce((n, i) => n + i.quantity * i.unit_price, 0) !== amount)) {
+    throw new Error('査定明細をご確認ください')
   }
   const commands: PrintCommand[] = [{ type: 'align', value: 'center' }, { type: 'size', width: 1, height: 1 }]
   const yen = (n: number) => n.toLocaleString('ja-JP') + '円'
@@ -300,7 +302,7 @@ export function buildPaidReceipt(input: PaidReceipt): PrintCommand[] {
   if (store.phone) line('TEL ' + store.phone)
   if (store.license_number) line('古物商許可番号 ' + store.license_number)
   commands.push({ type: 'size', width: 2, height: 2 })
-  line(appraisalOnly ? '買取査定明細書' : '買取明細書')
+  line(appraisalOnly ? '買取査定明細書' : amount === 0 ? 'お引き取り明細書' : '買取明細書')
   commands.push({ type: 'size', width: 1, height: 1 })
   line(input.reprint ? 'お客様控え（再発行）' : 'お客様控え')
   if (input.customerName) line(input.customerName + ' 様')
@@ -321,11 +323,18 @@ export function buildPaidReceipt(input: PaidReceipt): PrintCommand[] {
   line(rule)
   commands.push({ type: 'align', value: 'right' })
   if (subtotal !== amount) line('調整額 ' + yen(amount - subtotal))
-  line((appraisalOnly ? '査定合計  ' : input.transfer ? '銀行振込合計  ' : '現金お支払い合計  ') + count + '点')
+  line((appraisalOnly ? '査定合計  ' : amount === 0 ? 'お引き取り合計  ' : input.transfer ? '銀行振込合計  ' : '現金お支払い合計  ') + count + '点')
   commands.push({ type: 'size', width: 2, height: 2 })
   line(yen(amount))
   commands.push({ type: 'size', width: 1, height: 1 }, { type: 'align', value: 'left' }, { type: 'feed' })
-  line(appraisalOnly ? '査定のみ・お支払いはありません。' : store.notes)
+  if (appraisalOnly) {
+    line('査定額のご案内です。取引は未成立です。')
+    if (!amount) line('お支払いはありません。')
+    line('ご希望の際はこの紙をお持ちください。')
+  } else {
+    if (!amount) line('0円でお引き取りしました。現金のお渡しはありません。')
+    line(store.notes)
+  }
   commands.push({ type: 'feed', lines: 2 }, { type: 'cut' })
   return commands
 }

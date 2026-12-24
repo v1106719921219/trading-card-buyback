@@ -44,6 +44,7 @@ export function DoneScreen({
   const [left, setLeft] = useState(AUTO_RETURN_SECONDS)
   const { count, total: subtotal } = sumAppraisal(items)
   const total = receipt?.amount ?? order.paid_amount ?? subtotal
+  const zero = receipt?.amount === 0
   const transfer = order.payment_method === 'bank_transfer'
   const paidLabel = transfer && order.payment_date ? order.payment_date.replaceAll('-', '/') : formatDateTimeJst(paidAt)
   const busy = useRef(false)
@@ -123,10 +124,10 @@ export function DoneScreen({
           <section className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5">
             <div className="flex items-center gap-2 text-emerald-800">
               <CheckCircle2 className="h-6 w-6" />
-              <h1 className="text-lg font-bold">{transfer ? '振込完了を記録しました' : '買取が完了しました'}</h1>
+              <h1 className="text-lg font-bold">{zero ? '0円でのお引き取りが完了しました' : transfer ? '振込完了を記録しました' : '買取が完了しました'}</h1>
             </div>
             <p className="mt-1 text-sm text-emerald-900">
-              受付 {intakeNumberFromOrderNumber(order.order_number)} ・ {formatYen(total)} ・ {count} 点。{transfer ? 'LINEの買取履歴から明細書を発行できます。' : '古物台帳に記録しました。'}
+              受付 {intakeNumberFromOrderNumber(order.order_number)} ・ {formatYen(total)} ・ {count} 点。{zero ? '現金のお渡しはありません。' : transfer ? 'LINEの買取履歴から明細書を発行できます。' : '古物台帳に記録しました。'}
             </p>
           </section>
           <section className="rounded-2xl border bg-card p-4">
@@ -150,8 +151,8 @@ export function DoneScreen({
               </Button>
             </div>
             {receipt && !address && <p className="mt-2 text-sm">自動印刷には「設定」でプリンタの接続先を登録してください。</p>}
-            {printState === 'sent' && <p role="status" className="mt-2 text-sm text-emerald-800">買取明細書を印刷しました。</p>}
-            {printState === 'error' && <p role="alert" className="mt-2 text-sm text-destructive">{printError}。支払済みです。紙が出ていない場合のみ「レシート再発行」を押してください。</p>}
+            {printState === 'sent' && <p role="status" className="mt-2 text-sm text-emerald-800">明細書を印刷しました。</p>}
+            {printState === 'error' && <p role="alert" className="mt-2 text-sm text-destructive">{printError}。取引は完了しています。紙が出ていない場合のみ「レシート再発行」を押してください。</p>}
           </section>
           <div className="flex items-center gap-3">
             <Button asChild className="h-12 px-6 text-base">
@@ -173,7 +174,7 @@ export function DoneScreen({
               {store.phone ? <div>TEL {store.phone}</div> : null}
               {store.license_number ? <div>古物商許可番号 {store.license_number}</div> : null}
               {store.invoice && <div>登録番号 {store.invoice}</div>}
-              <div className="mt-2 text-sm font-bold">買取明細書</div>
+              <div className="mt-2 text-sm font-bold">{zero ? 'お引き取り明細書' : '買取明細書'}</div>
             </div>
             <div className="mt-2">{transfer ? '振込日' : '日時'} {paidLabel}</div>
             {customerName && <div className="my-1 font-bold">{customerName} 様</div>}
@@ -202,7 +203,7 @@ export function DoneScreen({
               <span>合計 {count} 点</span>
               <span className="text-base font-bold">{formatYen(total)}</span>
             </div>
-            <div className="mt-2">支払方法 {transfer ? '銀行振込' : '現金'}</div>
+            <div className="mt-2">支払方法 {zero ? '0円引取・お支払いなし' : transfer ? '銀行振込' : '現金'}</div>
             <div>本人確認 済（{identityLabel}）</div>
             <p className="mt-3 text-[10px]">{store.notes}</p>
             <p className="text-[10px]">店頭買取はクーリングオフの対象外です。</p>

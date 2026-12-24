@@ -530,11 +530,13 @@ export async function removeAppraisalItem(orderId: string, itemId: string): Prom
  * 査定を確定して提示へ（申込 → 検品完了 = 査定確定）。
  * 明細が無ければ確定できない。検品完了への変更は検品者名が必須（既存トリガー）なので担当者名を入れる。
  */
-export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ total: number; notified?: boolean }>> {
+type ConfirmedAppraisal = { total: number; notified?: boolean; printRevision?: string }
+export async function confirmAppraisal(orderId: string): Promise<ActionResult<ConfirmedAppraisal>> {
   return finishAppraisal(orderId)
 }
 
-async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<ActionResult<{ total: number; notified?: boolean }>> {
+async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<ActionResult<ConfirmedAppraisal>> {
+  let printRevision: string | undefined
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   let notified: boolean | undefined
@@ -572,7 +574,7 @@ async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<
       .eq('tenant_id', user.tenant_id)
       .eq('id', order.id)
       .eq('status', '申込')
-      .select('id').maybeSingle()
+      .select('id, updated_at').maybeSingle()
     if (updateError) {
       // 原因を追えるようにサーバーのログへ残す。DB のルールが理由を返したとき（P0001）は、その文言を画面に出す
       console.error('[pos] confirmAppraisal failed', { orderId: order.id, code: updateError.code, message: updateError.message, details: updateError.details })
@@ -581,6 +583,7 @@ async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<
       return { error: `${sanitizeError(updateError)}${updateError.code ? `（コード: ${updateError.code}）` : ''}` }
     }
     if (!confirmed) return { error: '受付内容が変わりました。査定金額を確認してください' }
+    if (tenant.slug === 'yamaguchi-cardshop') printRevision = confirmed.updated_at
     // LINEチェックインの客には査定完了を通知する。金額は入れない（2026-12-03 決定）。
     // 署名リンクはまだ送らない: 本人確認がまだのため開いても内容を確認できない（2026-12-04 修正）。
     // 署名リンクは本人確認の完了時（saveIdentityCheck）に送る。失敗しても査定確定は止めない
@@ -595,19 +598,19 @@ async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<
     }
   }
   for (const p of posPaths(order.id)) revalidatePath(p)
-  return notified === undefined ? { total } : { total, notified }
+  return { total, ...(notified === undefined ? {} : { notified }), ...(printRevision ? { printRevision } : {}) }
 }
 
 // 提示中に1明細ずつ返却。署名・支払に進んだ受付は変更しない。
 // 変更途中は「申込」に戻し、明細と再計算額が揃うまで支払えない状態に保つ。
 export async function cancelPresentedItem(input: {
   orderId: string; updatedAt: string; itemId: string; quantity: number; original: number; unitPrice: number; total: number
-}): Promise<ActionResult<{ total: number }>> {
+}): Promise<ActionResult<ConfirmedAppraisal>> {
   const { user, tenant } = await requirePosUser()
   if (!user || tenant.slug !== 'yamaguchi-cardshop' || user.tenant_id !== tenant.id) return { error: '店舗スタッフ専用です' }
   const parsed = z.object({
     orderId: uuid, updatedAt: z.string().min(1).max(64), itemId: uuid, quantity: z.number().int().positive(),
-    original: z.number().int().positive(), unitPrice: z.number().int().nonnegative(), total: z.number().int().positive(),
+    original: z.number().int().positive(), unitPrice: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
   }).safeParse(input)
   if (!parsed.success) return { error: '返却する商品と点数をご確認ください' }
   const v = parsed.data
@@ -628,7 +631,7 @@ export async function cancelPresentedItem(input: {
   const { total, count } = sumAppraisal(rows.data)
   if (!item || total !== v.total || item.quantity !== v.original || item.unit_price !== v.unitPrice || v.quantity > item.quantity) return stale
   const next = total - item.unit_price * v.quantity
-  if (count <= v.quantity || next <= 0) return { error: '買取が残らない場合は「持ち帰る」を選んでください' }
+  if (count <= v.quantity || next < 0) return { error: '買取が残らない場合は「持ち帰る」を選んでください' }
   const claim = await db.from('orders').update({ status: '申込', inspected_total_amount: null })
     .eq('tenant_id', tenant.id).eq('channel', 'store').eq('id', order.id).eq('status', '検品完了')
     .eq('updated_at', order.updated_at).eq('inspected_total_amount', total)
@@ -653,7 +656,7 @@ export async function cancelPresentedItem(input: {
   if (audit.error) return { error: '明細は変更済みですが、返却記録の保存に失敗しました。管理者にご連絡ください' }
   const confirmed = await finishAppraisal(order.id, next)
   if (confirmed.error) return { error: '明細は変更済みです。査定画面で金額を確認して再提示してください' }
-  return { total: next }
+  return confirmed
 }
 
 /** 提示から査定に戻す（検品完了 → 申込）。支払い前だけ */
@@ -665,8 +668,8 @@ export async function reopenAppraisal(orderId: string): Promise<ActionResult> {
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
   if (order.status === '検品完了') {
     const signed = await db.from('store_agreements').select('id').eq('tenant_id',user.tenant_id)
-      .eq('order_id',orderId).is('voided_at',null).eq('content_snapshot->>payment_method','bank_transfer').limit(1)
-    if (signed.error || signed.data.length) return { error: '振込の署名後は査定を変更できません' }
+      .eq('order_id',orderId).is('voided_at',null).in('content_snapshot->>payment_method',['bank_transfer','no_payment']).limit(1)
+    if (signed.error || signed.data.length) return { error: '振込・0円引取の署名後は査定を変更できません' }
   }
   if (order.status === '検品完了') {
     const { error: updateError } = await db
@@ -691,8 +694,8 @@ export async function walkAwayAppraisal(orderId: string, note?: string): Promise
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
   if (order.status === '検品完了') {
     const signed = await db.from('store_agreements').select('id').eq('tenant_id',user.tenant_id)
-      .eq('order_id',orderId).is('voided_at',null).eq('content_snapshot->>payment_method','bank_transfer').limit(1)
-    if (signed.error || signed.data.length) return { error: '振込の署名後は査定を変更できません' }
+      .eq('order_id',orderId).is('voided_at',null).in('content_snapshot->>payment_method',['bank_transfer','no_payment']).limit(1)
+    if (signed.error || signed.data.length) return { error: '振込・0円引取の署名後は査定を変更できません' }
   }
   const stamp = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })
   const { data: current } = await db.from('orders').select('notes').eq('tenant_id', user.tenant_id).eq('id', order.id).single()

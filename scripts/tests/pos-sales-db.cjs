@@ -235,5 +235,15 @@ await test('RLS: スタッフは自テナントを読めるが、直接は書け
  await session('anon');
  await failsWith(/permission denied/,'SELECT id FROM inventory_items');
 });
+await test('0円引取の在庫は原価0円で一度だけ入庫される',async()=>{
+ await db.exec('RESET ROLE');
+ await db.query("UPDATE order_items SET unit_price=0,quantity=3 WHERE order_id=$1",[orderOpen]);
+ await db.query("UPDATE orders SET status='振込済' WHERE id=$1 AND status='検品完了'",[orderOpen]);
+ await session('service_role');
+ assert.equal(await call('store_intake_paid_orders',[A]),1);
+ assert.equal(await call('store_intake_paid_orders',[A]),0);
+ const rows=await q('SELECT cost,quantity,allocation FROM inventory_items WHERE source_order_id=$1',[orderOpen]);
+ assert.deepEqual(rows.map(r=>[r.cost,r.quantity,r.allocation]),[[0,3,'pending']]);
+});
 console.log(`${count} tests passed`);
 })().catch(e=>{console.error(e);process.exit(1)});

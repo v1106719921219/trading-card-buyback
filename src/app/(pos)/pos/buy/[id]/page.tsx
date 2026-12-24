@@ -21,17 +21,19 @@ export default async function PosBuybackOrderPage({ params }: { params: Promise<
   if (order.status === '申込') redirect(`/pos/buy/${id}/appraise`)
   if (order.status === '検品完了') {
     const agreement = await loadAgreement(id)
-    redirect(`/pos/buy/${id}/${agreement?.content_snapshot.payment_method === 'bank_transfer' ? 'pay' : 'present'}`)
+    redirect(`/pos/buy/${id}/${agreement && ['bank_transfer','no_payment'].includes(String(agreement.content_snapshot.payment_method)) ? 'pay' : 'present'}`)
   }
   if (order.status === '振込済' || order.status === '振込確認済') {
     const [tenant, identity, payment] = await Promise.all([getTenant(), loadIdentityCheck(id), loadLatestPayment(id)])
     if (!tenant) redirect('/pos')
+    const zero = tenant.slug === 'yamaguchi-cardshop' && !payment && order.inspected_total_amount === 0 && order.paid_amount === 0 &&
+    (await loadAgreement(id))?.content_snapshot.payment_method === 'no_payment'
     return (
       <DoneScreen
         order={order}
         items={items}
         store={resolveReceiptHeader(tenant)}
-        receipt={tenant.slug === 'yamaguchi-cardshop' && payment ? { address: tenant.printer_address, amount: payment.amount } : undefined}
+        receipt={tenant.slug === 'yamaguchi-cardshop' && (payment || zero) ? { address: tenant.printer_address, amount: payment?.amount ?? 0 } : undefined}
         customerName={identity?.name}
         paidAt={payment?.created_at ?? order.updated_at}
         identityLabel={identity ? identityMethodLabel(identity.method, identity.document_type) : (order.customer_identity_method ?? '確認済み')}

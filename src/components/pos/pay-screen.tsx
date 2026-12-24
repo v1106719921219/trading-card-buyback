@@ -14,7 +14,7 @@ import { SummaryPane } from '@/components/pos/summary-pane'
 import { queueReceipt } from '@/lib/pos-print'
 import { useWaitingTickets } from '@/components/pos/waiting-tickets'
 import { showTransferAccount, type TransferAccount } from '@/actions/pos-transfer'
-import { recordStoreTransfer, recordStoreCashPayment, requestHighValueApproval } from '@/actions/pos-checkout'
+import { completeZeroIntake, recordStoreTransfer, recordStoreCashPayment, requestHighValueApproval } from '@/actions/pos-checkout'
 import { todayJst, formatYen, intakeNumberFromOrderNumber, sumAppraisal } from '@/lib/pos-buyback'
 import type { Order, OrderItem } from '@/types/database'
 
@@ -29,7 +29,9 @@ export function PayScreen({
   approvalThreshold,
   adminLineLinked,
   transfer,
+  zero = false,
 }: {
+  zero?: boolean
   order: Order
   items: OrderItem[]
   approvalThreshold: number | null
@@ -63,7 +65,7 @@ export function PayScreen({
   const display = useDisplay(transfer ? null : { ...buyDisplay(order.order_number,items,amount), mode:'pay',method:'cash' })
   // 同じ内容での再送は同じ ID を使い、二重登録を防ぐ（record_order_payment は同じ ID なら重複登録しない）
   const request = useRef<{ key: string; id: string } | null>(null)
-  const highValue = approvalThreshold !== null && amount >= approvalThreshold
+  const highValue = !zero && approvalThreshold !== null && amount >= approvalThreshold
   const approvalStatus = order.high_value_approval_status ?? null
   const approved = approvalStatus === 'approved'
 
@@ -94,16 +96,16 @@ export function PayScreen({
     if (!request.current || request.current.key !== key) request.current = { key, id: crypto.randomUUID() }
     const requestId = request.current.id
     startTransition(async () => {
-      const res = transfer
+      const res = zero ? await completeZeroIntake(order.id, order.updated_at, requestId) : transfer
         ? await recordStoreTransfer(order.id, order.updated_at, requestId, { agreementId:transfer.agreement, paidOn, confirmed:true })
         : await recordStoreCashPayment(order.id, order.updated_at, requestId)
       if (res.error) {
         toast.error(res.error)
-        if (res.amount) router.push(`/pos/buy/${order.id}/done`)
+        if (res.amount !== undefined) router.push(`/pos/buy/${order.id}/done`)
         return
       }
-      if (!transfer && printer && res.amount) queueReceipt(order.id, res.amount)
-      toast.success(`${formatYen(res.amount ?? amount)} の支払いを記録しました`)
+      if (!transfer && printer && res.amount !== undefined) queueReceipt(order.id, res.amount)
+      toast.success(zero ? '0円で引き取り、在庫に登録しました' : `${formatYen(res.amount ?? amount)} の支払いを記録しました`)
       router.push(`/pos/buy/${order.id}/done`)
     })
   }
@@ -114,9 +116,9 @@ export function PayScreen({
       <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[1fr_minmax(300px,34%)]">
         <div className="flex flex-col gap-4">
           <section className="rounded-2xl border bg-card px-4 py-10 text-center">
-            <p className="text-sm text-muted-foreground">{transfer ? '銀行振込額' : 'お渡しする現金'}（{count} 点）</p>
+            <p className="text-sm text-muted-foreground">{zero ? 'お引き取り合計' : transfer ? '銀行振込額' : 'お渡しする現金'}（{count} 点）</p>
             <p className="mt-2 text-6xl font-bold tabular-nums">{formatYen(amount)}</p>
-            <p className="mt-4 text-sm text-muted-foreground">{transfer ? 'POSでは送金されません。銀行側の履歴で二重振込がないことをご確認ください。' : '金庫から数えてお渡しください。キャッシュドロワーは使いません。'}</p>
+            <p className="mt-4 text-sm text-muted-foreground">{zero ? '現金のお渡しはありません。商品をお預かりしたことを確認してください。' : transfer ? 'POSでは送金されません。銀行側の履歴で二重振込がないことをご確認ください。' : '金庫から数えてお渡しください。キャッシュドロワーは使いません。'}</p>
             {!transfer && <DisplayStatus status={display}/>}
           </section>
 
@@ -187,7 +189,7 @@ export function PayScreen({
         </Button>
         <Button type="button" onClick={submit} disabled={pending || (highValue && !approved) || (!!transfer && (!account || !confirmed || !paidOn || !transfer.registered))} className="h-12 px-6 text-base">
           <Banknote className="h-4 w-4" />
-          {transfer ? '振込完了を記録' : '支払いを記録して完了'}
+          {zero ? '0円で引き取り・在庫に入れて完了' : transfer ? '振込完了を記録' : '支払いを記録して完了'}
         </Button>
       </div>
     </div>

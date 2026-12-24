@@ -147,7 +147,9 @@ export function HistoryScreen({ rows, from, to, q, filter }: { rows: HistoryRow[
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatDateTimeJst(r.created_at)}</td>
                   <td className="whitespace-nowrap px-3 py-2">
-                    <StatusBadge status={r.status} />
+                    {r.total === 0 && (r.status === '振込済' || r.status === '振込確認済')
+                      ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">0円引取</span>
+                      : <StatusBadge status={r.status} />}
                   </td>
                   <td className="px-3 py-2">{r.customer_name}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{r.item_count > 0 ? r.item_count : r.intake_count ? `約${r.intake_count}` : '—'}</td>
