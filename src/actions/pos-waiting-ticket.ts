@@ -5,9 +5,9 @@ import { requirePosUser } from '@/lib/pos-auth'
 import { createClient } from '@/lib/supabase/server'
 import { consumeLimit } from '@/lib/shared-rate-limit'
 import { intakeNumberFromOrderNumber, resolveReceiptHeader } from '@/lib/pos-buyback'
-import type { WaitingTicket } from '@/lib/pos-print'
+import type { WaitingTicketPair } from '@/lib/pos-print'
 
-type Reservation = { ticket: WaitingTicket; address: string } | { error: string } | { skip: true }
+type Reservation = { ticket: WaitingTicketPair; address: string } | { error: string } | { skip: true }
 
 // 時間がたった受付を、開店時や通信復旧時にまとめて出さない。手動発行は引き続き可能。
 const AUTO_WINDOW = 15 * 60
@@ -34,7 +34,7 @@ export async function reserveWaitingTicket(id: string, manual: boolean): Promise
   }
   if (!z.uuid().safeParse(id).success || typeof manual !== 'boolean') return { error: '受付を確認してください' }
   const db = await createClient()
-  let query = db.from('orders').select('order_number, created_at, ticket_printed_at')
+  let query = db.from('orders').select('order_number, created_at, ticket_printed_at, customer_name')
     .eq('tenant_id', user.tenant_id).eq('channel', 'store').eq('id', id)
     .not('line_push_user_id', 'is', null)
   query = manual ? query.in('status', ['申込', '検品完了'])
@@ -55,6 +55,7 @@ export async function reserveWaitingTicket(id: string, manual: boolean): Promise
       storeName: resolveReceiptHeader(tenant).store_name,
       intakeNumber: intakeNumberFromOrderNumber(data.order_number),
       createdAt: data.created_at,
+      customerName: data.customer_name ?? '',
       reprint: !!data.ticket_printed_at || !first,
     },
   }

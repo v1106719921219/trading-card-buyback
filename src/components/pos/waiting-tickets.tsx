@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { markTicketPrinted } from '@/actions/pos-buyback'
 import { pendingWaitingTickets, reserveWaitingTicket } from '@/actions/pos-waiting-ticket'
-import { sendWaitingTicket } from '@/lib/pos-print'
+import { sendWaitingTicket, type TicketCopies } from '@/lib/pos-print'
 
 const storageKey = 'pos:waiting-tickets:all-screens'
 function readMode() {
@@ -24,20 +24,22 @@ type PrinterState = {
   allScreens: boolean
   toggle: (enabled: boolean) => void
   printing: string | null
-  issue: (id: string) => void
+  issue: (id: string, copies: TicketCopies) => void
   warning: string
 }
 const Printer = createContext<PrinterState | null>(null)
 export const useWaitingTickets = () => useContext(Printer)
 
-async function print(id: string, manual: boolean) {
+const copyLabels = { both: 'お客様用・店舗保管用の2枚', customer: 'お客様用のみ', store: '店舗保管用のみ' }
+
+async function print(id: string, manual: boolean, copies: TicketCopies) {
   const reservation = await reserveWaitingTicket(id, manual)
   if ('skip' in reservation) return manual ? '受付情報を更新してからお試しください' : ''
   if ('error' in reservation) return reservation.error
   const { address, ticket } = reservation
-  const result = await sendWaitingTicket(address, ticket)
-  const label = '番号札 ' + ticket.intakeNumber
-  if (!result.ok) return label + '：' + result.error
+  const result = await sendWaitingTicket(address, ticket, copies)
+  const label = '番号札 ' + ticket.intakeNumber + '（' + copyLabels[copies] + '）'
+  if (!result.ok) return label + '：' + result.error + '。出力を確認し、不足した分だけ手動で印刷してください。'
   try {
     const record = await markTicketPrinted(id)
     if (!record.error) {
@@ -83,7 +85,7 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
           if (seen.has(id)) continue
           seen.add(id)
           setPrinting(id)
-          const message = await print(id, false).catch(() => '番号札の印刷結果が不明です。用紙を確認し、必要な場合は手動で発行してください')
+          const message = await print(id, false, 'both').catch(() => '番号札の印刷結果が不明です。用紙を確認し、必要な場合は手動で発行してください')
           if (message) {
             setWarning(message)
             toast.error(message, { duration: 10000 })
@@ -108,12 +110,12 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
     }
   }, [address, onIntake, allScreens, router])
 
-  async function issue(id: string) {
+  async function issue(id: string, copies: TicketCopies) {
     if (busy.current) { toast.info('受付を確認中です。少し待ってお試しください'); return }
     busy.current = true
     setPrinting(id)
     try {
-      const message = await print(id, true)
+      const message = await print(id, true, copies)
       setWarning(message)
       if (message) toast.error(message)
       router.refresh()
@@ -142,15 +144,17 @@ export function WaitingTicketPanel({ address, storeName }: { address: string | n
     try {
       const result = await sendWaitingTicket(address, {
         storeName: storeName + '\n【テスト印刷・無効】', intakeNumber: '000', createdAt: new Date().toISOString(),
-      })
-      if (result.ok) toast.success('テスト印刷に成功しました。番号 000 の用紙をご確認ください')
+        customerName: 'テスト 太郎',
+      }, 'both')
+      if (result.ok) toast.success('テスト印刷に成功しました。番号 000 の2枚をご確認ください')
       else toast.error(result.error, { duration: 10000 })
     } finally { setTesting(false) }
   }
   return (
     <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 text-sm">
       <div>
-        <h2 className="font-bold">QR受付の番号札 · 自動発行</h2>
+        <h2 className="font-bold">QR受付の番号札 · 2枚自動発行</h2>
+        <p className="mt-1">1枚目はお客様へ。2枚目は氏名入りの店舗控えです。商品と一緒に保管してください。</p>
         <p className="my-1 text-xs text-muted-foreground">この画面を開くと直近15分の新しい受付を印刷します。店内の端末1台でお使いください。</p>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={printer.allScreens} onChange={e => printer.toggle(e.target.checked)} />
@@ -158,7 +162,7 @@ export function WaitingTicketPanel({ address, storeName }: { address: string | n
         </label>
       </div>
       <button type="button" className="rounded-lg border px-4 py-3 font-medium" disabled={testing || !!printer.printing} onClick={test}>
-        {testing ? 'テスト中…' : '番号札をテスト印刷'}
+        {testing ? 'テスト中…' : '番号札をテスト印刷（2枚）'}
       </button>
       {printer.warning && <p role="alert" className="w-full text-amber-800">{printer.warning}</p>}
     </section>
