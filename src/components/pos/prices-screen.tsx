@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { Fragment, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -12,7 +12,18 @@ import { formatYen } from '@/lib/pos-buyback'
 import { describePricing, storeSalePrice, validateBuyPriceOverride, type StorePricing } from '@/lib/pos-prices'
 import type { CatalogProduct } from '@/lib/pos-catalog'
 
+import type { Release } from '@/lib/pos-release-order'
+
+const sorts = {
+  latest: '発売日が新しい順',
+  oldest: '発売日が古い順',
+  price: '通販の買取価格が高い順',
+  name: '商品名順',
+}
+
 interface Filter {
+  sort: keyof typeof sorts
+  series: string
   q: string
   categoryId: string
   sub: string
@@ -22,6 +33,8 @@ interface Filter {
 
 function hrefFor(filter: Filter): string {
   const p = new URLSearchParams()
+  if (filter.sort && filter.sort !== 'latest') p.set('sort', filter.sort)
+  if (filter.series) p.set('series', filter.series)
   if (filter.q) p.set('q', filter.q)
   if (filter.categoryId) p.set('cat', filter.categoryId)
   if (filter.sub) p.set('sub', filter.sub)
@@ -47,6 +60,7 @@ export function PricesScreen({
   pricing,
   filter,
   pendingRequests,
+  release,
 }: {
   canEdit: boolean
   products: CatalogProduct[]
@@ -60,6 +74,7 @@ export function PricesScreen({
   filter: Filter
   /** 確認待ちの追加申請の件数 */
   pendingRequests: number
+  release?: { seriesById: Record<string, Release | null>; total: number; unknown: boolean; options: Release[] }
 }) {
   const router = useRouter()
   const [query, setQuery] = useState(filter.q)
@@ -68,6 +83,7 @@ export function PricesScreen({
   const typesById = new Map(groups?.flatMap(g => g.ids.map(id => [id, g.name] as const)))
   const [loading, navigate] = useTransition()
 
+  const selectedSeries = release?.options.find(o => o.code === filter.series)
   function go(next: Partial<Filter>) {
     navigate(() => router.push(hrefFor({ ...filter, q: query.normalize('NFKC').trim(), page: 1, ...next }), { scroll: false }))
   }
@@ -84,10 +100,13 @@ export function PricesScreen({
           店舗で追加した商品{pendingRequests > 0 ? `（申請中 ${pendingRequests} 件）` : ''}
         </Link>
       </div>
-      <p className="text-xs text-muted-foreground">
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer">価格の計算方法・参照元</summary>
+        <p className="mt-1">
         {sourceName ? `${sourceName} の価格表をそのまま読んでいます（通販で価格が変わるとすぐ反映されます）。` : 'この店舗の商品を表示しています（通販の価格表が未設定です）。'}
         {describePricing(pricing)}。率と端数は設定タブで変えられます。
-      </p>
+        </p>
+      </details>
 
       <form
         className="flex flex-wrap items-center gap-2"
@@ -102,7 +121,7 @@ export function PricesScreen({
         </div>
         {!groups && <select
           value={filter.categoryId}
-          onChange={(e) => go({ categoryId: e.target.value, sub: '' })}
+          onChange={(e) => go({ categoryId: e.target.value, sub: '', series: '' })}
           className="h-11 rounded-md border bg-background px-2 text-sm"
           aria-label="カテゴリ"
         >
@@ -119,20 +138,42 @@ export function PricesScreen({
         <Button type="button" variant={filter.adjustedOnly ? 'default' : 'outline'} className="h-11" onClick={() => go({ adjustedOnly: !filter.adjustedOnly })}>
           調整済みだけ
         </Button>
-        {groups && (query || filter.q || filter.categoryId || filter.sub || filter.adjustedOnly) && (
+        {groups && (query || filter.series || filter.q || filter.categoryId || filter.sub || filter.adjustedOnly) && (
           <Button type="button" variant="ghost" className="h-11" onClick={() => {
             setQuery('')
-            go({ q: '', categoryId: '', sub: '', adjustedOnly: false })
+            go({ q: '', categoryId: '', sub: '', series: '', adjustedOnly: false })
           }}>絞り込み解除</Button>
         )}
       </form>
       {groups && <div className="space-y-3 rounded-xl border bg-card p-3" aria-busy={loading}>
         <FilterButtons label="ゲーム" value={filter.categoryId} options={categories}
-          onSelect={categoryId => go({ categoryId, sub: '' })} disabled={loading} />
+          onSelect={categoryId => go({ categoryId, sub: '', series: '' })} disabled={loading} />
         <div className="border-t" />
         <FilterButtons label="商品種別" value={filter.sub} disabled={loading}
           options={[...groups.map(({ name }) => ({ id: name, name })), { id: 'unassigned', name: '未分類' }]}
           onSelect={sub => go({ sub })} />
+      </div>}
+      {(groups || groupError) && <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 font-medium">並び順
+          <select className="h-11 rounded-lg border bg-card px-2" value={filter.sort} disabled={loading}
+            onChange={e => go({ sort: e.target.value as Filter['sort'],
+              series: ['latest', 'oldest'].includes(e.target.value) ? filter.series : '' })}>
+            {Object.entries(sorts).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+        {release && <>
+          <select className="h-11 min-w-0 max-w-full flex-1 rounded-lg border bg-card px-2 sm:max-w-sm"
+            aria-label="シリーズ" value={filter.series} disabled={loading}
+            onChange={e => go({ series: e.target.value })}>
+            <option value="">全シリーズ</option>
+            {filter.series && !selectedSeries && filter.series !== 'unknown' && <option value={filter.series}>選択中のシリーズ（該当なし）</option>}
+            {release.options.map(r => <option key={r.code} value={r.code}>
+              {r.date.replaceAll('-', '/')}　{r.name}（{r.code}）
+            </option>)}
+            {(release.unknown || filter.series === 'unknown') && <option value="unknown">発売日未確認</option>}
+          </select>
+          <span className="ml-auto text-muted-foreground tabular-nums">{release.total.toLocaleString('ja-JP')}件</span>
+        </>}
       </div>}
       {loading && <p className="text-sm text-muted-foreground" role="status">価格表を更新中…</p>}
       {groupError && <p className="text-sm text-destructive" role="alert">{groupError} <Link href="/pos/prices" className="underline">価格表に戻る</Link></p>}
@@ -156,11 +197,26 @@ export function PricesScreen({
               </tr>
             </thead>
             <tbody>
-              {products.map((p) => (
-                <PriceRow key={`${p.id}:${p.price}:${p.adjusted}`} product={p} canEdit={canEdit} pricing={pricing}
-                  category={groups ? categoriesById.get(p.category_id ?? '') : undefined}
-                  productType={groups ? (p.subcategory_id ? typesById.get(p.subcategory_id) ?? '種別不明' : '未分類') : undefined} />
-              ))}
+              {products.map((p, i) => {
+                const series = release?.seriesById[p.id]
+                const section = release && (!i || series?.code !== release.seriesById[products[i-1].id]?.code)
+                return <Fragment key={p.id}>
+                  {section && <tr className="border-y bg-muted/70">
+                    <th colSpan={5} className="px-3 py-2.5 text-left">
+                      {series ? <div className="flex items-center gap-3">
+                        <time dateTime={series.date} className="text-xs font-medium tabular-nums text-muted-foreground">
+                          {series.date.replaceAll('-', '/')} 発売
+                        </time>
+                        <span>{series.name}</span>
+                        <span className="text-xs font-normal text-muted-foreground">{series.code}</span>
+                      </div> : '発売日未確認'}
+                    </th>
+                  </tr>}
+                  <PriceRow key={[p.id,p.price,p.adjusted].join(':')} product={p} canEdit={canEdit} pricing={pricing}
+                    category={groups ? categoriesById.get(p.category_id ?? '') : undefined}
+                    productType={groups ? (p.subcategory_id ? typesById.get(p.subcategory_id) ?? '種別不明' : '未分類') : undefined} />
+                </Fragment>
+              })}
             </tbody>
           </table>
         </div>
@@ -175,7 +231,7 @@ export function PricesScreen({
           <span />
         )}
         <span className="text-xs text-muted-foreground">
-          {filter.page} ページ目（通販の買取価格の高い順）
+          {filter.page} ページ目（{sorts[filter.sort]}）
           {filter.adjustedOnly ? '・調整済みは新しい順に 200 件まで' : ''}
         </span>
         {hasMore ? (

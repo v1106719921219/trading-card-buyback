@@ -47,7 +47,7 @@ const page = load('src/app/(pos)/pos/prices/page.tsx', {
 async function test() {
   const run = async searchParams => {
     requests.length = 0
-    const props = await page({ searchParams })
+    const props = await page({ searchParams: { sort: 'price', ...searchParams } })
     assert.equal(props.canEdit, false)
     return requests.find(r => r.table === 'products')?.log
   }
