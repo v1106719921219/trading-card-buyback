@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowRight, Layers, PencilLine, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { BuySteps } from '@/components/pos/buy-steps'
+import { CardScan } from '@/components/pos/card-scan'
 import { ItemGrading } from '@/components/pos/item-grading'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import {
@@ -378,6 +379,7 @@ export function AppraiseScreen({
 
           <section className="min-w-0 rounded-2xl border bg-card p-4">
             <h2 className="mb-2 font-bold">{perItem ? '① 商品と枚数を登録' : '② 商品を探して明細に追加'}</h2>
+            {perItem && !locked && <CardScan key={order.id} orderId={order.id} number={String(intakeNumberFromOrderNumber(order.order_number))} disabled={pending} />}
             {perItem && <p className="mb-3 text-sm text-muted-foreground">まとめて追加し、次の画面で商品ごとにランクを選びます。同じ商品で状態が違う場合は、枚数を分けて追加してください。</p>}
             <div className="mb-3 flex flex-wrap gap-2">
               <ModeButton active={mode === 'search'} onClick={() => setMode('search')} icon={<Search className="h-4 w-4" />} label="価格表から探す" />
