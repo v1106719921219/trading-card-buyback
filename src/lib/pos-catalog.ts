@@ -62,11 +62,12 @@ interface ProductRow {
 type Admin = ReturnType<typeof createAdminClient>
 
 /** 商品ごとの調整を読む。移行前でテーブルが無いときは「調整なし」として動く */
-async function loadOverrides(admin: Admin, tenantId: string, productIds: string[]): Promise<Map<string, number>> {
+async function loadOverrides(admin: Admin, tenantId: string, productIds: string[], strict = false): Promise<Map<string, number>> {
   const map = new Map<string, number>()
   if (productIds.length === 0) return map
   const { data, error } = await admin.from('store_product_prices').select('product_id, buy_price').eq('tenant_id', tenantId).in('product_id', productIds)
   if (error) {
+    if (strict) throw new Error('店舗の調整価格を読めませんでした')
     console.error('店舗の調整価格を読めませんでした', error.message)
     return map
   }
@@ -105,6 +106,7 @@ export interface CatalogQuery {
   subcategoryIds?: string[] | 'unassigned'
   productIds?: string[]
   byName?: boolean
+  requireOverrides?: boolean
   adjustedOnly?: boolean
   limit?: number
   offset?: number
@@ -147,7 +149,8 @@ export async function searchCatalog(tenant: CatalogTenant, query: CatalogQuery):
   }
   const rows = (data ?? []) as unknown as ProductRow[]
   const page = rows.slice(0, limit)
-  const overrides = await loadOverrides(admin, tenant.id, page.map((r) => r.id))
+  const overrides = await loadOverrides(admin, tenant.id, page.map((r) => r.id), query.requireOverrides).catch(() => null)
+  if (!overrides) return { products: [], hasMore: false, error: '店舗の価格を確認できませんでした。時間をおいてもう一度お試しください' }
   return { products: page.map((r) => toCatalogProduct(r, overrides.get(r.id), pricing)), hasMore: rows.length > limit }
 }
 
