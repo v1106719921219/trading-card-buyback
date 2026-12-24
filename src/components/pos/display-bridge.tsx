@@ -14,6 +14,7 @@ type Bridge = {
   online: boolean
   enabled: boolean
   link: (secret:string) => void
+  retry: () => void
   present: (panel:Panel) => () => void
 }
 const Context = createContext<Bridge | null>(null)
@@ -24,6 +25,10 @@ export function DisplayBridge({ children, enabled }: {children:React.ReactNode; 
   const panel = useRef<Panel | null>(null)
   const channel = useRef<ReturnType<typeof connectDisplay> | null>(null)
   const view = useRef('')
+  const retry = useCallback(() => {
+    setOnline(false)
+    channel.current?.retry()
+  }, [])
   const link = useCallback((next:string) => {
     if (!next) void channel.current?.send({kind:'unlink'})
     if (next) localStorage.setItem(key,next)
@@ -77,7 +82,10 @@ export function DisplayBridge({ children, enabled }: {children:React.ReactNode; 
       last=0
       setOnline(false)
     }
-    function visibility() { if (document.hidden) blank() }
+    function visibility() {
+      if (document.hidden) blank()
+      else connection.retry()
+    }
     const timer=setInterval(() => { if (last && Date.now()-last > 12000) blank() },1500)
     document.addEventListener('visibilitychange',visibility)
     window.addEventListener('pagehide',blank)
@@ -90,7 +98,7 @@ export function DisplayBridge({ children, enabled }: {children:React.ReactNode; 
       setTimeout(() => connection.close(),250)
     }
   },[secret,enabled,publish])
-  const value=useMemo(() => ({ linked:!!secret, online, enabled, link, present }),[secret,online,enabled,link,present])
+  const value=useMemo(() => ({ linked:!!secret, online, enabled, link, retry, present }),[secret,online,enabled,link,retry,present])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 
@@ -117,6 +125,22 @@ export function DisplaySetup() {
   const [offer,setOffer]=useState<{secret:string;code:string} | null>(null)
   const [error,setError]=useState('')
   const [generating,setGenerating]=useState(false)
+  const [checking,setChecking]=useState(false)
+  const [testing,setTesting]=useState(false)
+  const connected = !!bridge?.online
+  useDisplay(connected && testing ? {
+    mode:'sale', total:1000, lines:[{name:'表示テスト（取引なし）', price:1000, qty:1}],
+  } : null)
+  useEffect(() => {
+    if (!checking) return
+    const timer = setTimeout(() => setChecking(false), connected ? 0 : 10000)
+    return () => clearTimeout(timer)
+  }, [checking,connected])
+  useEffect(() => {
+    if (!testing) return
+    const timer = setTimeout(() => setTesting(false), connected ? 10000 : 0)
+    return () => clearTimeout(timer)
+  }, [testing,connected])
   useEffect(() => {
     if (!invite) return
     let done=false
@@ -143,8 +167,23 @@ export function DisplaySetup() {
     {!bridge.enabled ? <p>下の「客向けの金額表示」で「iPad の客向け画面」を選択し、保存してください。</p> :
       <p className="text-sm">販売の合計・おつりと買取の提示額を表示します。署名画面で「お客様用iPadで署名」を押すと、そちらでサインできます。</p>}
     {bridge.linked && <div className="flex flex-wrap items-center gap-3 text-sm">
-      <p>登録済みのiPadで <b>/display</b> を開いてください。</p>
-      <Button variant="outline" onClick={() => { reset(); bridge.link('') }}>このレジとの接続を解除</Button>
+      {connected ? <Button variant="outline" onClick={() => setTesting(!testing)}>
+        {testing ? '表示テストを終了' : '1,000円をテスト表示（10秒・取引なし）'}
+      </Button> : bridge.enabled && <>
+        <p role="status" className="w-full">{checking ? 'お客様用iPadの応答を待っています。両方の画面を開いたままにしてください。' :
+          'お客様用iPadで画面を開き「再接続」を押してください。初回の接続が時間切れのときは、下のボタンで新しいQRを表示してください。'}</p>
+        <Button disabled={checking} onClick={() => {setChecking(true); bridge.retry()}}>再接続</Button>
+        <Button variant="outline" disabled={generating || checking} onClick={async () => {
+          reset(); setGenerating(true)
+          try {
+            const next = await createInvite()
+            bridge.link('')
+            setInvite(next)
+          } catch { setError('QRを作成できません。ブラウザを更新してください。') }
+          finally { setGenerating(false) }
+        }}>接続を解除して新しいQRを表示</Button>
+      </>}
+      <Button variant="outline" onClick={() => { reset(); setTesting(false); setChecking(false); bridge.link('') }}>このレジとの接続を解除</Button>
     </div>}
     {bridge.enabled && !bridge.linked && !invite && <Button className="h-12" disabled={generating} onClick={async () => {
       reset(); setGenerating(true)
@@ -157,7 +196,7 @@ export function DisplaySetup() {
         {offer ? <>
           <p>お客様用iPadと同じ番号であることを確認してください。</p>
           <strong className="block text-4xl tracking-widest">{offer.code}</strong>
-          <Button className="h-12" onClick={() => { bridge.link(offer.secret); reset() }}>番号が一致・接続する</Button>
+          <Button className="h-12" onClick={() => { setChecking(true); bridge.link(offer.secret); reset() }}>番号が一致・接続する</Button>
         </> : <p>スタッフ用POSにログインしていないお客様用iPadのカメラで読み取り、Safariで開いてください。QRは2分間有効です。</p>}
         <Button variant="outline" onClick={reset}>中止</Button>
       </div>

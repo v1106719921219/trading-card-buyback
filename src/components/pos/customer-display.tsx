@@ -18,10 +18,11 @@ export function CustomerDisplay({store}:{store:string}) {
   const [bill,setBill]=useState<DisplayBill|null>(null)
   const [code,setCode]=useState('')
   const [online,setOnline]=useState(false)
+  const [retryable,setRetryable]=useState(false)
   const channel=useRef<Connection|null>(null)
   const view=useRef('')
   useEffect(() => {
-    let closed=false, last=0, pairing=false
+    let closed=false, last=0, pairing=false, started=0
     let invite:ReturnType<typeof connectTopic> | undefined
     let repeat:ReturnType<typeof setInterval> | undefined
     let timeout:ReturnType<typeof setTimeout> | undefined
@@ -40,15 +41,26 @@ export function CustomerDisplay({store}:{store:string}) {
     }
     function idle() {
       if (closed || document.hidden) return
-      if (last && Date.now()-last > 12000) { blank(); setStatus('接続を確認しています。レジの画面を開いてください。') }
+      if (last && Date.now()-last > 12000) {
+        blank()
+        started=Date.now()
+        setStatus('接続を確認しています。レジの画面を開いてください。')
+      }
+      if (!last && channel.current && Date.now()-started > 10000) {
+        setRetryable(true)
+        setStatus(pairing ? 'レジで番号を確認してください。確認済みなら「再接続」を押してください。' :
+          'レジの応答を待っています。スタッフ用のPOSも開いてください。')
+      }
       void channel.current?.send({kind:'ready', view:view.current})
     }
     function connect(secret:string) {
       view.current=crypto.randomUUID()
+      started=Date.now()
       channel.current=connectDisplay(secret, msg => {
         if (closed || document.hidden) return
         if (msg.kind==='unlink') {
           blank(); stopPairing(); channel.current?.close()
+          channel.current=null; setRetryable(false)
           localStorage.removeItem(key); setStatus(setup)
         } else if (msg.kind==='show' && msg.view===view.current) {
           if (pairing) {
@@ -57,6 +69,7 @@ export function CustomerDisplay({store}:{store:string}) {
             history.replaceState(null,'',location.pathname)
           }
           last=Date.now()
+          setRetryable(false)
           setOnline(true)
           setBill(msg.bill)
           setStatus('いらっしゃいませ')
@@ -81,15 +94,16 @@ export function CustomerDisplay({store}:{store:string}) {
         invite=connectTopic('pair-'+id,()=>{},()=>{void invite?.send(wrapped)})
         repeat=setInterval(()=>{void invite?.send(wrapped)},2500)
         timeout=setTimeout(()=>{
-          stopPairing(); channel.current?.close()
-          setStatus('接続時間を過ぎました。レジで新しいQRを表示してください。')
+          stopPairing(); channel.current?.close(); channel.current=null
+          setRetryable(false)
+          setStatus('接続時間を過ぎました。レジの設定で新しいQRを表示し、カメラで読み直してください。')
         },125000)
       } catch { if (!closed) setStatus('接続できません。Safariで新しいQRを読み取り直してください。') }
     }
     void start()
     function visibility() {
       if (document.hidden) { blank(); if (!pairing) setStatus(localStorage.getItem(key) ? waiting : setup) }
-      else idle()
+      else { started=Date.now(); channel.current?.retry() }
     }
     const timer=setInterval(idle,3000)
     document.addEventListener('visibilitychange',visibility)
@@ -116,6 +130,11 @@ export function CustomerDisplay({store}:{store:string}) {
     {!bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
       {code && <p className="text-6xl font-bold tracking-widest">{code}</p>}
       <p className={online?'text-4xl font-bold':'text-xl font-medium leading-relaxed'}>{status}</p>
+      {!online && retryable && <Button className="h-12 px-8 text-base" onClick={() => {
+        setRetryable(false)
+        setStatus(waiting)
+        channel.current?.retry()
+      }}>再接続</Button>}
       {online && <p className="text-xl text-stone-600">こちらに金額が表示されます</p>}
     </div> : bill.mode==='sign' && bill.request ?
       <SignPanel key={bill.request} bill={bill} onSubmit={sign}/> : <BillPanel bill={bill}/>}
