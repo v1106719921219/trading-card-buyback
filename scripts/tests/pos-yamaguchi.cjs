@@ -119,6 +119,22 @@ async function grading(){
   assert.equal(second.inspected_quantity,1)
   assert.ok((await buy.updateAppraisalItem(id,itemId,grade)).error)
   console.log('PASS product quantities, independent grades, stale edit, missing grade, price band, final total')
+
+  const order={id,tenant_id:tenant.id,status:'申込',channel:'store'}
+  tables.orders=[{...order}]
+  tables.order_items=tables.order_items.filter(i=>i.price_band_id)
+  assert.equal((await buy.confirmAppraisal(id)).total,500)
+
+  tables.orders=[{...order}]
+  tables.order_items=[]
+  assert.ok((await buy.addAppraisalItem(id,{
+    product_id:null, product_name:'自由入力カード', list_price:null, unit_price:0,
+    quantity:4, condition_rank:null, price_band_id:null, deduction_reason:null,
+  })).itemId)
+  assert.ok((await buy.confirmAppraisal(id)).error)
+  assert.ok(!(await buy.updateAppraisalItem(id,id,{condition_rank:'B',quantity:4,unit_price:120,deduction_reason:null})).error)
+  assert.equal((await buy.confirmAppraisal(id)).total,480)
+  console.log('PASS price bands only and free-text product with deferred unit price')
 }
 
 async function run(){
