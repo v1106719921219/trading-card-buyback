@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Search, UserPlus, ArrowRight, Plus, Minus, X, Printer, MessageCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { WaitingTicketPanel, useWaitingTickets } from '@/components/pos/waiting-tickets'
 import { BuySteps } from '@/components/pos/buy-steps'
@@ -122,10 +123,6 @@ export function IntakeScreen({
   const [printingId, setPrintingId] = useState<string | null>(null)
   async function printTicket(o: OpenIntake) {
     if (!printerAddress) return
-    if (tickets && o.line_checkin) {
-      if (!o.ticket_printed_at || window.confirm('同じ番号の番号札を再発行しますか？')) tickets.issue(o.id)
-      return
-    }
     setPrintingId(o.id)
     const res = await sendIntakeTicket(printerAddress, {
       storeName,
@@ -468,9 +465,34 @@ export function IntakeScreen({
                     </div>
                   </div>
                   {printerAddress && tickets && o.line_checkin ? (
-                    <Button type="button" variant="outline" size="sm" disabled={!!tickets.printing} onClick={() => printTicket(o)}>
-                      <Printer className="h-4 w-4" />{o.ticket_printed_at ? '再発行' : '番号札を印刷'}
-                    </Button>
+                    <Dialog>
+                      <DialogTrigger asChild>
+                        <Button type="button" variant="outline" size="sm" disabled={!!tickets.printing}>
+                          <Printer className="h-4 w-4" />{o.ticket_printed_at ? '再発行' : '番号札を印刷'}
+                        </Button>
+                      </DialogTrigger>
+                      <DialogContent className="sm:max-w-sm">
+                        <DialogHeader>
+                          <DialogTitle>買取お待ち番号 {intakeNumberFromOrderNumber(o.order_number)} の印刷</DialogTitle>
+                          <DialogDescription>
+                            {formatIntakeDateTime(o.created_at)} 受付 ・ {o.customer_name} 様
+                            <br />店舗保管用には氏名が入ります。お客様にはお客様用のみお渡しください。
+                          </DialogDescription>
+                        </DialogHeader>
+                        <DialogClose asChild>
+                          <Button className="h-12" disabled={!!tickets.printing} onClick={() => tickets.issue(o.id, 'both')}>お客様用と店舗保管用（2枚）</Button>
+                        </DialogClose>
+                        <DialogClose asChild>
+                          <Button className="h-12" variant="outline" disabled={!!tickets.printing} onClick={() => tickets.issue(o.id, 'customer')}>お客様用のみ（1枚）</Button>
+                        </DialogClose>
+                        <DialogClose asChild>
+                          <Button className="h-12" variant="outline" disabled={!!tickets.printing} onClick={() => tickets.issue(o.id, 'store')}>店舗保管用のみ（1枚・氏名入り）</Button>
+                        </DialogClose>
+                        <DialogClose asChild>
+                          <Button variant="ghost">キャンセル</Button>
+                        </DialogClose>
+                      </DialogContent>
+                    </Dialog>
                   ) : printerAddress ? (
                     <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={printingId === o.id} onClick={() => printTicket(o)} title="受付票を印刷">
                       <Printer className="h-4 w-4" />

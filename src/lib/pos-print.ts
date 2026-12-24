@@ -130,7 +130,9 @@ async function sendCommands(printerAddress: string, commands: PrintCommand[], re
   }
 }
 
-/** お客様が持つ番号札。氏名・商品・注文番号はプリンタに渡さない。 */
+export type TicketCopies = 'both' | 'customer' | 'store'
+
+/** お客様用では受付番号・店名・日時だけを参照する。 */
 export type WaitingTicket = {
   storeName: string
   intakeNumber: string
@@ -138,13 +140,18 @@ export type WaitingTicket = {
   reprint?: boolean
 }
 
-export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[] {
+export type WaitingTicketPair = WaitingTicket & { customerName: string }
+
+function waitingHeader(ticket: WaitingTicket, copy: 'customer' | 'store'): PrintCommand[] {
   const stamp = new Intl.DateTimeFormat('ja-JP', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(ticket.createdAt))
   const commands: PrintCommand[] = [
     { type: 'align', value: 'center' },
+    { type: 'size', width: 2, height: 2 },
+    { type: 'text', value: copy === 'store' ? '【店舗保管用】\n' : '【お客様用】\n' },
+    { type: 'size', width: 1, height: 1 },
     { type: 'text', value: ticket.storeName + '\n' },
     { type: 'text', value: '買取お待ち番号\n' },
     { type: 'feed' },
@@ -155,6 +162,11 @@ export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[
     { type: 'text', value: stamp + ' 受付\n' },
   ]
   if (ticket.reprint) commands.push({ type: 'text', value: '（再発行）\n' })
+  return commands
+}
+
+export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[] {
+  const commands = waitingHeader(ticket, 'customer')
   commands.push(
     { type: 'feed' },
     { type: 'text', value: 'この券をお持ちください。\n' },
@@ -166,6 +178,39 @@ export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[
   return commands
 }
 
-export async function sendWaitingTicket(address: string, ticket: WaitingTicket): Promise<PrintResult> {
-  return sendCommands(address, buildWaitingTicketCommands(ticket), true)
+function buildStoreCopy(ticket: WaitingTicketPair): PrintCommand[] {
+  // お客様の入力から改行・制御文字を取り除き、氏名欄の外に印字させない。
+  const name = ticket.customerName.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
+  return [
+    ...waitingHeader(ticket, 'store'),
+    { type: 'text', value: '商品と一緒に保管してください\n' },
+    { type: 'feed' },
+    { type: 'align', value: 'left' },
+    { type: 'text', value: 'お客様氏名\n' },
+    { type: 'text', value: name ? name + ' 様\n' : '________________________ 様\n' },
+    { type: 'feed', lines: 2 },
+    { type: 'text', value: '商品点数  ______________ 点\n' },
+    { type: 'feed' },
+    { type: 'text', value: '備考\n' },
+    { type: 'feed', lines: 2 },
+    { type: 'text', value: '____________________________\n' },
+    { type: 'feed', lines: 2 },
+    { type: 'text', value: '____________________________\n' },
+    { type: 'feed' },
+    { type: 'align', value: 'center' },
+    { type: 'text', value: '【店舗保管用】お渡し禁止\n' },
+    { type: 'feed', lines: 2 },
+    { type: 'cut' },
+  ]
+}
+
+/** 2枚を1回の送信にまとめ、別の受付が間に入らないよう各票の末尾でカットする。 */
+export function buildWaitingPrintJob(ticket: WaitingTicketPair, copies: TicketCopies): PrintCommand[] {
+  if (copies === 'customer') return buildWaitingTicketCommands(ticket)
+  if (copies === 'store') return buildStoreCopy(ticket)
+  return [...buildWaitingTicketCommands(ticket), ...buildStoreCopy(ticket)]
+}
+
+export async function sendWaitingTicket(address: string, ticket: WaitingTicketPair, copies: TicketCopies): Promise<PrintResult> {
+  return sendCommands(address, buildWaitingPrintJob(ticket, copies), true)
 }

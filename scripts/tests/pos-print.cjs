@@ -78,3 +78,26 @@ assert.equal(waiting.match(/<cut /g).length, 1);
 const reprint = p.commandsToEposBody(p.buildWaitingTicketCommands({...sample, reprint:true}));
 assert.ok(reprint.includes('再発行') && reprint.includes('009') && reprint.includes('00:09'));
 console.log('waiting ticket: ok');
+
+// 山口店の2枚組。1回のSOAP送信内にカットを2回入れ、氏名は店舗保管用だけに載せる。
+const pair = { ...sample, customerName: '山口\n太郎 & <客>\x1b' };
+const job = copies => p.commandsToEposBody(p.buildWaitingPrintJob(pair, copies));
+const cut = '<cut type="feed"/>';
+const [customer, store, trailing] = job('both').split(cut);
+assert.equal(trailing, '');
+assert.equal(job('both').split(cut).length, 3);
+assert.equal(job('customer'), customer + cut);
+assert.equal(job('store'), store + cut);
+for (const copy of [customer,store]) {
+  assert.ok(copy.includes('<text width="4" height="4"/><text>009\n</text>'));
+  assert.ok(copy.includes('2026/12/24 00:09'));
+  for (const value of ['ST-20261224','secret-id','秘密の商品','再発行']) assert.ok(!copy.includes(value));
+}
+assert.ok(customer.includes('【お客様用】'));
+for (const value of ['山口 太郎','太郎','店舗保管用','商品点数','備考','氏名']) assert.ok(!customer.includes(value));
+for (const value of ['【店舗保管用】','お客様氏名','山口 太郎 &amp; &lt;客&gt; 様','商品点数','備考','商品と一緒に保管']) assert.ok(store.includes(value),value);
+assert.ok(!store.includes('カウンター') && !store.includes('\x1b'));
+const again = p.commandsToEposBody(p.buildWaitingPrintJob({...pair, reprint:true}, 'both'));
+assert.equal(again.match(/再発行/g).length,2);
+assert.equal(again.match(/009/g).length,2);
+console.log('waiting ticket pair and individual copies: ok');

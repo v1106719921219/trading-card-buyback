@@ -8,13 +8,16 @@ function load(path, deps) {
 }
 const tenant = { id:'store1', slug:'yamaguchi-cardshop', name:'山口店', printer_address:'printer.local' }
 const id = '144320dc-bde5-4436-a0c4-83973fa77101'
-const row = { id, order_number:'ST-20261224-012', tenant_id:'store1', channel:'store', status:'申込', created_at:new Date().toISOString(), line_push_user_id:'secret', ticket_printed_at:null }
+const row = { id, customer_name:'買取 花子', order_number:'ST-20261224-012', tenant_id:'store1', channel:'store', status:'申込', created_at:new Date().toISOString(), line_push_user_id:'secret', ticket_printed_at:null }
 const rows = [row, ...[{channel:'online'}, {tenant_id:'store2'}, {status:'キャンセル'}, {line_push_user_id:null}, {ticket_printed_at:'done'}, {created_at:'2020-01-01'}].map((attrs, i)=>({...row, ...attrs, id:'excluded'+i}))]
 const db = { from(table) {
   assert.equal(table, 'orders')
   let result = rows.slice()
   return {
-    select(){ return this },
+    select(fields){
+      if (fields !== 'id') assert.ok(fields.split(', ').includes('customer_name'))
+      return this
+    },
     eq(k,v){result = result.filter(r=>r[k]===v); return this},
     is(k,v){return this.eq(k,v)},
     not(k,op,v){assert.equal(op,'is'); result=result.filter(r=>r[k]!==v); return this},
@@ -38,6 +41,13 @@ const actions = load('src/actions/pos-waiting-ticket.ts', {
   const results = await Promise.all([issue(),issue(),issue()])
   assert.equal(results.filter(r=>r.ticket).length,1)
   assert.equal(results[0].ticket.intakeNumber,'012')
+  assert.equal(results[0].ticket.customerName,'買取 花子')
+  assert.equal(results[0].ticket.createdAt,row.created_at)
+  const printer = load('src/lib/pos-print.ts', {})
+  const commands = printer.buildWaitingPrintJob(results[0].ticket, 'both')
+  assert.equal(commands.filter(c => c.type === 'cut').length,2)
+  assert.equal(commands.filter(c => c.value === '012\n').length,2)
+  assert.equal(commands.filter(c => c.value?.includes('買取 花子')).length,1)
   assert.ok(!JSON.stringify(results).includes('secret'))
   assert.ok((await issue(true)).error)
   locks.delete('store1:waiting-ticket:'+id)
