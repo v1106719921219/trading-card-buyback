@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { LinePurchases } from './line-purchases'
 import Script from 'next/script'
 import { checkinFromLine, lookupAddressByZipcode, lookupStoreCustomerByLiff } from '@/actions/pos-line-checkin'
 import { OCCUPATIONS } from '@/lib/constants'
@@ -39,7 +40,7 @@ function daysInMonth(year: number, month: number) {
   return new Date(year, month, 0).getDate()
 }
 
-export function CheckinLiff({ liffId, storeName, waitingTicket = false }: { liffId: string; storeName: string; waitingTicket?: boolean }) {
+export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyEnabled = false }: { historyEnabled?: boolean; liffId: string; storeName: string; waitingTicket?: boolean }) {
   const [stage, setStage] = useState<Stage>('loading')
   const [error, setError] = useState('')
   const [name, setName] = useState('')
@@ -181,6 +182,8 @@ export function CheckinLiff({ liffId, storeName, waitingTicket = false }: { liff
         <h1 className="mt-6 text-xl font-bold">{storeName}</h1>
 
         {stage === 'loading' ? <p className="text-sm text-muted-foreground">読み込み中…</p> : null}
+
+        {historyEnabled && (stage === 'quick' || stage === 'ready' || stage === 'done') && <LinePurchases key={stage} />}
 
         {stage === 'quick' ? (
           <div className="w-full space-y-4 rounded-2xl border bg-card p-5 text-left">

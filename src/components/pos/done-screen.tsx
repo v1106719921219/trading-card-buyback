@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useState, useTransition } from 'react'
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { CheckCircle2, FileDown, FileText, Home, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BuySteps } from '@/components/pos/buy-steps'
+import { sendPaidReceipt, takeReceipt } from '@/lib/pos-print'
 import { getReceiptPdf, getStoreDocumentUrl } from '@/actions/pos-checkout'
 import { formatDateTimeJst, formatYen, intakeNumberFromOrderNumber, sumAppraisal, type ReceiptHeader } from '@/lib/pos-buyback'
 import type { Order, OrderItem } from '@/types/database'
@@ -15,7 +16,7 @@ const AUTO_RETURN_SECONDS = 30
 
 /**
  * 完了（docs/pos/design.md 3.1 節 7）。買取明細書を 80mm 幅で画面表示し、PDF 保存・ブラウザ印刷ができる。
- * レシートプリンタへの送信は機材決定後に足す。一定時間で待機画面に戻る。
+ * 山口店では支払った端末からレシートプリンタに送る。一定時間で待機画面に戻る。
  * 取引履歴からの「再印刷」もこの画面を使う（autoReturn を切る）。
  */
 export function DoneScreen({
@@ -23,6 +24,7 @@ export function DoneScreen({
   items,
   store,
   paidAt,
+  receipt,
   identityLabel,
   staffName,
   autoReturn = true,
@@ -31,6 +33,7 @@ export function DoneScreen({
   items: OrderItem[]
   store: Required<ReceiptHeader>
   paidAt: string
+  receipt?: { address?: string | null; amount: number }
   identityLabel: string
   staffName: string
   autoReturn?: boolean
@@ -38,16 +41,46 @@ export function DoneScreen({
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [left, setLeft] = useState(AUTO_RETURN_SECONDS)
-  const { count, total } = sumAppraisal(items)
+  const { count, total: subtotal } = sumAppraisal(items)
+  const total = receipt?.amount ?? subtotal
+  const busy = useRef(false)
+  const [printState, setPrintState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [printError, setPrintError] = useState('')
+  const address = receipt?.address
+  const print = useCallback(async (reprint: boolean) => {
+    if (!address || busy.current) return
+    busy.current = true
+    setPrintState('sending')
+    try {
+      const result = await sendPaidReceipt(address, {
+        store, items, amount: total, paidAtJst: formatDateTimeJst(paidAt), orderNumber: order.order_number,
+        intakeNumber: intakeNumberFromOrderNumber(order.order_number), reprint,
+      })
+      if (!result.ok) throw new Error(result.error)
+      setPrintState('sent')
+    } catch (err) {
+      setPrintError(err instanceof Error ? err.message : '印刷結果を確認できません')
+      setPrintState('error')
+    } finally { busy.current = false }
+  }, [address, order.order_number, paidAt, items, total, store])
 
   useEffect(() => {
-    if (!autoReturn) return
+    if (!autoReturn || !address) return
+    const timer = setTimeout(() => {
+      if (takeReceipt(order.id, total)) void print(false)
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [address, autoReturn, order.id, total, print])
+  const counting = autoReturn && printState !== 'sending'
+
+  useEffect(() => {
+    if (!counting) return
     const t = setInterval(() => setLeft((s) => s - 1), 1000)
     return () => clearInterval(t)
-  }, [autoReturn])
+  }, [counting])
   useEffect(() => {
-    if (autoReturn && left <= 0) router.push('/pos/standby')
-  }, [left, autoReturn, router])
+    if (counting && left <= 0) router.push('/pos/standby')
+  }, [left, counting, router])
 
   function downloadPdf() {
     startTransition(async () => {
@@ -96,9 +129,13 @@ export function DoneScreen({
           <section className="rounded-2xl border bg-card p-4">
             <h2 className="mb-3 font-bold">買取明細書（お客様控え）</h2>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={() => window.print()} className="h-11">
+              {address && <Button type="button" onClick={() => void print(true)} disabled={printState === 'sending'} className="h-11">
                 <Printer className="h-4 w-4" />
-                印刷
+                {printState === 'sending' ? '印刷中…' : 'レシート再発行'}
+              </Button>}
+              <Button type="button" variant="outline" onClick={() => window.print()} className="h-11">
+                <Printer className="h-4 w-4" />
+                ブラウザ印刷
               </Button>
               <Button type="button" variant="outline" onClick={downloadPdf} disabled={pending} className="h-11">
                 <FileDown className="h-4 w-4" />
@@ -109,7 +146,9 @@ export function DoneScreen({
                 申込書 PDF（店控え）
               </Button>
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">レシートプリンタへの直接送信は、機種が決まり次第ここに足します。</p>
+            {receipt && !address && <p className="mt-2 text-sm">自動印刷には「設定」でプリンタの接続先を登録してください。</p>}
+            {printState === 'sent' && <p role="status" className="mt-2 text-sm text-emerald-800">買取明細書を印刷しました。</p>}
+            {printState === 'error' && <p role="alert" className="mt-2 text-sm text-destructive">{printError}。支払済みです。紙が出ていない場合のみ「レシート再発行」を押してください。</p>}
           </section>
           <div className="flex items-center gap-3">
             <Button asChild className="h-12 px-6 text-base">
@@ -118,7 +157,7 @@ export function DoneScreen({
                 待機画面へ
               </Link>
             </Button>
-            {autoReturn ? <span className="text-sm text-muted-foreground">{left} 秒後に自動で戻ります</span> : null}
+            {counting ? <span className="text-sm text-muted-foreground">{left} 秒後に自動で戻ります</span> : null}
           </div>
         </div>
 
@@ -153,6 +192,7 @@ export function DoneScreen({
               </div>
             ))}
             <hr className="my-2 border-dashed border-black" />
+            {total !== subtotal && <div>調整額 {formatYen(total - subtotal)}</div>}
             <div className="flex items-end justify-between">
               <span>合計 {count} 点</span>
               <span className="text-base font-bold">{formatYen(total)}</span>

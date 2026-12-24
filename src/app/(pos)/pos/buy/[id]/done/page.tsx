@@ -18,6 +18,7 @@ export default async function PosDonePage({ params }: { params: Promise<{ id: st
       order={order}
       items={items}
       store={resolveReceiptHeader(tenant)}
+      receipt={tenant.slug === 'yamaguchi-cardshop' && payment ? { address: tenant.printer_address, amount: payment.amount } : undefined}
       paidAt={payment?.created_at ?? order.updated_at}
       identityLabel={identity ? identityMethodLabel(identity.method, identity.document_type) : (order.customer_identity_method ?? '確認済み')}
       staffName={order.inspected_by_name ?? ''}

@@ -39,10 +39,12 @@ type DraftItem = {
  */
 export function IntakeScreen({
   intakes,
+  queue,
   printerAddress,
   storeName,
 }: {
   intakes: OpenIntake[]
+  queue?: { at: number; waiting: number | null }
   printerAddress: string | null
   storeName: string
 }) {
@@ -260,6 +262,10 @@ export function IntakeScreen({
     <div className="flex flex-1 flex-col">
       <BuySteps current="受付" />
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4">
+        {queue && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border bg-card px-4 py-3">
+          <strong>本日の査定待ち　<span className="text-xl tabular-nums text-primary">{queue.waiting == null ? '集計中' : queue.waiting + '人'}</span></strong>
+          <span className="text-xs text-muted-foreground">査定中を含む・受付1件を1人として集計</span>
+        </div>}
         <WaitingTicketPanel address={printerAddress} storeName={storeName} />
         <section className="rounded-2xl border bg-card p-4">
           <h2 className="mb-3 font-bold">お客様</h2>
@@ -461,6 +467,7 @@ export function IntakeScreen({
                     <div className="text-xs text-muted-foreground">
                       {o.intake_count != null ? `持込 ${o.intake_count} 点 ・ ` : ''}
                       {formatIntakeDateTime(o.created_at)} 受付
+                      {queue && <span className="ml-2 font-semibold tabular-nums text-foreground">受付から{elapsed(queue.at, o.created_at)}</span>}
                       {o.item_count > 0 ? ` ・ 明細 ${o.item_count} 点 ${formatYen(o.total_amount)}` : ''}
                     </div>
                   </div>
@@ -524,4 +531,11 @@ export function IntakeScreen({
       </div>
     </div>
   )
+}
+
+function elapsed(at: number, created: string) {
+  const minutes = Math.max(0, Math.floor((at - Date.parse(created)) / 60000))
+  if (minutes >= 1440) return Math.floor(minutes / 1440) + '日' + Math.floor(minutes % 1440 / 60) + '時間'
+  if (minutes >= 60) return Math.floor(minutes / 60) + '時間' + minutes % 60 + '分'
+  return minutes + '分'
 }

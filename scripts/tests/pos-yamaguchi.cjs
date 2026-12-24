@@ -1,0 +1,125 @@
+// Run the actual server actions with in-memory rows. No LINE, printer, or live store access.
+const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript'), assert = require('node:assert/strict')
+const cache = new Map()
+const sessionStorage = { setItem: cache.set.bind(cache), getItem: cache.get.bind(cache), removeItem: cache.delete.bind(cache) }
+function load(path, deps = {}) {
+  const m = { exports: {} }
+  const js = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k], sessionStorage, console })
+  return m.exports
+}
+const p = load('src/lib/pos-print.ts')
+const id = '144320dc-bde5-4436-a0c4-83973fa77101', itemId = '265ccd11-ff8a-45de-a738-f4365047749c'
+const ticket = { orderId: id, intakeNumber: '003', customerName: '名前', storeName: '山口', createdAt: '2026-12-24T03:10:00Z' }
+const [customer, store] = p.buildEposRequestXml(p.buildWaitingPrintJob(ticket, 'both')).split('<cut type="feed"/>')
+assert.ok(!customer.includes(id) && !customer.includes('symbol') && !customer.includes('名前'))
+assert.ok(store.includes('qrcode_model_2') && store.includes('https://yamaguchi-cardshop.kaitorisquare.com/pos/buy/' + id))
+p.queueReceipt(id, 9000)
+assert.equal(p.takeReceipt('other', 9000), false)
+assert.equal(p.takeReceipt(id, 9000), true)
+assert.equal(p.takeReceipt(id, 9000), false)
+p.queueReceipt(id, 9000)
+assert.equal(p.takeReceipt(id, 1), false)
+assert.equal(p.takeReceipt(id, 9000), false)
+const item = { product_name: '商品A & <B>', condition_rank: 'S', unit_price: 4500, quantity: 3 }
+const paper = p.buildEposRequestXml(p.buildPaidReceipt({
+  items: [item], store: { store_name: '山口', address: '', phone: '', license_number: '', notes: 'ありがとうございました' }, amount: 13000,
+  orderNumber: 'ST-20261224-003', intakeNumber: '003', paidAtJst: '2026/12/24 12:10', reprint: true,
+}))
+for (const s of ['買取明細書', '再発行', '商品A &amp; &lt;B&gt;（S）','3点 × 4,500円 = 13,500円', '調整額 -500円', '13,000円']) assert.ok(paper.includes(s), s)
+assert.equal(paper.match(/<cut /g).length, 1)
+
+const tenant = { id: 'shop', slug: 'yamaguchi-cardshop', line_login_channel_id: 'login', line_liff_id: 'liff', line_channel_id: 'msg' }
+const user = { tenant_id: tenant.id, id: 'staff', display_name: '担当者' }
+const tables = {}
+const db = { from(table) {
+  let rows = tables[table].slice(), patch, remove, counted
+  function execute() {
+    if (patch) for (const r of rows) Object.assign(r, patch)
+    if (remove) tables[table] = tables[table].filter(r => !rows.includes(r))
+    return { data: rows, count: counted ? rows.length : null }
+  }
+  return {
+    select(fields, opts){ counted = opts?.count; return this },
+    eq(k,v){
+      if (k.includes('.')) {
+        const [key,field] = k.split('.')
+        rows = rows.map(r => ({...r, [key]:r[key].filter(a=>a[field] === v)}))
+        if (key === 'order_payments') rows = rows.filter(r => r[key].length)
+      } else rows = rows.filter(r=>r[k]===v)
+      return this
+    },
+    is(k,v){return this.eq(k,v)},
+    gte(k,v){rows=rows.filter(r=>Date.parse(r[k])>=Date.parse(v));return this},
+    in(k,v){rows=rows.filter(r=>v.includes(r[k]));return this},
+    update(v){patch=v;return this},delete(){remove=true;return this},
+    insert(v){tables[table].push(v);return {}},
+    single(){return {data:execute().data[0]}},maybeSingle(){return this.single()},
+    order(){return this},range(a,b){rows=rows.slice(a,b+1);return this},
+    limit(n){rows=rows.slice(0,n);return this},
+    then(resolve){resolve(execute())},
+  }
+}}
+const deps = {
+  zod: require('zod'), 'next/cache':{revalidatePath(){}},
+  '@/lib/pos-buyback':load('src/lib/pos-buyback.ts'),
+  '@/lib/pos-auth':{ requirePosUser:async()=>({tenant,user}) },
+  '@/lib/tenant':{ getTenant:async()=>tenant },
+  '@/lib/pos-operator':{resolveOperatorName:async()=>user.display_name},
+  '@/lib/supabase/server':{createClient:async()=>db},'@/lib/supabase/admin':{createAdminClient:()=>db},
+  '@/lib/store-mode':{isStoreMode:()=>true},
+  '@/lib/line-store':{verifyLiffIdToken:async(token,channel)=>token==='good' && channel==='login'?{userId:'owner'}:null,
+    pushStoreMessage(){throw Error('unexpected LINE notification')}},
+}
+const buy = load('src/actions/pos-buyback.ts',deps)
+const line = load('src/actions/pos-line-checkin.ts',deps)
+async function run(){
+  const base = { tenant_id:tenant.id, channel:'store', line_user_id:'owner', line_push_user_id:'notify', created_at:new Date().toISOString() }
+  tables.orders = [{...base, id, status:'検品完了', updated_at:'v1', inspected_total_amount:13500, paid_amount:0, high_value_approval_status:null}]
+  tables.order_items = [{ ...item, tenant_id:tenant.id, order_id:id, id:itemId, inspected_quantity:3 }]
+  tables.order_payments = []
+  tables.store_agreements = []
+  tables.store_identity_checks = []
+  tables.security_audit_events = []
+  const v = { orderId:id, itemId, original:3, quantity:1, total:13500, unitPrice:4500, updatedAt:'v1' }
+  for (const patch of [{quantity:3},{quantity:4},{quantity:0},{quantity:0.5},{original:2},{total:5},{updatedAt:'stale'},{itemId:id}]) {
+    assert.ok((await buy.cancelPresentedItem({...v,...patch})).error)
+  }
+  for (const table of ['store_agreements','order_payments','store_identity_checks']) {
+    tables[table].push({tenant_id:tenant.id,order_id:id,voided_at:null,revoked_at:null})
+    assert.ok((await buy.cancelPresentedItem(v)).error)
+    tables[table].pop()
+  }
+  assert.equal(tables.order_items[0].quantity,3)
+  assert.equal((await buy.cancelPresentedItem(v)).total,9000)
+  assert.equal(tables.order_items[0].inspected_quantity,2)
+  assert.equal(tables.orders[0].status,'検品完了')
+  assert.equal(tables.orders[0].inspected_total_amount,9000)
+  assert.equal(tables.security_audit_events.length,1)
+  assert.ok((await buy.cancelPresentedItem(v)).error)
+  tables.order_items.push({...tables.order_items[0], id, quantity:1, inspected_quantity:1})
+  tables.orders[0].inspected_total_amount=13500
+  assert.equal((await buy.cancelPresentedItem({...v, original:2, quantity:2})).total,4500)
+  assert.equal(tables.order_items.length,1)
+  const open = {...base, status:'申込', order_items:[]}
+  tables.orders.push(open, {...open, created_at:'2020-01-01'}, {...open, channel:'online'})
+  assert.equal((await buy.listOpenIntakes()).queue.waiting,1)
+  const payment = {tenant_id:tenant.id, created_at:base.created_at, amount:4500, voided_at:null}
+  const paid = {...base,status:'振込済',order_items:tables.order_items,order_payments:[payment],customer_name:'PRIVATE'}
+  tables.orders = [{...paid,line_user_id:'someone-else'},{...paid,channel:'online'},{...paid,tenant_id:'other'},
+    {...paid,status:'申込'},{...paid,order_payments:[{...payment,voided_at:'void'}]},
+    ...Array.from({length:6},(_,i)=>({...paid,order_number:'ST-'+i}))]
+  assert.ok((await line.linePurchases('bad',0)).error)
+  const page = await line.linePurchases('good',0)
+  assert.equal(page.more,true)
+  assert.equal(page.purchases.length,5)
+  assert.equal(page.purchases[0].number,'ST-0')
+  assert.ok(!/PRIVATE|owner|notify|tenant_id|order_id/.test(JSON.stringify(page)))
+  const last = await line.linePurchases('good',5)
+  assert.equal(last.purchases.length,1)
+  assert.equal(last.purchases[0].number,'ST-5')
+  tenant.slug='other'
+  assert.ok((await line.linePurchases('good',0)).error)
+  console.log('PASS Yamaguchi: QR scope, single receipt, partial cancellation, waiting count, private LINE history')
+}
+run().catch(err=>{console.error(err);process.exitCode=1})

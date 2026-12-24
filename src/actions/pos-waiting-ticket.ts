@@ -55,6 +55,7 @@ export async function reserveWaitingTicket(id: string, manual: boolean): Promise
       storeName: resolveReceiptHeader(tenant).store_name,
       intakeNumber: intakeNumberFromOrderNumber(data.order_number),
       createdAt: data.created_at,
+      orderId: id,
       customerName: data.customer_name ?? '',
       reprint: !!data.ticket_printed_at || !first,
     },
