@@ -10,6 +10,7 @@ import {
   Gift,
   History,
   Home,
+  Landmark,
   LayoutGrid,
   LogOut,
   Package,
@@ -44,6 +45,7 @@ const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/status', label: '状況', icon: Home, figures: true },
   { href: '/pos/standby', label: '待機', icon: LayoutGrid },
   { href: '/pos/buy', label: '買取', icon: ClipboardList },
+  { href: '/pos/transfers', label: '振込', icon: Landmark },
   { href: '/pos/sell', label: '販売', icon: ShoppingCart },
   { href: '/pos/stock', label: '在庫', icon: Package },
   { href: '/pos/prices', label: '価格表', icon: Tags },
@@ -77,12 +79,14 @@ function isActive(pathname: string, item: RailItem): boolean {
 export function PosShell({
   profile,
   tenantName,
+  transfersEnabled = false,
   operatorName,
   badges,
   children,
 }: {
   profile: Profile
   tenantName: string
+  transfersEnabled?: boolean
   operatorName?: string | null
   /** メニューに出す件数（href ごと）。0 は出さない。例: 在庫 = 名前確認待ち */
   badges?: Record<string, number>
@@ -142,7 +146,7 @@ export function PosShell({
         style={{ paddingLeft: 'max(6px, env(safe-area-inset-left))' }}
       >
         <div className="hidden pb-2 pt-1 text-center text-xs font-bold tracking-widest text-muted-foreground md:block">POS</div>
-        {visibleRailItems(RAIL_ITEMS, profile.role).map((item) => {
+        {visibleRailItems(RAIL_ITEMS.filter(item => transfersEnabled || item.href !== '/pos/transfers'), profile.role).map((item) => {
           const on = isActive(pathname, item)
           const Icon = item.icon
           const badge = liveBadges[item.href] ?? 0

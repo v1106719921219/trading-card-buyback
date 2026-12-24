@@ -161,6 +161,9 @@ export function DoneScreen({
                 待機画面へ
               </Link>
             </Button>
+            {transfer && <Button asChild variant="outline" className="h-12">
+              <Link href={`/pos/transfers?tab=paid&month=${(order.payment_date ?? '').slice(0,7)}`}>振込済み一覧へ</Link>
+            </Button>}
             {counting ? <span className="text-sm text-muted-foreground">{left} 秒後に自動で戻ります</span> : null}
           </div>
         </div>
