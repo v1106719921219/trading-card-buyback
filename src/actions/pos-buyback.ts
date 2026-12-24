@@ -467,6 +467,10 @@ export async function removeAppraisalItem(orderId: string, itemId: string): Prom
  * 明細が無ければ確定できない。検品完了への変更は検品者名が必須（既存トリガー）なので担当者名を入れる。
  */
 export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ total: number }>> {
+  return finishAppraisal(orderId)
+}
+
+async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<ActionResult<{ total: number }>> {
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const db = await createClient()
@@ -475,6 +479,7 @@ export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ 
   const { data: items } = await db.from('order_items').select('id, quantity, unit_price, inspected_quantity').eq('tenant_id', user.tenant_id).eq('order_id', order.id)
   const { count, total } = sumAppraisal(items ?? [])
   if (count === 0) return { error: '明細がありません。商品を追加してください' }
+  if (revisedTotal !== undefined && (order.status !== '申込' || total !== revisedTotal)) return { error: '査定内容をご確認ください' }
   if (order.status === '申込') {
     // 検品完了にするには、明細ごとの検品枚数が入っていて、その合計が検品合計と一致している必要がある
     // （DB のトリガー check_inspection_cost_completion）。店頭は査定した数量がそのまま検品枚数になる
@@ -490,12 +495,13 @@ export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ 
     const operatorName = (await resolveOperatorName(user.tenant_id, user.display_name ?? ''))?.trim()
     // 査定確定には担当者名が要る（DB のトリガーが空の名前を拒否する）。レジを開局していれば、そこで選んだ名前が入る
     if (!operatorName) return { error: '担当者が決まっていません。左メニューの「レジ」で担当者を選んで開局してから、もう一度押してください' }
-    const { error: updateError } = await db
+    const { data: confirmed, error: updateError } = await db
       .from('orders')
       .update({ status: '検品完了', inspected_by: user.id, inspected_by_name: operatorName, inspected_total_amount: total })
       .eq('tenant_id', user.tenant_id)
       .eq('id', order.id)
       .eq('status', '申込')
+      .select('id').maybeSingle()
     if (updateError) {
       // 原因を追えるようにサーバーのログへ残す。DB のルールが理由を返したとき（P0001）は、その文言を画面に出す
       console.error('[pos] confirmAppraisal failed', { orderId: order.id, code: updateError.code, message: updateError.message, details: updateError.details })
@@ -503,10 +509,11 @@ export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ 
       // それ以外は中身を出さず、原因を特定するためのコードだけ添える
       return { error: `${sanitizeError(updateError)}${updateError.code ? `（コード: ${updateError.code}）` : ''}` }
     }
+    if (!confirmed) return { error: '受付内容が変わりました。査定金額を確認してください' }
     // LINEチェックインの客には査定完了を通知する。金額は入れない（2026-12-03 決定）。
     // 署名リンクはまだ送らない: 本人確認がまだのため開いても内容を確認できない（2026-12-04 修正）。
     // 署名リンクは本人確認の完了時（saveIdentityCheck）に送る。失敗しても査定確定は止めない
-    if (order.line_push_user_id) {
+    if (revisedTotal === undefined && order.line_push_user_id) {
       const intakeNumber = intakeNumberFromOrderNumber(order.order_number)
       pushStoreMessage(
         tenant,
@@ -517,6 +524,64 @@ export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ 
   }
   for (const p of posPaths(order.id)) revalidatePath(p)
   return { total }
+}
+
+// 提示中に1明細ずつ返却。署名・支払に進んだ受付は変更しない。
+// 変更途中は「申込」に戻し、明細と再計算額が揃うまで支払えない状態に保つ。
+export async function cancelPresentedItem(input: {
+  orderId: string; updatedAt: string; itemId: string; quantity: number; original: number; unitPrice: number; total: number
+}): Promise<ActionResult<{ total: number }>> {
+  const { user, tenant } = await requirePosUser()
+  if (!user || tenant.slug !== 'yamaguchi-cardshop' || user.tenant_id !== tenant.id) return { error: '店舗スタッフ専用です' }
+  const parsed = z.object({
+    orderId: uuid, updatedAt: z.string().min(1).max(64), itemId: uuid, quantity: z.number().int().positive(),
+    original: z.number().int().positive(), unitPrice: z.number().int().nonnegative(), total: z.number().int().positive(),
+  }).safeParse(input)
+  if (!parsed.success) return { error: '返却する商品と点数をご確認ください' }
+  const v = parsed.data
+  const db = await createClient()
+  const stale = { error: '受付内容が変わりました。再読み込みして明細をご確認ください' }
+  const { order } = await loadOpenOrder(db, tenant.id, v.orderId, ['検品完了'])
+  if (!order || order.updated_at !== v.updatedAt) return stale
+  const [rows, signed, paid, identity] = await Promise.all([
+    db.from('order_items').select('id, product_name, quantity, unit_price, store_product_id').eq('tenant_id', tenant.id).eq('order_id', order.id),
+    db.from('store_agreements').select('id').eq('tenant_id', tenant.id).eq('order_id', order.id).is('voided_at', null).limit(1),
+    db.from('order_payments').select('id').eq('tenant_id', tenant.id).eq('order_id', order.id).is('voided_at', null).limit(1),
+    db.from('store_identity_checks').select('id').eq('tenant_id', tenant.id).eq('order_id', order.id).is('revoked_at', null).limit(1),
+  ])
+  if (rows.error || signed.error || paid.error || identity.error) return { error: '受付を確認できません。もう一度お試しください' }
+  if (signed.data.length || paid.data.length) return { error: '署名後・支払後の一部キャンセルはできません' }
+  if (identity.data.length) return { error: '一部キャンセルは本人確認の前に行ってください' }
+  const item = rows.data.find(row => row.id === v.itemId)
+  const { total, count } = sumAppraisal(rows.data)
+  if (!item || total !== v.total || item.quantity !== v.original || item.unit_price !== v.unitPrice || v.quantity > item.quantity) return stale
+  const next = total - item.unit_price * v.quantity
+  if (count <= v.quantity || next <= 0) return { error: '買取が残らない場合は「持ち帰る」を選んでください' }
+  const claim = await db.from('orders').update({ status: '申込', inspected_total_amount: null })
+    .eq('tenant_id', tenant.id).eq('channel', 'store').eq('id', order.id).eq('status', '検品完了')
+    .eq('updated_at', order.updated_at).eq('inspected_total_amount', total)
+    .eq('paid_amount', 0).is('high_value_approval_status', null).select('id').maybeSingle()
+  if (claim.error || !claim.data) return { error: '承認中・承認済み、または変更された受付です。再読み込みしてください' }
+  const remaining = item.quantity - v.quantity
+  const table = db.from('order_items')
+  const result = await (remaining ? table.update({ quantity: remaining, inspected_quantity: remaining }) : table.delete())
+    .eq('tenant_id', tenant.id).eq('order_id', order.id).eq('id', item.id)
+    .eq('quantity', item.quantity).eq('unit_price', item.unit_price).select('id').maybeSingle()
+  for (const path of posPaths(order.id)) revalidatePath(path)
+  if (result.error || !result.data) return { error: '返却を確定できません。査定画面で点数をご確認ください' }
+  const admin = createAdminClient()
+  const audit = await admin.from('security_audit_events').insert({
+    tenant_id: tenant.id, actor_id: user.id, action: 'store_partial_cancel', record_id: order.id,
+    details: { item_id: item.id, product_name: item.product_name, returned: v.quantity, unit_price: item.unit_price, remaining, total: next },
+  })
+  if (!remaining && item.store_product_id) {
+    await admin.from('store_products').delete().eq('tenant_id', tenant.id).eq('id', item.store_product_id)
+      .eq('status', 'pending').eq('source_order_id', order.id)
+  }
+  if (audit.error) return { error: '明細は変更済みですが、返却記録の保存に失敗しました。管理者にご連絡ください' }
+  const confirmed = await finishAppraisal(order.id, next)
+  if (confirmed.error) return { error: '明細は変更済みです。査定画面で金額を確認して再提示してください' }
+  return { total: next }
 }
 
 /** 提示から査定に戻す（検品完了 → 申込）。支払い前だけ */
@@ -597,18 +662,25 @@ export interface OpenIntake {
   ticket_printed_at: string | null
 }
 
-export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenIntake[] }>> {
-  const { user, error } = await requirePosUser()
+export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenIntake[]; queue?: { at: number; waiting: number | null } }>> {
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const db = await createClient()
-  const { data, error: dbError } = await db
-    .from('orders')
+  const yamaguchi = tenant.slug === 'yamaguchi-cardshop'
+  const at = Date.now()
+  const today = new Date(at + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00+09:00'
+  // 過去日の未終了分と査定確定済みを除く。一覧の件数上限とは独立して集計する。
+  const [{ data, error: dbError }, waiting] = await Promise.all([
+    db.from('orders')
     .select('id, order_number, status, customer_name, intake_count, intake_kind, total_amount, created_at, line_push_user_id, checkin_source, ticket_printed_at, order_items(quantity)')
     .eq('tenant_id', user.tenant_id)
     .eq('channel', 'store')
     .in('status', ['申込', '検品完了'])
-    .order('created_at', { ascending: true })
-    .limit(50)
+    .order('created_at', { ascending: !yamaguchi })
+    .limit(yamaguchi ? 200 : 50),
+    yamaguchi ? db.from('orders').select('id', { count: 'exact', head: true })
+      .eq('tenant_id', user.tenant_id).eq('channel', 'store').eq('status', '申込').gte('created_at', today) : null,
+  ])
   if (dbError) return { error: sanitizeError(dbError) }
   const intakes = (data ?? [])
     .filter((o) => isOpenBuybackStatus(o.status))
@@ -626,7 +698,14 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
       kiosk_checkin: o.checkin_source === 'kiosk',
       ticket_printed_at: o.ticket_printed_at,
     }))
-  return { intakes }
+  if (!yamaguchi) return { intakes }
+  const start = Date.parse(today)
+  intakes.sort((a, b) => {
+    const x = Date.parse(a.created_at), y = Date.parse(b.created_at)
+    if (x >= start && y >= start) return x - y
+    return y - x
+  })
+  return { intakes, queue: { at, waiting: waiting?.count ?? null } }
 }
 
 /** 受付票を印刷した（できた）ことを記録する。LINEチェックインの受付を自動印刷したときに二重印刷を防ぐため呼ぶ */

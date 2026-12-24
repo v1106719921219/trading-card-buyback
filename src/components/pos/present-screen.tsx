@@ -18,7 +18,8 @@ import {
 } from '@/components/ui/alert-dialog'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { SummaryPane } from '@/components/pos/summary-pane'
-import { reopenAppraisal, walkAwayAppraisal } from '@/actions/pos-buyback'
+import { useWaitingTickets } from '@/components/pos/waiting-tickets'
+import { cancelPresentedItem, reopenAppraisal, walkAwayAppraisal } from '@/actions/pos-buyback'
 import { formatYen, intakeNumberFromOrderNumber, sumAppraisal } from '@/lib/pos-buyback'
 import type { Order, OrderItem } from '@/types/database'
 
@@ -32,6 +33,34 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
   const [walkOpen, setWalkOpen] = useState(false)
   const [walkNote, setWalkNote] = useState('')
   const { count, total } = sumAppraisal(items)
+
+  const yamaguchi = !!useWaitingTickets()
+  const [returnId, setReturnId] = useState('')
+  const [quantity, setQuantity] = useState('1')
+  const target = items.find(item => item.id === returnId)
+  const qty = Number(quantity)
+  const valid = !!target && Number.isSafeInteger(qty) && qty > 0 && qty <= target.quantity
+  const next = total - (valid ? target.unit_price * qty : 0)
+  const canReturn = valid && qty < count && next > 0
+
+  function partialCancel() {
+    if (!target || !canReturn || pending) return
+    startTransition(async () => {
+      try {
+        const result = await cancelPresentedItem({
+          orderId: order.id, updatedAt: order.updated_at, itemId: target.id, quantity: qty,
+          original: target.quantity, unitPrice: target.unit_price, total,
+        })
+        if (result.error) toast.error(result.error, { duration: 10000 })
+        else toast.success(target.product_name + ' ' + qty + '点を返却してください。残り ' + formatYen(next))
+      } catch {
+        toast.error('更新結果を確認できません。再操作の前に明細をご確認ください')
+      } finally {
+        setReturnId('')
+        router.refresh()
+      }
+    })
+  }
 
   function back() {
     startTransition(async () => {
@@ -79,11 +108,15 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
       </div>
 
       <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-card px-4 py-3">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button type="button" variant="ghost" onClick={back} disabled={pending}>
             <ArrowLeft className="h-4 w-4" />
             査定に戻る
           </Button>
+          {yamaguchi && count > 1 && <Button type="button" variant="outline" disabled={pending}
+            onClick={() => { setReturnId(items[0].id); setQuantity('1') }}>
+            一部キャンセル
+          </Button>}
           <Button type="button" variant="outline" onClick={() => setWalkOpen(true)} disabled={pending} className="text-destructive">
             <DoorOpen className="h-4 w-4" />
             持ち帰る（査定のみで終了）
@@ -94,6 +127,35 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
+
+      <AlertDialog open={!!target} onOpenChange={open => { if (!open && !pending) setReturnId('') }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>一部キャンセル</AlertDialogTitle>
+            <AlertDialogDescription>返す商品を1種類ずつ選んでください。確定後、残りの金額を再提示します。</AlertDialogDescription>
+          </AlertDialogHeader>
+          <label className="grid gap-2 text-sm">返却する商品
+            <select className="h-12 w-full min-w-0 max-w-full rounded-md border bg-background px-2" value={returnId}
+              disabled={pending} onChange={e => { setReturnId(e.target.value); setQuantity('1') }}>
+              {items.map((i, index) => <option key={i.id} value={i.id}>{index + 1}. {i.product_name} {i.condition_rank} ／ {formatYen(i.unit_price)} × {i.quantity}点</option>)}
+            </select>
+          </label>
+          <label className="grid gap-2 text-sm">返却点数（最大 {target?.quantity} 点）
+            <Input type="number" inputMode="numeric" min={1} max={target?.quantity} value={quantity}
+              disabled={pending} onChange={e => setQuantity(e.target.value)} />
+          </label>
+          <div aria-live="polite" className="rounded-lg bg-muted p-3 text-sm">
+            {canReturn ? <>
+              <p>返却分　−{formatYen(total - next)}</p>
+              <p className="mt-1 text-lg font-bold">変更後　{count - qty} 点　{formatYen(next)}</p>
+            </> : valid ? '全て返す場合は「持ち帰る」を選んでください。' : '返却する点数を確認してください。'}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>戻る</AlertDialogCancel>
+            <Button disabled={pending || !canReturn} onClick={partialCancel}>{pending ? '更新中…' : '返却分を除いて再提示'}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={walkOpen} onOpenChange={setWalkOpen}>
         <AlertDialogContent>

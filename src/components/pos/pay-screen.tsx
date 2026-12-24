@@ -8,6 +8,8 @@ import { ArrowLeft, Banknote, MessageCircle, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { SummaryPane } from '@/components/pos/summary-pane'
+import { queueReceipt } from '@/lib/pos-print'
+import { useWaitingTickets } from '@/components/pos/waiting-tickets'
 import { recordStoreCashPayment, requestHighValueApproval } from '@/actions/pos-checkout'
 import { formatYen, intakeNumberFromOrderNumber, sumAppraisal } from '@/lib/pos-buyback'
 import type { Order, OrderItem } from '@/types/database'
@@ -29,6 +31,7 @@ export function PayScreen({
   adminLineLinked: boolean
 }) {
   const router = useRouter()
+  const printer = useWaitingTickets()
   const [pending, startTransition] = useTransition()
   const [requesting, setRequesting] = useState(false)
   const { count, total } = sumAppraisal(items)
@@ -71,6 +74,7 @@ export function PayScreen({
         if (res.amount) router.push(`/pos/buy/${order.id}/done`)
         return
       }
+      if (printer && res.amount) queueReceipt(order.id, res.amount)
       toast.success(`${formatYen(res.amount ?? amount)} の支払いを記録しました`)
       router.push(`/pos/buy/${order.id}/done`)
     })

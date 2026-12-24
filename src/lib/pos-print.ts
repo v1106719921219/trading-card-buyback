@@ -11,6 +11,7 @@ export type PrintCommand =
   | { type: 'size'; width: number; height: number }
   | { type: 'text'; value: string }
   | { type: 'feed'; lines?: number }
+  | { type: 'qr'; value: string }
   | { type: 'cut' }
 
 /** XML の特殊文字をエスケープする */
@@ -31,6 +32,8 @@ export function commandsToEposBody(commands: PrintCommand[]): string {
           return `<text>${escapeXml(c.value)}</text>`
         case 'feed':
           return c.lines && c.lines > 1 ? `<feed line="${c.lines}"/>` : `<feed/>`
+        case 'qr':
+          return `<symbol type="qrcode_model_2" level="level_m" width="5">${escapeXml(c.value)}</symbol>`
         case 'cut':
           return `<cut type="feed"/>`
       }
@@ -140,7 +143,7 @@ export type WaitingTicket = {
   reprint?: boolean
 }
 
-export type WaitingTicketPair = WaitingTicket & { customerName: string }
+export type WaitingTicketPair = WaitingTicket & { customerName: string; orderId?: string }
 
 function waitingHeader(ticket: WaitingTicket, copy: 'customer' | 'store'): PrintCommand[] {
   const stamp = new Intl.DateTimeFormat('ja-JP', {
@@ -198,6 +201,10 @@ function buildStoreCopy(ticket: WaitingTicketPair): PrintCommand[] {
     { type: 'text', value: '____________________________\n' },
     { type: 'feed' },
     { type: 'align', value: 'center' },
+    { type: 'text', value: ticket.orderId ? '受付を開く（スタッフ専用）\n' : 'テスト：買取受付を開く\n' },
+    { type: 'feed' },
+    { type: 'qr', value: 'https://yamaguchi-cardshop.kaitorisquare.com/pos/buy' + (ticket.orderId ? '/' + ticket.orderId : '') },
+    { type: 'feed' },
     { type: 'text', value: '【店舗保管用】お渡し禁止\n' },
     { type: 'feed', lines: 2 },
     { type: 'cut' },
@@ -213,4 +220,83 @@ export function buildWaitingPrintJob(ticket: WaitingTicketPair, copies: TicketCo
 
 export async function sendWaitingTicket(address: string, ticket: WaitingTicketPair, copies: TicketCopies): Promise<PrintResult> {
   return sendCommands(address, buildWaitingPrintJob(ticket, copies), true)
+}
+
+// 支払いを記録したタブだけで、完了画面を開いた直後の1回に限定する。
+const receiptKey = 'pos:paid-receipt'
+export function queueReceipt(id: string, amount: number) {
+  try { sessionStorage.setItem(receiptKey, JSON.stringify({ id, amount, at: Date.now() })) } catch { /* 手動印刷可 */ }
+}
+
+export function takeReceipt(id: string, amount: number) {
+  try {
+    const job = JSON.parse(sessionStorage.getItem(receiptKey) ?? 'null')
+    if (!job || job.id !== id) return false
+    sessionStorage.removeItem(receiptKey)
+    const age = Date.now() - job.at
+    return job.amount === amount && age >= 0 && age < 120000
+  } catch { return false }
+}
+
+type PaidReceipt = {
+  store: Required<import('./pos-buyback').ReceiptHeader>
+  paidAtJst: string
+  orderNumber: string
+  intakeNumber: string
+  items: { product_name: string; condition_rank?: string | null; quantity: number; unit_price: number }[]
+  amount: number
+  reprint: boolean
+}
+
+export function buildPaidReceipt(input: PaidReceipt): PrintCommand[] {
+  const { store, items, amount } = input
+  const commands: PrintCommand[] = [{ type: 'align', value: 'center' }, { type: 'size', width: 1, height: 1 }]
+  const yen = (n: number) => n.toLocaleString('ja-JP') + '円'
+  const rule = '--------------------------------'
+  function line(value: string) {
+    let buffer = '', width = 0
+    for (const char of value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()) {
+      const columns = char.codePointAt(0)! < 128 ? 1 : 2
+      if (width + columns > 32) { buffer += '\n'; width = 0 }
+      buffer += char
+      width += columns
+    }
+    if (buffer) commands.push({ type: 'text', value: buffer + '\n' })
+  }
+  line(store.store_name)
+  line(store.address)
+  if (store.phone) line('TEL ' + store.phone)
+  if (store.license_number) line('古物商許可番号 ' + store.license_number)
+  commands.push({ type: 'size', width: 2, height: 2 })
+  line('買取明細書')
+  commands.push({ type: 'size', width: 1, height: 1 })
+  line(input.reprint ? 'お客様控え（再発行）' : 'お客様控え')
+  line(input.paidAtJst + '  受付 ' + input.intakeNumber)
+  line('取引番号 ' + input.orderNumber)
+  commands.push({ type: 'align', value: 'left' })
+  line(rule)
+  let subtotal = 0, count = 0
+  for (const item of items) {
+    const value = item.unit_price * item.quantity
+    line(item.product_name + (item.condition_rank ? '（' + item.condition_rank + '）' : ''))
+    commands.push({ type: 'align', value: 'right' })
+    line(item.quantity + '点 × ' + yen(item.unit_price) + ' = ' + yen(value))
+    commands.push({ type: 'align', value: 'left' })
+    subtotal += value
+    count += item.quantity
+  }
+  line(rule)
+  commands.push({ type: 'align', value: 'right' })
+  if (subtotal !== amount) line('調整額 ' + yen(amount - subtotal))
+  line('現金お支払い合計  ' + count + '点')
+  commands.push({ type: 'size', width: 2, height: 2 })
+  line(yen(amount))
+  commands.push({ type: 'size', width: 1, height: 1 }, { type: 'align', value: 'left' }, { type: 'feed' })
+  line(store.notes)
+  commands.push({ type: 'feed', lines: 2 }, { type: 'cut' })
+  return commands
+}
+
+export async function sendPaidReceipt(address: string, input: PaidReceipt) {
+  return sendCommands(address, buildPaidReceipt(input), true)
 }

@@ -159,3 +159,41 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
   return { orderNumber: order.order_number, intakeNumber: intakeNumberFromOrderNumber(order.order_number) }
 }
 
+
+export type LinePurchase = {
+  number: string
+  paidAt: string
+  amount: number
+  items: { product_name: string; condition_rank: string | null; quantity: number; unit_price: number }[]
+}
+
+// LINE本人の店頭買取に限定。取引ID・通知先・電話番号などの指定では検索させない。
+export async function linePurchases(idToken: string, offset: number): Promise<ActionResult<{ purchases: LinePurchase[]; more: boolean }>> {
+  const tenant = await getTenant()
+  if (!tenant || tenant.slug !== 'yamaguchi-cardshop' || !isStoreMode(tenant.mode) || !tenant.line_login_channel_id ||
+      !tenant.line_liff_id || !tenant.line_channel_id || !z.string().min(1).max(4000).safeParse(idToken).success ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return { error: '履歴を開けません' }
+  const verified = await verifyLiffIdToken(idToken, tenant.line_login_channel_id)
+  if (!verified?.userId) return { error: 'LINEから開き直してください' }
+  const pageSize = 5
+  const { data, error } = await createAdminClient().from('orders')
+    .select('order_number, order_items(product_name, condition_rank, quantity, unit_price), order_payments!inner(created_at, amount)')
+    .eq('tenant_id', tenant.id).eq('channel', 'store').eq('line_user_id', verified.userId)
+    .in('status', ['振込済', '振込確認済'])
+    .eq('order_items.tenant_id', tenant.id).eq('order_payments.tenant_id', tenant.id).is('order_payments.voided_at', null)
+    .order('created_at', { ascending: false }).order('id', { ascending: false })
+    .order('created_at', { referencedTable: 'order_payments', ascending: false })
+    .order('created_at', { referencedTable: 'order_items', ascending: true })
+    .range(offset, offset + pageSize)
+  if (error) return { error: '買取履歴を読み込めませんでした。時間をおいて再度お試しください' }
+  const purchases = data.slice(0, pageSize).flatMap(row => {
+    const payment = row.order_payments[0]
+    if (!payment || !(payment.amount > 0)) return []
+    return [{
+      number: row.order_number, paidAt: payment.created_at, amount: Number(payment.amount),
+      items: row.order_items.map(({ product_name, condition_rank, quantity, unit_price }) =>
+        ({ product_name, condition_rank, quantity, unit_price })),
+    }]
+  })
+  return { purchases, more: data.length > pageSize }
+}
