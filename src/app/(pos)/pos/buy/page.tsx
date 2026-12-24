@@ -9,5 +9,5 @@ export const dynamic = 'force-dynamic'
 export default async function PosBuyIntakePage() {
   const [res, tenant] = await Promise.all([listOpenIntakes(), getTenant()])
   const storeName = tenant ? resolveReceiptHeader(tenant).store_name : '店舗'
-  return <IntakeScreen queue={res.queue} intakes={res.intakes ?? []} printerAddress={tenant?.printer_address ?? null} storeName={storeName} />
+  return <IntakeScreen numericFirst={tenant?.slug === 'yamaguchi-cardshop'} queue={res.queue} intakes={res.intakes ?? []} printerAddress={tenant?.printer_address ?? null} storeName={storeName} />
 }

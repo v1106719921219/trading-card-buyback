@@ -6,8 +6,10 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, Layers, PencilLine, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ModelInput } from '@/components/pos/model-input'
 import { Input } from '@/components/ui/input'
 import { BuySteps } from '@/components/pos/buy-steps'
+import { UnitPriceDialog } from '@/components/pos/unit-price'
 import { ItemGrading } from '@/components/pos/item-grading'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import {
@@ -50,6 +52,7 @@ export function AppraiseScreen({
   const locked = order.status !== '申込'
 
   const [mode, setMode] = useState<Mode>('search')
+  const [priceItem, setPriceItem] = useState<OrderItem | null>(null)
   const [grading, setGrading] = useState<string | null>(null)
   function openGrading(id = '') {
     if (!pending) setGrading(id)
@@ -273,15 +276,15 @@ export function AppraiseScreen({
     })
   }
   // 査定明細の表の中で数量・単価を直接直す（2026-12-03 追加: 毎回「明細を直す」を開かなくても済むように）
-  function updateItemInline(id: string, patch: { quantity?: number; unit_price?: number }) {
-    const it = items.find((i) => i.id === id)
+  function updateItemInline(id: string, patch: { quantity?: number; unit_price?: number; deduction_reason?: string | null }, snapshot?: OrderItem) {
+    const it = snapshot ?? items.find((i) => i.id === id)
     if (!it) return
     startTransition(async () => {
       const res = await updateAppraisalItem(order.id, id, {
         quantity: patch.quantity ?? it.quantity,
         unit_price: patch.unit_price ?? it.unit_price,
         condition_rank: it.price_band_id ? null : it.condition_rank,
-        deduction_reason: it.deduction_reason ?? null,
+        deduction_reason: patch.deduction_reason === undefined ? it.deduction_reason ?? null : patch.deduction_reason,
         expected: perItem ? { quantity: it.quantity, unit_price: it.unit_price, condition_rank: it.condition_rank ?? null } : undefined,
       })
       if (res.error) toast.error(res.error)
@@ -395,7 +398,7 @@ export function AppraiseScreen({
 
             {mode === 'search' ? (
               <>
-                <Input
+                <ModelInput numericFirst={perItem}
                   ref={searchField}
                   value={query}
                   onChange={(e) => {
@@ -515,10 +518,10 @@ export function AppraiseScreen({
                   </label>
                   {!draft.product ? (
                     <>
-                      <label className="text-sm sm:col-span-3">
+                      <div className="text-sm sm:col-span-3">
                         <span className="text-muted-foreground">型番（分かれば）</span>
-                        <Input value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} className="mt-1 h-11" placeholder="例: 201/165" />
-                      </label>
+                        <ModelInput numericFirst={perItem} value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} className="mt-1 h-11" aria-label="型番" placeholder="例: 201/165" />
+                      </div>
                       <label className="flex items-start gap-2 text-sm sm:col-span-3">
                         <input type="checkbox" checked={draft.request} onChange={(e) => setDraft({ ...draft, request: e.target.checked })} className="mt-1 h-5 w-5" />
                         <span>
@@ -536,7 +539,7 @@ export function AppraiseScreen({
                   </div>
                   <label className="text-sm">
                     <span className="text-muted-foreground">{perItem ? '仮単価（後で入力可）' : '買取単価'}</span>
-                    <Input value={draft.unitPrice} onChange={(e) => setDraft({ ...draft, unitPrice: e.target.value })} inputMode="numeric" className="mt-1 h-11" />
+                    <Input type="text" pattern="[0-9]*" value={draft.unitPrice} onChange={(e) => setDraft({ ...draft, unitPrice: e.target.value })} inputMode="numeric" className="mt-1 h-11" />
                   </label>
                   <label className="text-sm">
                     <span className="text-muted-foreground">数量</span>
@@ -611,10 +614,19 @@ export function AppraiseScreen({
         </div>
 
         <div className="min-h-[320px] lg:sticky lg:top-14 lg:h-[calc(100vh-7.5rem)]">
+          {priceItem && perItem && !locked && (
+            <UnitPriceDialog item={priceItem} code={priceItem.condition_rank ?? null} ranks={ranks} busy={pending}
+              onClose={() => setPriceItem(null)} onSave={(unit_price, deduction_reason) => {
+                updateItemInline(priceItem.id, { unit_price, deduction_reason }, priceItem)
+                setPriceItem(null)
+              }} />
+          )}
           <SummaryPane
             items={items}
             customerLabel={customerLabel}
             onRemove={locked ? undefined : remove}
+            ranks={perItem ? ranks : undefined}
+            onEditPrice={perItem && !locked ? setPriceItem : undefined}
             collecting={perItem && !locked}
             onGrade={needsGradingStep ? openGrading : undefined}
             onSelect={locked || perItem ? undefined : openEdit}
