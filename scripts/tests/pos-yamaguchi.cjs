@@ -53,7 +53,16 @@ const db = { from(table) {
     gte(k,v){rows=rows.filter(r=>Date.parse(r[k])>=Date.parse(v));return this},
     in(k,v){rows=rows.filter(r=>v.includes(r[k]));return this},
     update(v){patch=v;return this},delete(){remove=true;return this},
-    insert(v){tables[table].push(v);return {}},
+    insert(v){
+      if(table==='order_items'){
+        const row={...v,id:tables.order_items.length ? itemId : id}
+        tables[table].push(row)
+        rows=[row]
+        return this
+      }
+      tables[table].push(v)
+      return {}
+    },
     single(){return {data:execute().data[0]}},maybeSingle(){return this.single()},
     order(){return this},range(a,b){rows=rows.slice(a,b+1);return this},
     limit(n){rows=rows.slice(0,n);return this},
@@ -63,6 +72,7 @@ const db = { from(table) {
 const deps = {
   zod: require('zod'), 'next/cache':{revalidatePath(){}},
   '@/lib/pos-buyback':load('src/lib/pos-buyback.ts'),
+  '@/lib/pos-catalog':{loadCatalogProduct:async()=>({name:'同一カード', price:1000}),catalogTenantId:()=>tenant.id},
   '@/lib/pos-auth':{ requirePosUser:async()=>({tenant,user}) },
   '@/lib/tenant':{ getTenant:async()=>tenant },
   '@/lib/pos-operator':{resolveOperatorName:async()=>user.display_name},
@@ -73,7 +83,46 @@ const deps = {
 }
 const buy = load('src/actions/pos-buyback.ts',deps)
 const line = load('src/actions/pos-line-checkin.ts',deps)
+async function grading(){
+  tables.orders=[{id,tenant_id:tenant.id,status:'申込',channel:'store'}]
+  tables.order_items=[]
+  tables.condition_ranks=['A','B'].map((code,i)=>({tenant_id:tenant.id,code,rate:i?0.8:1}))
+  for(const quantity of [2,1]){
+    const added=await buy.addAppraisalItem(id, {
+      product_id:id,product_name:'同一カード',list_price:900,unit_price:900,
+      quantity,condition_rank:null,price_band_id:null,deduction_reason:null,
+    })
+    assert.ok(added.itemId)
+  }
+  const [first,second]=tables.order_items
+  assert.equal(first.quantity,2)
+  assert.equal(second.quantity,1)
+  assert.equal(first.unit_price,1000)
+  assert.equal(first.condition_rank,null)
+  assert.ok((await buy.confirmAppraisal(id)).error)
+  const grade={condition_rank:'B',quantity:1,unit_price:800,deduction_reason:null,
+    expected:{quantity:1,unit_price:1000,condition_rank:null}}
+  assert.ok((await buy.updateAppraisalItem(id,itemId,{...grade,unit_price:799})).error)
+  assert.ok(!(await buy.updateAppraisalItem(id,itemId,grade)).error)
+  assert.equal(second.unit_price,800)
+  assert.equal(second.condition_rank,'B')
+  assert.equal(first.condition_rank,null)
+  assert.ok((await buy.updateAppraisalItem(id,itemId,{...grade,condition_rank:'A',unit_price:1000})).error)
+  assert.equal(second.condition_rank,'B')
+  assert.ok((await buy.confirmAppraisal(id)).error)
+  assert.equal(tables.orders[0].status,'申込')
+  assert.ok(!(await buy.updateAppraisalItem(id,id,{condition_rank:'A',quantity:2,unit_price:1000,deduction_reason:null})).error)
+  tables.order_items.push({id:'bulk',tenant_id:tenant.id,order_id:id,quantity:10,unit_price:50,price_band_id:'band',condition_rank:null})
+  assert.equal((await buy.confirmAppraisal(id)).total,3300)
+  assert.equal(tables.orders[0].status,'検品完了')
+  assert.equal(first.inspected_quantity,2)
+  assert.equal(second.inspected_quantity,1)
+  assert.ok((await buy.updateAppraisalItem(id,itemId,grade)).error)
+  console.log('PASS product quantities, independent grades, stale edit, missing grade, price band, final total')
+}
+
 async function run(){
+  await grading()
   const base = { tenant_id:tenant.id, channel:'store', line_user_id:'owner', line_push_user_id:'notify', created_at:new Date().toISOString() }
   tables.orders = [{...base, id, status:'検品完了', updated_at:'v1', inspected_total_amount:13500, paid_amount:0, high_value_approval_status:null}]
   tables.order_items = [{ ...item, tenant_id:tenant.id, order_id:id, id:itemId, inspected_quantity:3 }]

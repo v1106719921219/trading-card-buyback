@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowRight, Layers, PencilLine, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { BuySteps } from '@/components/pos/buy-steps'
+import { ItemGrading } from '@/components/pos/item-grading'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import {
   addAppraisalItem,
@@ -32,10 +33,12 @@ type Mode = 'search' | 'bulk' | 'free'
 export function AppraiseScreen({
   order,
   items: initialItems,
+  perItem = false,
   ranks,
   bands,
 }: {
   order: Order
+  perItem?: boolean
   items: OrderItem[]
   ranks: ConditionRank[]
   bands: PriceBand[]
@@ -47,27 +50,37 @@ export function AppraiseScreen({
   const locked = order.status !== '申込'
 
   const [mode, setMode] = useState<Mode>('search')
-  const [rankCode, setRankCode] = useState<string | null>(ranks[0]?.code ?? null)
+  const [grading, setGrading] = useState(false)
+  const [rankCode, setRankCode] = useState<string | null>(perItem ? null : ranks[0]?.code ?? null)
+  const [quantities, setQuantities] = useState<Record<string, string>>({})
+  const searchField = useRef<HTMLInputElement>(null)
   const rank = ranks.find((r) => r.code === rankCode) ?? null
 
   // 商品検索
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<StoreProductHit[]>([])
   const [searching, setSearching] = useState(false)
-  const searchSeq = useRef(0)
   useEffect(() => {
     const q = query.trim()
     if (mode !== 'search' || q.length < 1) return
-    const seq = ++searchSeq.current
+    let cancelled = false
     const t = setTimeout(async () => {
       setSearching(true)
-      const res = await searchStoreProducts(q)
-      if (seq !== searchSeq.current) return
-      setSearching(false)
-      if (res.error) toast.error(res.error)
-      else setResults(res.products ?? [])
+      try {
+        const res = await searchStoreProducts(q)
+        if (cancelled) return
+        if (res.error) toast.error(res.error)
+        else setResults(res.products ?? [])
+      } catch {
+        if (!cancelled) toast.error('検索できません。もう一度お試しください')
+      } finally {
+        if (!cancelled) setSearching(false)
+      }
     }, 250)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t)
+      cancelled = true
+    }
   }, [query, mode])
 
   // 追加フォーム（商品を選んだ後・自由入力）
@@ -84,10 +97,11 @@ export function AppraiseScreen({
     request: boolean
   } | null>(null)
 
-  // 価格表・店舗商品を選んだら、確認のひと手間を挟まずそのまま明細に追加する（ランクの単価・数量1で仮置きし、
-  // 直すなら右側の査定明細でそのまま数量・単価を直せる。2026-12-03 決定: 検索→明細追加を1タップにする）
+  // 山口店ではランクを引き継がず、同一商品も別の行として保存する。
   function quickAddProduct(p: StoreProductHit) {
-    if (locked) return
+    if (locked || pending) return
+    const quantity = Number(quantities[p.id] ?? 1)
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000) return toast.error('枚数は1〜100,000の整数で入力してください')
     startTransition(async () => {
       const res = await addAppraisalItem(order.id, {
         product_id: p.kind === 'catalog' ? p.id : null,
@@ -97,7 +111,7 @@ export function AppraiseScreen({
         product_name: p.name,
         list_price: p.price,
         unit_price: applyConditionRate(p.price, rank?.rate ?? null),
-        quantity: 1,
+        quantity,
         condition_rank: rankCode,
         price_band_id: null,
         deduction_reason: null,
@@ -106,8 +120,14 @@ export function AppraiseScreen({
         toast.error(res.error)
         return
       }
-      setQuery('')
-      setResults([])
+      if (perItem) {
+        toast.success(p.name + '　' + quantity + '枚を追加しました')
+        setQuantities(current => ({ ...current, [p.id]: '1' }))
+        if (searchField.current?.value === query) searchField.current.select()
+      } else {
+        setQuery('')
+        setResults([])
+      }
       router.refresh()
     })
   }
@@ -159,6 +179,7 @@ export function AppraiseScreen({
       }
       if (!draft.product && draft.request) toast.success('価格表への追加を申請しました。買取はこのまま進められます')
       setDraft(null)
+      if (perItem) setMode('search')
       setQuery('')
       router.refresh()
     })
@@ -258,6 +279,7 @@ export function AppraiseScreen({
         unit_price: patch.unit_price ?? it.unit_price,
         condition_rank: it.price_band_id ? null : it.condition_rank,
         deduction_reason: it.deduction_reason ?? null,
+        expected: perItem ? { quantity: it.quantity, unit_price: it.unit_price, condition_rank: it.condition_rank ?? null } : undefined,
       })
       if (res.error) toast.error(res.error)
       router.refresh()
@@ -298,11 +320,18 @@ export function AppraiseScreen({
 
   const customerLabel = `受付 ${intakeNumberFromOrderNumber(order.order_number)} ・ ${order.customer_name} 様`
 
+  const hasSingles = items.some(i => !i.price_band_id)
+  const needsGradingStep = perItem && !locked && hasSingles
+  if (grading && needsGradingStep) {
+    return <ItemGrading order={order} items={items} ranks={ranks} customerLabel={customerLabel}
+      confirming={pending} onBack={() => setGrading(false)} onConfirm={next} />
+  }
+
   return (
     <div className="flex flex-1 flex-col">
       <BuySteps current="査定" orderNumber={order.order_number} />
       <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[1fr_minmax(320px,38%)]">
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           {locked ? (
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
               <span>この受付は査定確定済みです。明細を直すには査定をやり直してください。</span>
@@ -312,7 +341,7 @@ export function AppraiseScreen({
             </div>
           ) : null}
 
-          <section className="rounded-2xl border bg-card p-4">
+          {!perItem && <section className="rounded-2xl border bg-card p-4">
             <h2 className="mb-2 font-bold">① 状態ランクを選ぶ</h2>
             <div className="flex flex-wrap gap-2">
               {ranks.map((r) => (
@@ -339,10 +368,11 @@ export function AppraiseScreen({
                 : '状態ランクが未設定です。'}
               {rank?.description ? ` ${rank.description}` : ''}
             </p>
-          </section>
+          </section>}
 
-          <section className="rounded-2xl border bg-card p-4">
-            <h2 className="mb-2 font-bold">② 商品を探して明細に追加</h2>
+          <section className="min-w-0 rounded-2xl border bg-card p-4">
+            <h2 className="mb-2 font-bold">{perItem ? '① 商品と枚数を登録' : '② 商品を探して明細に追加'}</h2>
+            {perItem && <p className="mb-3 text-sm text-muted-foreground">まとめて追加し、次の画面で商品ごとにランクを選びます。同じ商品で状態が違う場合は、枚数を分けて追加してください。</p>}
             <div className="mb-3 flex flex-wrap gap-2">
               <ModeButton active={mode === 'search'} onClick={() => setMode('search')} icon={<Search className="h-4 w-4" />} label="価格表から探す" />
               <ModeButton active={mode === 'bulk'} onClick={() => setMode('bulk')} icon={<Layers className="h-4 w-4" />} label="まとめ買取" />
@@ -360,8 +390,14 @@ export function AppraiseScreen({
             {mode === 'search' ? (
               <>
                 <Input
+                  ref={searchField}
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    setSearching(!!e.target.value.trim())
+                    setResults([])
+                    setQuantities({})
+                  }}
                   placeholder="型番 または 名前（型番が最優先）例: SV4a 349 / リザードン"
                   className="h-12 text-base"
                   disabled={locked}
@@ -381,12 +417,12 @@ export function AppraiseScreen({
                         // シングルカードとPSA10が同じ名前で紛らわしいので、見た目で一瞬で区別できるようにする（2026-12-04 追加）
                         const isPsa10 = p.name.includes('PSA10')
                         return (
-                          <li key={p.id}>
+                          <li key={p.kind + p.id} className="flex flex-wrap items-center gap-2 py-1">
                             <button
                               type="button"
                               disabled={locked || pending}
                               onClick={() => quickAddProduct(p)}
-                              className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50"
+                              className="flex min-w-[min(100%,240px)] flex-1 items-center gap-3 px-3 py-2 text-left hover:bg-muted/50"
                             >
                               <div className="flex-1">
                                 <div className="font-medium leading-tight">
@@ -405,6 +441,17 @@ export function AppraiseScreen({
                               <span className="tabular-nums">{formatYen(p.price)}</span>
                               {rank ? <span className="rounded bg-muted px-1.5 text-xs">{rank.code}</span> : null}
                             </button>
+                            {perItem && <div className="ml-auto flex items-center gap-2 pr-2">
+                              <label className="flex items-center gap-1 text-sm">
+                                <Input type="text" inputMode="numeric" aria-label={p.name + 'の枚数'} disabled={locked || pending}
+                                  value={quantities[p.id] ?? '1'} onFocus={e => e.target.select()}
+                                  onChange={e => setQuantities({ ...quantities, [p.id]: e.target.value })}
+                                  onKeyDown={e => { if (e.key === 'Enter') quickAddProduct(p) }}
+                                  className="h-11 w-[4.5rem] text-right text-base" />
+                                枚
+                              </label>
+                              <Button type="button" className="h-11" disabled={locked || pending} onClick={() => quickAddProduct(p)}>追加</Button>
+                            </div>}
                           </li>
                         )
                       })}
@@ -482,7 +529,7 @@ export function AppraiseScreen({
                     <div className="mt-1 flex h-11 items-center tabular-nums">{draft.listPrice !== null ? formatYen(draft.listPrice) : '—（自由入力）'}</div>
                   </div>
                   <label className="text-sm">
-                    <span className="text-muted-foreground">買取単価</span>
+                    <span className="text-muted-foreground">{perItem ? '仮単価（後で入力可）' : '買取単価'}</span>
                     <Input value={draft.unitPrice} onChange={(e) => setDraft({ ...draft, unitPrice: e.target.value })} inputMode="numeric" className="mt-1 h-11" />
                   </label>
                   <label className="text-sm">
@@ -562,7 +609,8 @@ export function AppraiseScreen({
             items={items}
             customerLabel={customerLabel}
             onRemove={locked ? undefined : remove}
-            onSelect={locked ? undefined : openEdit}
+            collecting={perItem && !locked}
+            onSelect={locked || perItem ? undefined : openEdit}
             onUpdateItem={locked ? undefined : updateItemInline}
             selectedId={editing?.id ?? null}
             busy={pending}
@@ -577,8 +625,9 @@ export function AppraiseScreen({
             受付に戻る
           </Link>
         </Button>
-        <Button type="button" onClick={next} disabled={pending || items.length === 0} className="h-12 px-6 text-base">
-          査定結果を提示
+        <Button type="button" onClick={needsGradingStep ? () => setGrading(true) : next}
+          disabled={pending || items.length === 0} className="h-12 px-6 text-base">
+          {needsGradingStep || (perItem && !items.length) ? '② 状態ランクの入力へ' : '査定結果を提示'}
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>

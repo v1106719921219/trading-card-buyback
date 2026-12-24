@@ -28,6 +28,7 @@ import {
   intakeNumberFromOrderNumber,
   isOpenBuybackStatus,
   looksLikePhone,
+  needsItemRank,
   normalizePhone,
   sumAppraisal,
   validateAppraisalItem,
@@ -330,6 +331,10 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
     item.product_name = own.name
     item.list_price = own.buy_price
   }
+  // 商品登録時は、検索後に価格が変わっていても最新の価格表を仮単価にする。
+  if (tenant.slug === 'yamaguchi-cardshop' && !item.condition_rank && (item.product_id || item.store_product_id) && item.list_price != null) {
+    item.unit_price = item.list_price
+  }
   // order_items.product_id は RLS で自テナントの商品に限られる。通販の商品は catalog_product_id にだけ入れる
   const catalogProductId = item.price_band_id ? null : item.product_id
   const ownProductId = catalogProductId && catalogTenantId(tenant) === user.tenant_id ? catalogProductId : null
@@ -401,11 +406,16 @@ const updateItemSchema = z.object({
   deduction_reason: z.string().max(200).nullable(),
   /** 未指定なら既存のランクのまま。まとめ買取（価格帯）の明細には適用しない */
   condition_rank: z.string().max(20).nullable().optional(),
+  expected: z.object({
+    quantity: z.number().int().positive(),
+    unit_price: z.number().int().nonnegative(),
+    condition_rank: z.string().max(20).nullable(),
+  }).optional(),
 })
 
 /** 明細の数量・単価・状態ランク・減額理由を直す。受付の下書き（ランク未選択）に後からランクを付けるときもここを通る */
 export async function updateAppraisalItem(orderId: string, itemId: string, input: z.input<typeof updateItemSchema>): Promise<ActionResult> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const parsed = updateItemSchema.safeParse(input)
   if (!parsed.success || !uuid.safeParse(itemId).success) return { error: '明細の内容を確認してください' }
@@ -414,13 +424,16 @@ export async function updateAppraisalItem(orderId: string, itemId: string, input
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
   const { data: existing } = await db
     .from('order_items')
-    .select('id, product_id, product_name, list_price, condition_rank, price_band_id')
+    .select('id, product_id, product_name, list_price, unit_price, condition_rank, price_band_id')
     .eq('tenant_id', user.tenant_id)
     .eq('order_id', order.id)
     .eq('id', itemId)
     .single()
   if (!existing) return { error: '明細が見つかりません' }
   const nextRankCode = existing.price_band_id ? null : (parsed.data.condition_rank ?? existing.condition_rank)
+  if (tenant.slug === 'yamaguchi-cardshop' && !existing.price_band_id && !nextRankCode && parsed.data.unit_price !== existing.unit_price) {
+    return { error: '単価の調整は状態ランクを選んでから行ってください' }
+  }
   const rank = await loadRank(db, user.tenant_id, nextRankCode)
   if (nextRankCode && !rank) return { error: '状態ランクが見つかりません' }
   const check = validateAppraisalItem(
@@ -428,7 +441,7 @@ export async function updateAppraisalItem(orderId: string, itemId: string, input
     rank
   )
   if (!check.ok) return { error: check.error }
-  const { error: updateError } = await db
+  let update = db
     .from('order_items')
     .update({
       quantity: parsed.data.quantity,
@@ -437,8 +450,16 @@ export async function updateAppraisalItem(orderId: string, itemId: string, input
       deduction_reason: parsed.data.deduction_reason?.trim() || null,
     })
     .eq('tenant_id', user.tenant_id)
+    .eq('order_id', order.id)
     .eq('id', itemId)
+  const expected = parsed.data.expected
+  if (expected) {
+    update = update.eq('quantity', expected.quantity).eq('unit_price', expected.unit_price)
+    update = expected.condition_rank === null ? update.is('condition_rank', null) : update.eq('condition_rank', expected.condition_rank)
+  }
+  const { data: saved, error: updateError } = await update.select('id').maybeSingle()
   if (updateError) return { error: sanitizeError(updateError) }
+  if (!saved) return { error: '明細が変更されています。画面を更新してください' }
   for (const p of posPaths(order.id)) revalidatePath(p)
   return {}
 }
@@ -476,7 +497,13 @@ async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<
   const db = await createClient()
   const { order, error: orderError } = await loadOpenOrder(db, user.tenant_id, orderId, ['申込', '検品完了'])
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
-  const { data: items } = await db.from('order_items').select('id, quantity, unit_price, inspected_quantity').eq('tenant_id', user.tenant_id).eq('order_id', order.id)
+  const { data: items, error: readError } = await db.from('order_items')
+    .select('id, quantity, unit_price, inspected_quantity, condition_rank, price_band_id')
+    .eq('tenant_id', user.tenant_id).eq('order_id', order.id)
+  if (readError) return { error: '明細を取得できませんでした。もう一度お試しください' }
+  if (tenant.slug === 'yamaguchi-cardshop' && order.status === '申込' && revisedTotal === undefined && items?.some(needsItemRank)) {
+    return { error: '未設定の商品があります。商品ごとに状態ランクを選んでください' }
+  }
   const { count, total } = sumAppraisal(items ?? [])
   if (count === 0) return { error: '明細がありません。商品を追加してください' }
   if (revisedTotal !== undefined && (order.status !== '申込' || total !== revisedTotal)) return { error: '査定内容をご確認ください' }
