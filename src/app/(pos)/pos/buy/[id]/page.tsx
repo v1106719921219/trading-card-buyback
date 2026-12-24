@@ -5,7 +5,7 @@ import { SummaryPane } from '@/components/pos/summary-pane'
 import { DoneScreen } from '@/components/pos/done-screen'
 import { getTenant } from '@/lib/tenant'
 import { POS_STATUS_LABELS, identityMethodLabel, intakeNumberFromOrderNumber, resolveReceiptHeader } from '@/lib/pos-buyback'
-import { loadBuybackOrder, loadIdentityCheck, loadLatestPayment } from './load'
+import { loadAgreement, loadBuybackOrder, loadIdentityCheck, loadLatestPayment } from './load'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +18,10 @@ export default async function PosBuybackOrderPage({ params }: { params: Promise<
   const { id } = await params
   const { order, items } = await loadBuybackOrder(id)
   if (order.status === '申込') redirect(`/pos/buy/${id}/appraise`)
-  if (order.status === '検品完了') redirect(`/pos/buy/${id}/present`)
+  if (order.status === '検品完了') {
+    const agreement = await loadAgreement(id)
+    redirect(`/pos/buy/${id}/${agreement?.content_snapshot.payment_method === 'bank_transfer' ? 'pay' : 'present'}`)
+  }
   if (order.status === '振込済' || order.status === '振込確認済') {
     const [tenant, identity, payment] = await Promise.all([getTenant(), loadIdentityCheck(id), loadLatestPayment(id)])
     if (!tenant) redirect('/pos')
@@ -28,6 +31,7 @@ export default async function PosBuybackOrderPage({ params }: { params: Promise<
         items={items}
         store={resolveReceiptHeader(tenant)}
         receipt={tenant.slug === 'yamaguchi-cardshop' && payment ? { address: tenant.printer_address, amount: payment.amount } : undefined}
+        customerName={identity?.name}
         paidAt={payment?.created_at ?? order.updated_at}
         identityLabel={identity ? identityMethodLabel(identity.method, identity.document_type) : (order.customer_identity_method ?? '確認済み')}
         staffName={order.inspected_by_name ?? ''}

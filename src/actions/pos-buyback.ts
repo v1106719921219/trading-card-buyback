@@ -662,6 +662,11 @@ export async function reopenAppraisal(orderId: string): Promise<ActionResult> {
   const { order, error: orderError } = await loadOpenOrder(db, user.tenant_id, orderId, ['申込', '検品完了'])
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
   if (order.status === '検品完了') {
+    const signed = await db.from('store_agreements').select('id').eq('tenant_id',user.tenant_id)
+      .eq('order_id',orderId).is('voided_at',null).eq('content_snapshot->>payment_method','bank_transfer').limit(1)
+    if (signed.error || signed.data.length) return { error: '振込の署名後は査定を変更できません' }
+  }
+  if (order.status === '検品完了') {
     const { error: updateError } = await db
       .from('orders')
       .update({ status: '申込', inspected_total_amount: null })
@@ -682,6 +687,11 @@ export async function walkAwayAppraisal(orderId: string, note?: string): Promise
   const db = await createClient()
   const { order, error: orderError } = await loadOpenOrder(db, user.tenant_id, orderId, ['申込', '検品完了'])
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
+  if (order.status === '検品完了') {
+    const signed = await db.from('store_agreements').select('id').eq('tenant_id',user.tenant_id)
+      .eq('order_id',orderId).is('voided_at',null).eq('content_snapshot->>payment_method','bank_transfer').limit(1)
+    if (signed.error || signed.data.length) return { error: '振込の署名後は査定を変更できません' }
+  }
   const stamp = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })
   const { data: current } = await db.from('orders').select('notes').eq('tenant_id', user.tenant_id).eq('id', order.id).single()
   const line = `[${stamp}] 持ち帰り（査定のみで終了）${reason ? `: ${reason}` : ''}`
@@ -725,6 +735,7 @@ export interface OpenIntake {
   created_at: string
   item_count: number
   /** LINEのチェックインから作られた受付か（受付票がまだ印刷されていない可能性が高い） */
+  transferPending?: boolean
   line_checkin: boolean
   /** 店頭の受付用の端末でお客様が入力して作った受付か（LINE と同じく、受付票を自動で印刷する） */
   kiosk_checkin: boolean
@@ -752,6 +763,11 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
       .eq('tenant_id', user.tenant_id).eq('channel', 'store').eq('status', '申込').gte('created_at', today) : null,
   ])
   if (dbError) return { error: sanitizeError(dbError) }
+  const ids = yamaguchi ? data.filter(o => o.status === '検品完了').map(o => o.id) : []
+  const transfers = ids.length ? await db.from('store_agreements').select('order_id')
+    .eq('tenant_id',user.tenant_id).in('order_id',ids).is('voided_at',null).eq('content_snapshot->>payment_method','bank_transfer') : null
+  if (transfers?.error) return { error: '振込待ちの確認に失敗しました。再読み込みしてください' }
+  const pending = new Set(transfers?.data.map(a => a.order_id))
   const intakes = (data ?? [])
     .filter((o) => isOpenBuybackStatus(o.status))
     .map((o) => ({
@@ -764,6 +780,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
       total_amount: o.total_amount,
       created_at: o.created_at,
       item_count: ((o.order_items ?? []) as { quantity: number }[]).reduce((s, i) => s + i.quantity, 0),
+      transferPending: pending.has(o.id),
       line_checkin: !!o.line_push_user_id,
       kiosk_checkin: o.checkin_source === 'kiosk',
       ticket_printed_at: o.ticket_printed_at,
@@ -771,6 +788,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
   if (!yamaguchi) return { intakes }
   const start = Date.parse(today)
   intakes.sort((a, b) => {
+    if (a.transferPending !== b.transferPending) return a.transferPending ? -1 : 1
     const x = Date.parse(a.created_at), y = Date.parse(b.created_at)
     if (x >= start && y >= start) return x - y
     return y - x

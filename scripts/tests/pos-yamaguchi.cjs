@@ -5,7 +5,7 @@ const sessionStorage = { setItem: cache.set.bind(cache), getItem: cache.get.bind
 function load(path, deps = {}) {
   const m = { exports: {} }
   const js = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k], sessionStorage, console })
+  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k], sessionStorage, console, Buffer })
   return m.exports
 }
 const p = load('src/lib/pos-print.ts')
@@ -295,6 +295,57 @@ async function run(){
   const last = await line.linePurchases('good',5)
   assert.equal(last.purchases.length,1)
   assert.equal(last.purchases[0].number,'ST-5')
+  const helper = deps['@/lib/pos-buyback']
+  const header = helper.resolveReceiptHeader({ ...tenant, name:'山口', invoice_registration_number:'T1234567890123' })
+  assert.equal(header.invoice,'T1234567890123')
+  assert.ok(!header.notes.includes('誓約書'))
+  const snap = helper.buildAgreementSnapshot({ yamaguchi:true, transfer:true, store:header,
+    orderNumber:'ST-003', identity:{name:'テスト',method:'handwritten'}, items:[item] })
+  assert.equal(snap.title,'買取申込書')
+  assert.ok(!JSON.stringify(snap).includes('現金で受領'))
+  const receipt = p.buildEposRequestXml(p.buildPaidReceipt({items:[item],store:header,transfer:true,
+    customerName:'試験 太郎',amount:13500,orderNumber:'ST-003',intakeNumber:'003',paidAtJst:'2026/12/24'}))
+  for(const x of ['試験 太郎 様','銀行振込','登録番号 T1234567890123']) assert.ok(receipt.includes(x))
+  assert.ok(!receipt.includes('現金'))
+  assert.equal(receipt.match(/<cut /g).length,1)
+  deps['@/lib/shared-rate-limit']={limitPublicRequest:async()=>true}
+  deps['@/lib/pos-transfer']=load('src/lib/pos-transfer.ts',deps)
+  deps['@/lib/payment-display']={jstToday:()=> '2026-12-24'}
+  deps['@/lib/pos-pdf']={generateReceiptPdf:async data=>Buffer.from(JSON.stringify(data))}
+  const transfer = load('src/actions/pos-transfer.ts',deps)
+  const checkout = load('src/actions/pos-checkout.ts',deps)
+  const order = {...base,id,order_number:'ST-003',line_user_id:'owner',status:'検品完了',paid_amount:0,inspected_total_amount:13500,order_items:[item]}
+  tables.orders=[order]
+  tables.store_agreements=[{id:itemId,order_id:id,tenant_id:tenant.id,voided_at:null,content_snapshot:snap,
+    'content_snapshot->>payment_method':'bank_transfer',amount:'13500'}]
+  tables.store_transfer_accounts=[]
+  tables.store_identity_checks=[{tenant_id:tenant.id,order_id:id,revoked_at:null,name:'テスト',method:'handwritten'}]
+  const account={bank:'銀行',branch:'本店',kind:'普通',holder:'テスト',account_no:'００１２３４５',confirmed:true}
+  const save=(input=account)=>transfer.submitTransferAccount('good','ST-003',13500,input)
+  assert.ok((await transfer.pendingTransfers('bad')).error)
+  assert.ok((await checkout.lineTransferReceipt('good','ST-003')).error)
+  assert.ok((await checkout.recordStoreCashPayment(id,base.updated_at,itemId)).error)
+  order.line_user_id='other'
+  assert.ok((await save()).error)
+  order.line_user_id='owner'
+  for(const patch of [{holder:'名義'},{confirmed:false},{account_no:'1234'}]) assert.ok((await save({...account,...patch})).error)
+  assert.equal((await save()).error,'')
+  assert.equal(tables.store_transfer_accounts[0].account_no,'0012345')
+  assert.ok((await save()).error)
+  const status=await transfer.pendingTransfers('good')
+  assert.ok(status.rows[0].registered)
+  assert.ok(!JSON.stringify(status).includes('0012345'))
+  order.status='振込済'
+  order.paid_amount=13500
+  tables.order_payments=[{...payment,amount:13500,method:'bank_transfer',order_id:id}]
+  const issued=await checkout.lineTransferReceipt('good','ST-003')
+  assert.equal(JSON.parse(Buffer.from(issued.base64,'base64')).customerName,'テスト')
+  tables.order_payments[0].voided_at='void'
+  assert.ok((await checkout.lineTransferReceipt('good','ST-003')).error)
+  tables.order_payments[0].voided_at=null
+  order.line_user_id='other'
+  assert.ok((await checkout.lineTransferReceipt('good','ST-003')).error)
+  console.log('PASS LINE registration, ownership, cash guard, receipt contents and paid-only issue')
   tenant.slug='other'
   assert.ok((await line.linePurchases('good',0)).error)
   console.log('PASS Yamaguchi: QR scope, single receipt, partial cancellation, waiting count, private LINE history')

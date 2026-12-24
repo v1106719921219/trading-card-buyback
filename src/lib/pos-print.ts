@@ -3,7 +3,7 @@
  * docs/pos/design.md 9 章・11 章。プリンタは店の Wi-Fi 上にあり、iPad から直接 HTTPS で印刷命令を送る
  * （サーバーは経由しない）。証明書をプリンタに入れる作業は別途必要（9 章の注意点）。
  *
- * この層は DB にも DOM にも依存しない純粋な組み立てだけを持つ。実際に送る処理は呼び出し側（画面）で行う。
+ * 受付票はテキスト、買取明細書は日本語の画像として組み立て、ブラウザから送信する。
  */
 
 export type PrintCommand =
@@ -12,6 +12,7 @@ export type PrintCommand =
   | { type: 'text'; value: string }
   | { type: 'feed'; lines?: number }
   | { type: 'qr'; value: string }
+  | { type: 'image'; data: string; height: number }
   | { type: 'cut' }
 
 /** XML の特殊文字をエスケープする */
@@ -34,6 +35,8 @@ export function commandsToEposBody(commands: PrintCommand[]): string {
           return c.lines && c.lines > 1 ? `<feed line="${c.lines}"/>` : `<feed/>`
         case 'qr':
           return `<symbol type="qrcode_model_2" level="level_m" width="5">${escapeXml(c.value)}</symbol>`
+        case 'image':
+          return '<image width="384" height="' + c.height + '" color="color_1" mode="mono" align="center">' + c.data + '</image>'
         case 'cut':
           return `<cut type="feed"/>`
       }
@@ -248,7 +251,9 @@ export function takeReceipt(id: string, amount: number) {
 }
 
 type PaidReceipt = {
-  store: Required<import('./pos-buyback').ReceiptHeader>
+  store: import('./pos-buyback').StoreHeader
+  customerName?: string
+  transfer?: boolean
   paidAtJst: string
   orderNumber: string
   intakeNumber: string
@@ -273,14 +278,16 @@ export function buildPaidReceipt(input: PaidReceipt): PrintCommand[] {
     if (buffer) commands.push({ type: 'text', value: buffer + '\n' })
   }
   line(store.store_name)
-  line(store.address)
+  if (store.invoice) line('登録番号 ' + store.invoice)
+  if (store.address) line(store.address)
   if (store.phone) line('TEL ' + store.phone)
   if (store.license_number) line('古物商許可番号 ' + store.license_number)
   commands.push({ type: 'size', width: 2, height: 2 })
   line('買取明細書')
   commands.push({ type: 'size', width: 1, height: 1 })
   line(input.reprint ? 'お客様控え（再発行）' : 'お客様控え')
-  line(input.paidAtJst + '  受付 ' + input.intakeNumber)
+  if (input.customerName) line(input.customerName + ' 様')
+  line((input.transfer ? '振込日 ' : '') + input.paidAtJst + '  受付 ' + input.intakeNumber)
   line('取引番号 ' + input.orderNumber)
   commands.push({ type: 'align', value: 'left' })
   line(rule)
@@ -297,7 +304,7 @@ export function buildPaidReceipt(input: PaidReceipt): PrintCommand[] {
   line(rule)
   commands.push({ type: 'align', value: 'right' })
   if (subtotal !== amount) line('調整額 ' + yen(amount - subtotal))
-  line('現金お支払い合計  ' + count + '点')
+  line((input.transfer ? '銀行振込合計  ' : '現金お支払い合計  ') + count + '点')
   commands.push({ type: 'size', width: 2, height: 2 })
   line(yen(amount))
   commands.push({ type: 'size', width: 1, height: 1 }, { type: 'align', value: 'left' }, { type: 'feed' })
@@ -307,5 +314,49 @@ export function buildPaidReceipt(input: PaidReceipt): PrintCommand[] {
 }
 
 export async function sendPaidReceipt(address: string, input: PaidReceipt) {
-  return sendCommands(address, buildPaidReceipt(input), true)
+  const commands = buildPaidReceipt(input)
+  let receipt = commands
+  try { receipt = japaneseReceipt(commands) } catch { /* 描画できない場合だけ送信前に日本語テキストへ戻す */ }
+  return sendCommands(address, receipt, true)
+}
+
+// 明細書だけを端末の日本語フォントで描画。白黒1ビット、上位ビットが左端。
+export function japaneseReceipt(commands: PrintCommand[]): PrintCommand[] {
+  const canvas = document.createElement('canvas')
+  canvas.lang = 'ja'
+  canvas.width = 384
+  canvas.height = 600
+  const ctx = canvas.getContext('2d', { willReadFrequently:true })
+  if (!ctx) return commands
+  const output: PrintCommand[] = []
+  let top = 0, size = 23
+  let align: 'left' | 'center' | 'right' = 'left'
+  const flush = () => {
+    if (!top) return
+    const pixels = ctx.getImageData(0,0,384,top).data
+    const bytes = new Uint8Array(48 * top)
+    for (let i = 0; i < top * 384; i++) {
+      if (pixels[i*4+3] >= 112) bytes[i >> 3] |= 128 >> (i & 7)
+    }
+    output.push({ type:'image', height:top, data:btoa(String.fromCharCode(...bytes)) })
+    ctx.clearRect(0,0,384,top)
+    top = 0
+  }
+  for (const cmd of commands) {
+    if (cmd.type === 'align') align = cmd.value
+    else if (cmd.type === 'size') size = cmd.height > 1 ? 36 : 23
+    else if (cmd.type === 'text') {
+      ctx.font = '500 ' + size + 'px "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif'
+      ctx.textBaseline = 'middle'
+      ctx.textAlign = align
+      const height = size + 9
+      for (const line of cmd.value.trimEnd().split('\n')) {
+        if (top + height > canvas.height) flush()
+        ctx.fillText(line, align === 'left' ? 2 : align === 'right' ? 382 : 192, top + height / 2, 380)
+        top += height
+      }
+    } else { flush(); output.push(cmd) }
+  }
+  flush()
+  return output
 }

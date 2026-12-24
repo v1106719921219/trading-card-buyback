@@ -467,7 +467,7 @@ export function IntakeScreen({
               {intakes.map((o) => (
                 <li key={o.id} className="flex items-center gap-3 py-2">
                   <span className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                    {POS_STATUS_LABELS[o.status as OrderStatus] ?? o.status}
+                    {o.transferPending ? '振込待ち' : POS_STATUS_LABELS[o.status as OrderStatus] ?? o.status}
                   </span>
                   {o.line_checkin ? (
                     <span className="flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">
@@ -531,8 +531,8 @@ export function IntakeScreen({
                     </Button>
                   ) : null}
                   <Button asChild variant="outline" size="sm">
-                    <Link href={o.status === '検品完了' ? `/pos/buy/${o.id}/present` : `/pos/buy/${o.id}/appraise`}>
-                      {o.status === '検品完了' ? '提示へ' : '続ける'}
+                    <Link href={o.transferPending ? `/pos/buy/${o.id}/pay` : o.status === '検品完了' ? `/pos/buy/${o.id}/present` : `/pos/buy/${o.id}/appraise`}>
+                      {o.transferPending ? '振込手続きへ' : o.status === '検品完了' ? '提示へ' : '続ける'}
                     </Link>
                   </Button>
                 </li>

@@ -9,6 +9,8 @@
  * service_role にしか許さないため、本人確認の保存は管理クライアントで行い tenant_id を明示して閉じる。
  */
 
+import type { Tenant } from '@/lib/tenant'
+import { verifyTransferOwner } from '@/lib/pos-transfer'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
@@ -151,6 +153,7 @@ export async function saveIdentityCheck(orderId: string, input: IdentityInput): 
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
   if (order.status !== '検品完了') return { error: '査定を確定してから本人確認に進んでください' }
 
+  if ((await loadActiveAgreement(user.tenant_id, orderId))?.content_snapshot.payment_method === 'bank_transfer') return { error: '振込の署名後は本人確認を変更できません' }
   const age = calcAge(v.birth_date)
   if (age === null) return { error: '生年月日を確認してください' }
   const minor = isMinor(age)
@@ -282,7 +285,7 @@ export async function saveIdentityCheck(orderId: string, input: IdentityInput): 
 // 申込書兼受領書への署名
 // ---------------------------------------------------------------------------
 
-export async function signAgreement(orderId: string, signatureDataUrl: string): Promise<ActionResult<{ agreementId: string }>> {
+export async function signAgreement(orderId: string, signatureDataUrl: string, method: 'cash' | 'bank_transfer' = 'cash'): Promise<ActionResult<{ agreementId: string }>> {
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const { order, items, error: orderError } = await loadStoreOrder(user.tenant_id, orderId)
@@ -292,7 +295,11 @@ export async function signAgreement(orderId: string, signatureDataUrl: string): 
   const identity = await loadActiveIdentity(user.tenant_id, orderId)
   if (!identity) return { error: '先に本人確認を記録してください' }
   const existing = await loadActiveAgreement(user.tenant_id, orderId)
-  if (existing) return { agreementId: existing.id }
+  const transfer = method === 'bank_transfer'
+  const yamaguchi = tenant.slug === 'yamaguchi-cardshop'
+  if (method !== 'cash' && !(transfer && yamaguchi && order.line_user_id && tenant.line_liff_id && tenant.line_login_channel_id && tenant.line_channel_id)) return { error: '振込にはLINEチェックインが必要です' }
+  if (existing) return (existing.content_snapshot.payment_method ?? 'cash') === method
+    ? { agreementId: existing.id } : { error: '署名済みの支払方法と異なります。再読み込みしてください' }
 
   const prefix = 'data:image/png;base64,'
   if (typeof signatureDataUrl !== 'string' || !signatureDataUrl.startsWith(prefix)) return { error: '署名が必要です' }
@@ -300,12 +307,14 @@ export async function signAgreement(orderId: string, signatureDataUrl: string): 
   if (base64.length < 500 || base64.length > 700_000 || !/^[A-Za-z0-9+/=]+$/.test(base64)) return { error: '署名画像を読み取れませんでした。書き直してください' }
 
   const snapshot: AgreementSnapshot = buildAgreementSnapshot({
+    transfer, yamaguchi,
     orderNumber: order.order_number,
     store: resolveReceiptHeader(tenant),
     identity,
     items,
     witnessedByName: await resolveOperatorName(user.tenant_id, user.display_name),
   })
+  if (transfer && (snapshot.total <= 0 || snapshot.total !== (order.inspected_total_amount ?? order.total_amount) - (order.inspection_discount ?? 0))) return { error: '振込額を再確認してください' }
   const signedAt = new Date().toISOString()
   const admin = createAdminClient()
   const stamp = randomUUID()
@@ -360,7 +369,19 @@ export async function signAgreement(orderId: string, signatureDataUrl: string): 
  * 申込書の署名を受領サインとして支払記録に紐付け、成功したら古物台帳を確定する（追記のみ）。
  */
 export async function recordStoreCashPayment(orderId: string, expectedUpdatedAt: string, requestId: string): Promise<ActionResult<{ amount: number }>> {
-  const { user, tenant, error } = await requirePosUser()
+  return payStoreOrder(orderId, expectedUpdatedAt, requestId)
+}
+
+type Transfer = { agreementId: string; paidOn: string; confirmed: true }
+
+export async function recordStoreTransfer(orderId: string, expectedUpdatedAt: string, requestId: string, transfer: Transfer) {
+  const parsed = z.object({ agreementId: uuid, paidOn: z.iso.date(), confirmed: z.literal(true) }).safeParse(transfer)
+  if (!parsed.success || parsed.data.paidOn > jstToday()) return { error: '送金完了と振込日を確認してください' } as ActionResult<{ amount: number }>
+  return payStoreOrder(orderId, expectedUpdatedAt, requestId, parsed.data)
+}
+
+async function payStoreOrder(orderId: string, expectedUpdatedAt: string, requestId: string, transfer?: Transfer): Promise<ActionResult<{ amount: number }>> {
+  const { user, tenant, error } = await requirePosUser(transfer ? ['admin','manager'] : undefined)
   if (error || !user) return { error }
   if (!uuid.safeParse(requestId).success) return { error: '不正なリクエストです' }
   const { order, items, error: orderError } = await loadStoreOrder(user.tenant_id, orderId)
@@ -372,6 +393,10 @@ export async function recordStoreCashPayment(orderId: string, expectedUpdatedAt:
   if (!agreement) return { error: '先に申込書へ署名してもらってください' }
   const amount = (order.inspected_total_amount ?? order.total_amount) - (order.inspection_discount ?? 0)
   if (!Number.isSafeInteger(amount) || amount <= 0) return { error: '支払金額が 0 円のため記録できません' }
+  if ((agreement.content_snapshot.payment_method ?? 'cash') !== (transfer ? 'bank_transfer' : 'cash')) return { error: '署名時の支払方法と異なります' }
+  if (transfer && (tenant.slug !== 'yamaguchi-cardshop' || !order.line_user_id || agreement.id !== transfer.agreementId ||
+    agreement.content_snapshot.total !== amount || order.updated_at !== expectedUpdatedAt)) return { error: '振込内容が変わりました。再読み込みしてください' }
+  const paidOn = transfer?.paidOn ?? jstToday()
   const highValue = tenant.high_value_approval_threshold != null && amount >= tenant.high_value_approval_threshold
   if (highValue && order.high_value_approval_status !== 'approved') {
     return { error: '高額取引です。先に管理者の承認を受けてください（支払い画面の「承認を依頼する」）' }
@@ -380,30 +405,27 @@ export async function recordStoreCashPayment(orderId: string, expectedUpdatedAt:
   const admin = createAdminClient()
   // 受領サインは申込書の署名を使う。既存の支払画面が cash-receipts バケットから読むので複製しておく
   const receiptPath = `${user.tenant_id}/${orderId}/${requestId}.png`
-  const sig = await admin.storage.from(BUCKET).download(agreement.signature_path)
-  if (sig.error || !sig.data) return { error: '署名画像を読み込めませんでした。署名をやり直してください' }
-  const copy = await admin.storage.from('cash-receipts').upload(receiptPath, Buffer.from(await sig.data.arrayBuffer()), { contentType: 'image/png', upsert: true })
-  if (copy.error) return { error: '署名の保存に失敗しました。通信環境を確認して再度お試しください' }
+  if (!transfer) {
+    const sig = await admin.storage.from(BUCKET).download(agreement.signature_path)
+    if (sig.error || !sig.data) return { error: '署名画像を読み込めませんでした。署名をやり直してください' }
+    const copy = await admin.storage.from('cash-receipts').upload(receiptPath, Buffer.from(await sig.data.arrayBuffer()), { contentType: 'image/png', upsert: true })
+    if (copy.error) return { error: '署名の保存に失敗しました。通信環境を確認して再度お試しください' }
+  }
 
-  const rpc = await admin.rpc('record_order_payment', {
-    p_tenant: user.tenant_id,
-    p_order: orderId,
-    p_method: 'cash',
-    p_amount: amount,
-    p_paid_on: jstToday(),
-    p_request: requestId,
-    p_expected_updated_at: expectedUpdatedAt,
-    p_require_full: true,
-  })
+  const params = { p_tenant: user.tenant_id, p_order: orderId, p_amount: amount, p_paid_on: paidOn,
+    p_request: requestId, p_expected_updated_at: expectedUpdatedAt }
+  const rpc = transfer
+    ? await admin.rpc('record_store_transfer', { ...params, p_agreement: agreement.id, p_actor: user.id })
+    : await admin.rpc('record_order_payment', { ...params, p_method: 'cash', p_require_full: true })
   if (rpc.error) {
-    await admin.storage.from('cash-receipts').remove([receiptPath]).catch(() => {})
+    if (!transfer) await admin.storage.from('cash-receipts').remove([receiptPath]).catch(() => {})
     return { error: rpc.error.code === 'P0001' ? rpc.error.message : '支払いを登録できませんでした。再読み込みして履歴を確認してください' }
   }
-  await admin.from('order_payments').update({ signature_path: receiptPath, created_by: user.id }).eq('id', requestId).eq('tenant_id', user.tenant_id)
+  if (!transfer) await admin.from('order_payments').update({ signature_path: receiptPath, created_by: user.id }).eq('id', requestId).eq('tenant_id', user.tenant_id)
   await admin.from('security_audit_events').insert({
     tenant_id: user.tenant_id,
     actor_id: user.id,
-    action: 'store_cash_paid',
+    action: transfer ? 'store_transfer_paid' : 'store_cash_paid',
     record_id: orderId,
     details: { amount, payment_id: requestId, role: user.role, high_value: highValue },
   })
@@ -413,7 +435,7 @@ export async function recordStoreCashPayment(orderId: string, expectedUpdatedAt:
     tenant_id: user.tenant_id,
     order_id: orderId,
     transaction_type: 'purchase',
-    transacted_on: jstToday(),
+    transacted_on: paidOn,
     items: buildLedgerItems(items),
     total_amount: amount,
     counterparty_name: identity.name,
@@ -516,32 +538,49 @@ export async function getStoreDocumentUrl(
 export async function getReceiptPdf(orderId: string): Promise<ActionResult<{ base64: string; filename: string }>> {
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
-  const { order, items, error: orderError } = await loadStoreOrder(user.tenant_id, orderId)
+  return receiptFor(tenant, orderId)
+}
+
+export async function lineTransferReceipt(token: string, number: string): Promise<ActionResult<{ base64: string; filename: string }>> {
+  const owner = await verifyTransferOwner(token)
+  if (!owner || !z.string().min(1).max(100).safeParse(number).success) return { error: 'LINEから開き直してください' }
+  const { data } = await createAdminClient().from('orders').select('id').eq('tenant_id', owner.tenant.id)
+    .eq('channel', 'store').eq('line_user_id', owner.userId).eq('order_number', number).in('status', ['振込済','振込確認済']).maybeSingle()
+  if (!data) return { error: '振込完了後に発行できます' }
+  return receiptFor(owner.tenant, data.id, owner.userId)
+}
+
+async function receiptFor(tenant: Tenant, orderId: string, lineUser?: string): Promise<ActionResult<{ base64: string; filename: string }>> {
+  const { order, items, error: orderError } = await loadStoreOrder(tenant.id, orderId)
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
   if (order.status !== '振込済' && order.status !== '振込確認済') return { error: '支払済の受付だけ明細書を出せます' }
-  const identity = await loadActiveIdentity(user.tenant_id, orderId)
+  const identity = await loadActiveIdentity(tenant.id, orderId)
   const { count, total } = sumAppraisal(items)
   const admin = createAdminClient()
   const { data: payment } = await admin
     .from('order_payments')
-    .select('created_at')
-    .eq('tenant_id', user.tenant_id)
+    .select('created_at, amount, method, paid_on')
+    .eq('tenant_id', tenant.id)
     .eq('order_id', orderId)
     .is('voided_at', null)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
+  const transfer = payment?.method === 'bank_transfer'
+  if (!payment || (lineUser && (!transfer || order.line_user_id !== lineUser || !identity || payment.amount !== order.paid_amount))) return { error: '有効な支払記録を確認できません' }
   try {
     const pdf = await generateReceiptPdf({
       store: resolveReceiptHeader(tenant),
       orderNumber: order.order_number,
       intakeNumber: intakeNumberFromOrderNumber(order.order_number),
-      paidAt: payment?.created_at ?? order.updated_at,
-      staffName: order.inspected_by_name ?? user.display_name,
+      paidAt: payment.created_at,
+      transfer, paidOn: payment.paid_on,
+      customerName: identity?.name,
+      staffName: order.inspected_by_name ?? '',
       identityLabel: identity ? identityMethodLabel(identity.method, identity.document_type) : order.customer_identity_method ?? '確認済み',
       items: items.map((i) => ({ name: i.product_name, quantity: i.quantity, unit_price: i.unit_price, amount: i.quantity * i.unit_price, rank: i.condition_rank ?? null })),
       count,
-      total,
+      total: Number(payment.amount ?? total),
     })
     return { base64: pdf.toString('base64'), filename: `買取明細書_${order.order_number}.pdf` }
   } catch {

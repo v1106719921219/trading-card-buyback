@@ -387,28 +387,49 @@ export interface ReceiptHeader {
   notes?: string
 }
 
+export type StoreHeader = Required<ReceiptHeader> & { invoice?: string }
+
+export function agreementText(transfer: boolean, yamaguchi: boolean) {
+  if (!yamaguchi) return AGREEMENT_TEMPLATE
+  return {
+    ...AGREEMENT_TEMPLATE,
+    title: '買取申込書',
+    version: '2026-12-24.1',
+    pledges: [...AGREEMENT_TEMPLATE.pledges.slice(0, -1), transfer
+      ? '買取代金は、LINEで登録する本人名義の口座への振込で受け取ります。'
+      : '買取代金を現金で受領しました。'],
+    privacy: AGREEMENT_TEMPLATE.privacy.replace('本人確認、', transfer ? '本人確認、買取代金の振込、' : '本人確認、'),
+  }
+}
+
 export function resolveReceiptHeader(tenant: {
+  slug?: string
+  invoice_registration_number?: string | null
   name: string
   display_name?: string | null
   ancient_dealer_number?: string | null
   receipt_header?: Record<string, unknown> | null
-}): Required<ReceiptHeader> {
+}): StoreHeader {
   const h = (tenant.receipt_header ?? {}) as ReceiptHeader
+  const invoice = tenant.invoice_registration_number?.trim().toUpperCase()
+  const notes = h.notes || '買取成立後の返品・取消はできません。本明細は申込書兼誓約書（署名済み）の要旨です。'
   return {
+    ...(invoice && /^T[0-9]{13}$/.test(invoice) ? { invoice } : {}),
     store_name: h.store_name || tenant.display_name || tenant.name,
     address: h.address || '',
     phone: h.phone || '',
     license_number: h.license_number || tenant.ancient_dealer_number || '',
-    notes: h.notes || '買取成立後の返品・取消はできません。本明細は申込書兼誓約書（署名済み）の要旨です。',
+    notes: tenant.slug === 'yamaguchi-cardshop' ? notes.replace(/(?:買取)?申込書兼誓約書/g, '買取申込書') : notes,
   }
 }
 
 export interface AgreementSnapshot {
+  payment_method?: 'cash' | 'bank_transfer'
   template_version: string
   title: string
   order_number: string
   intake_number: string
-  store: Required<ReceiptHeader>
+  store: StoreHeader
   customer: { name: string; address: string; birth_date: string; age: number; occupation: string }
   identity: { method: IdentityMethod; document_type: string | null; label: string }
   /** 売渡人が 18 歳未満のときだけ入る */
@@ -422,8 +443,10 @@ export interface AgreementSnapshot {
 }
 
 export function buildAgreementSnapshot(input: {
+  yamaguchi?: boolean
+  transfer?: boolean
   orderNumber: string
-  store: Required<ReceiptHeader>
+  store: StoreHeader
   identity: {
     method: IdentityMethod
     document_type: string | null
@@ -440,6 +463,7 @@ export function buildAgreementSnapshot(input: {
   witnessedByName: string
 }): AgreementSnapshot {
   const { count, total } = sumAppraisal(input.items)
+  const terms = agreementText(!!input.transfer, !!input.yamaguchi)
   const g = input.identity
   const guardian =
     g.guardian_name && g.guardian_relation
@@ -452,8 +476,9 @@ export function buildAgreementSnapshot(input: {
         }
       : null
   return {
-    template_version: AGREEMENT_TEMPLATE.version,
-    title: AGREEMENT_TEMPLATE.title,
+    payment_method: input.transfer ? 'bank_transfer' : 'cash',
+    template_version: terms.version,
+    title: terms.title,
     order_number: input.orderNumber,
     intake_number: intakeNumberFromOrderNumber(input.orderNumber),
     store: input.store,
@@ -480,8 +505,8 @@ export function buildAgreementSnapshot(input: {
     })),
     count,
     total,
-    pledges: AGREEMENT_TEMPLATE.pledges,
-    privacy: AGREEMENT_TEMPLATE.privacy,
+    pledges: terms.pledges,
+    privacy: terms.privacy,
     witnessed_by_name: input.witnessedByName,
   }
 }

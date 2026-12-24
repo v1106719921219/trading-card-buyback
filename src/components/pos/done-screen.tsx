@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { sendPaidReceipt, takeReceipt } from '@/lib/pos-print'
 import { getReceiptPdf, getStoreDocumentUrl } from '@/actions/pos-checkout'
-import { formatDateTimeJst, formatYen, intakeNumberFromOrderNumber, sumAppraisal, type ReceiptHeader } from '@/lib/pos-buyback'
+import { formatDateTimeJst, formatYen, intakeNumberFromOrderNumber, sumAppraisal, type StoreHeader } from '@/lib/pos-buyback'
 import type { Order, OrderItem } from '@/types/database'
 
 const AUTO_RETURN_SECONDS = 30
@@ -26,23 +26,26 @@ export function DoneScreen({
   paidAt,
   receipt,
   identityLabel,
-  staffName,
+  staffName, customerName,
   autoReturn = true,
 }: {
   order: Order
   items: OrderItem[]
-  store: Required<ReceiptHeader>
+  store: StoreHeader
   paidAt: string
   receipt?: { address?: string | null; amount: number }
   identityLabel: string
   staffName: string
+  customerName?: string
   autoReturn?: boolean
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [left, setLeft] = useState(AUTO_RETURN_SECONDS)
   const { count, total: subtotal } = sumAppraisal(items)
-  const total = receipt?.amount ?? subtotal
+  const total = receipt?.amount ?? order.paid_amount ?? subtotal
+  const transfer = order.payment_method === 'bank_transfer'
+  const paidLabel = transfer && order.payment_date ? order.payment_date.replaceAll('-', '/') : formatDateTimeJst(paidAt)
   const busy = useRef(false)
   const [printState, setPrintState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
   const [printError, setPrintError] = useState('')
@@ -53,7 +56,7 @@ export function DoneScreen({
     setPrintState('sending')
     try {
       const result = await sendPaidReceipt(address, {
-        store, items, amount: total, paidAtJst: formatDateTimeJst(paidAt), orderNumber: order.order_number,
+        store, items, customerName, transfer, amount: total, paidAtJst: paidLabel, orderNumber: order.order_number,
         intakeNumber: intakeNumberFromOrderNumber(order.order_number), reprint,
       })
       if (!result.ok) throw new Error(result.error)
@@ -62,15 +65,15 @@ export function DoneScreen({
       setPrintError(err instanceof Error ? err.message : '印刷結果を確認できません')
       setPrintState('error')
     } finally { busy.current = false }
-  }, [address, order.order_number, paidAt, items, total, store])
+  }, [address, order.order_number, paidLabel, customerName, transfer, items, total, store])
 
   useEffect(() => {
-    if (!autoReturn || !address) return
+    if (!autoReturn || !address || transfer) return
     const timer = setTimeout(() => {
       if (takeReceipt(order.id, total)) void print(false)
     }, 0)
     return () => clearTimeout(timer)
-  }, [address, autoReturn, order.id, total, print])
+  }, [address, autoReturn, order.id, total, print, transfer])
   const counting = autoReturn && printState !== 'sending'
 
   useEffect(() => {
@@ -120,10 +123,10 @@ export function DoneScreen({
           <section className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5">
             <div className="flex items-center gap-2 text-emerald-800">
               <CheckCircle2 className="h-6 w-6" />
-              <h1 className="text-lg font-bold">買取が完了しました</h1>
+              <h1 className="text-lg font-bold">{transfer ? '振込完了を記録しました' : '買取が完了しました'}</h1>
             </div>
             <p className="mt-1 text-sm text-emerald-900">
-              受付 {intakeNumberFromOrderNumber(order.order_number)} ・ {formatYen(total)} ・ {count} 点。古物台帳に記録しました。
+              受付 {intakeNumberFromOrderNumber(order.order_number)} ・ {formatYen(total)} ・ {count} 点。{transfer ? 'LINEの買取履歴から明細書を発行できます。' : '古物台帳に記録しました。'}
             </p>
           </section>
           <section className="rounded-2xl border bg-card p-4">
@@ -163,15 +166,17 @@ export function DoneScreen({
 
         {/* 80mm 幅の明細プレビュー。印刷時はこれだけを出す */}
         <div className="print:absolute print:inset-0 print:bg-white">
-          <div className="mx-auto w-[80mm] rounded border bg-white p-3 font-mono text-[11px] leading-snug text-black shadow-sm print:border-0 print:shadow-none">
+          <div lang="ja" style={{ fontFamily: '"Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif' }} className="mx-auto w-[80mm] break-words rounded border bg-white p-3 text-[12px] leading-snug text-black shadow-sm print:border-0 print:shadow-none">
             <div className="text-center">
               <div className="text-sm font-bold">{store.store_name}</div>
               {store.address ? <div>{store.address}</div> : null}
               {store.phone ? <div>TEL {store.phone}</div> : null}
               {store.license_number ? <div>古物商許可番号 {store.license_number}</div> : null}
+              {store.invoice && <div>登録番号 {store.invoice}</div>}
               <div className="mt-2 text-sm font-bold">買取明細書</div>
             </div>
-            <div className="mt-2">日時 {formatDateTimeJst(paidAt)}</div>
+            <div className="mt-2">{transfer ? '振込日' : '日時'} {paidLabel}</div>
+            {customerName && <div className="my-1 font-bold">{customerName} 様</div>}
             <div>
               取引番号 {order.order_number}（受付 {intakeNumberFromOrderNumber(order.order_number)}）
             </div>
@@ -197,7 +202,7 @@ export function DoneScreen({
               <span>合計 {count} 点</span>
               <span className="text-base font-bold">{formatYen(total)}</span>
             </div>
-            <div className="mt-2">支払方法 現金</div>
+            <div className="mt-2">支払方法 {transfer ? '銀行振込' : '現金'}</div>
             <div>本人確認 済（{identityLabel}）</div>
             <p className="mt-3 text-[10px]">{store.notes}</p>
             <p className="text-[10px]">店頭買取はクーリングオフの対象外です。</p>
