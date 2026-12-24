@@ -2,7 +2,7 @@
  * 店頭買取（POS）の純粋なロジック。DB にもリクエストにも依存しない。
  * docs/pos/design.md 3.1 節（受付〜査定〜提示）、5.1 節（ステータスの読み替え）。
  */
-import type { OrderStatus } from '@/types/database'
+import type { OrderStatus, OrderItem, PosPricing } from '@/types/database'
 
 export type IntakeKind = 'singles' | 'bulk' | 'both'
 
@@ -72,6 +72,45 @@ export function appraisalReference(item: {
   if (item.price_band_id) return item.list_price
   const rank = ranks.find(r => r.code === item.condition_rank)
   return rank ? applyConditionRate(item.list_price, rank.rate) : null
+}
+
+export type PricingRow = Pick<OrderItem, 'list_price' | 'unit_price' | 'condition_rank' | 'price_band_id' | 'pos_pricing' | 'deduction_reason'>
+
+/** 以前の明細は変更するまで書き換えず、ランク基準からの差を円調整として引き継ぐ。 */
+export function pricingFor(item: PricingRow, ranks: readonly ConditionRankLike[]): PosPricing {
+  if (item.pos_pricing) return item.pos_pricing
+  const base = item.list_price ?? item.unit_price
+  const reference = appraisalReference(item, ranks) ?? base
+  return { base, mode: 'yen', adjustment: item.unit_price - reference }
+}
+
+/** 各段階で1円未満を切り捨てる。枚数は最終単価にだけ掛ける。 */
+export function calculatePricing(pricing: PosPricing, rate: ConditionRankLike['rate'] | undefined) {
+  const { base, mode, adjustment } = pricing
+  const graded = applyConditionRate(base, rate)
+  const price = mode === 'yen' ? graded + adjustment : Math.floor(graded * (100 + adjustment) / 100)
+  const valid = Number.isSafeInteger(base) && base >= 0 && base <= 100_000_000 &&
+    Number.isSafeInteger(adjustment) && (mode === 'yen' || (mode === 'percent' && Math.abs(adjustment) <= 100)) &&
+    Number.isSafeInteger(price) && price >= 0 && price <= 100_000_000
+  return { graded, price, valid }
+}
+
+export function pricingNeedsReason(pricing: PosPricing, list: number | null | undefined) {
+  return (list != null && pricing.base < list) || pricing.adjustment < 0
+}
+
+export function missingBase(item: PricingRow) {
+  return !item.price_band_id && !item.pos_pricing && item.list_price == null &&
+    !item.condition_rank && item.unit_price === 0
+}
+
+export function planRankChange(item: PricingRow, rank: ConditionRankLike, ranks: readonly ConditionRankLike[]) {
+  if (item.condition_rank === rank.code) return { action: 'unchanged' } as const
+  const pricing = pricingFor(item, ranks)
+  const { price, valid } = calculatePricing(pricing, rank.rate)
+  if (missingBase(item)) return { action: 'error', message: '「商品・枚数に戻る」で受付単価を入力してください' } as const
+  if (!valid) return { action: 'error', message: '単価が範囲外になります。先に状態以外の調整を見直してください' } as const
+  return { action: 'save', pricing, price } as const
 }
 
 /** 新しい店舗テナントに最初に入れる状態ランク表（設定タブで後から変えられる） */

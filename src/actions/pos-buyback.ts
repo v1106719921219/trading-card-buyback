@@ -25,6 +25,8 @@ import {
   DEFAULT_PRICE_BANDS,
   applyConditionRate,
   bulkItemName,
+  calculatePricing,
+  pricingNeedsReason,
   intakeNumberFromOrderNumber,
   isOpenBuybackStatus,
   looksLikePhone,
@@ -277,7 +279,14 @@ async function loadOpenOrder(db: Awaited<ReturnType<typeof createClient>>, tenan
   return { order: data, error: null }
 }
 
+const pricingSchema = z.object({
+  base: z.number().int().min(0).max(100_000_000),
+  mode: z.enum(['yen', 'percent']),
+  adjustment: z.number().int().min(-100_000_000).max(100_000_000),
+})
+
 const appraisalItemSchema = z.object({
+  intake_price: z.number().int().min(0).max(100_000_000).optional(),
   product_id: uuid.nullable(),
   product_name: z.string().max(200),
   list_price: z.number().int().min(0).nullable(),
@@ -335,6 +344,11 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
   if (tenant.slug === 'yamaguchi-cardshop' && !item.condition_rank && (item.product_id || item.store_product_id) && item.list_price != null) {
     item.unit_price = item.list_price
   }
+  const intake = item.intake_price
+  if (intake !== undefined) {
+    if (tenant.slug !== 'yamaguchi-cardshop' || item.condition_rank) return { error: '受付単価を指定できません' }
+    item.unit_price = intake
+  }
   // order_items.product_id は RLS で自テナントの商品に限られる。通販の商品は catalog_product_id にだけ入れる
   const catalogProductId = item.price_band_id ? null : item.product_id
   const ownProductId = catalogProductId && catalogTenantId(tenant) === user.tenant_id ? catalogProductId : null
@@ -384,6 +398,7 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
       unit_price: item.unit_price,
       quantity: item.quantity,
       list_price: item.list_price,
+      ...(intake === undefined ? {} : { pos_pricing: { base: intake, mode: 'yen', adjustment: 0 } }),
       condition_rank: item.condition_rank,
       price_band_id: item.price_band_id,
       deduction_reason: item.deduction_reason?.trim() || null,
@@ -401,12 +416,15 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
 }
 
 const updateItemSchema = z.object({
+  pricing: pricingSchema.optional(),
   quantity: z.number().int().min(1),
   unit_price: z.number().int().min(0),
   deduction_reason: z.string().max(200).nullable(),
   /** 未指定なら既存のランクのまま。まとめ買取（価格帯）の明細には適用しない */
   condition_rank: z.string().max(20).nullable().optional(),
   expected: z.object({
+    pricing: pricingSchema.nullable().optional(),
+    reason: z.string().max(200).nullable().optional(),
     quantity: z.number().int().positive(),
     unit_price: z.number().int().nonnegative(),
     condition_rank: z.string().max(20).nullable(),
@@ -424,18 +442,37 @@ export async function updateAppraisalItem(orderId: string, itemId: string, input
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
   const { data: existing } = await db
     .from('order_items')
-    .select('id, product_id, product_name, list_price, unit_price, condition_rank, price_band_id')
+    .select('*')
     .eq('tenant_id', user.tenant_id)
     .eq('order_id', order.id)
     .eq('id', itemId)
     .single()
   if (!existing) return { error: '明細が見つかりません' }
   const nextRankCode = existing.price_band_id ? null : (parsed.data.condition_rank ?? existing.condition_rank)
-  if (tenant.slug === 'yamaguchi-cardshop' && !existing.price_band_id && !nextRankCode && parsed.data.unit_price !== existing.unit_price) {
-    return { error: '単価の調整は状態ランクを選んでから行ってください' }
+  const { pricing, expected } = parsed.data
+  const isYamaguchi = tenant.slug === 'yamaguchi-cardshop'
+  if (pricing && (!isYamaguchi || expected?.pricing === undefined || expected.reason === undefined)) {
+    return { error: '明細を再読み込みしてください' }
+  }
+  if (isYamaguchi && !pricing && existing.pos_pricing &&
+      (parsed.data.unit_price !== existing.unit_price || nextRankCode !== existing.condition_rank ||
+       parsed.data.deduction_reason !== existing.deduction_reason)) {
+    return { error: '最新の査定画面に更新してください' }
+  }
+  if (!pricing && isYamaguchi && !existing.price_band_id && !nextRankCode && parsed.data.unit_price !== existing.unit_price) {
+    return { error: '画面を更新して「商品と枚数を登録」の「単価変更」から受付単価を指定してください' }
   }
   const rank = await loadRank(db, user.tenant_id, nextRankCode)
   if (nextRankCode && !rank) return { error: '状態ランクが見つかりません' }
+  if (pricing) {
+    const calculation = calculatePricing(pricing, rank?.rate)
+    if (!calculation.valid || calculation.price !== parsed.data.unit_price) {
+      return { error: '単価の計算結果が一致しません。画面を更新してください' }
+    }
+    if (pricingNeedsReason(pricing, existing.list_price) && !parsed.data.deduction_reason?.trim()) {
+      return { error: '減額理由を入力してください' }
+    }
+  }
   const check = validateAppraisalItem(
     { ...existing, ...parsed.data, condition_rank: nextRankCode, deduction_reason: parsed.data.deduction_reason ?? null },
     rank
@@ -447,12 +484,18 @@ export async function updateAppraisalItem(orderId: string, itemId: string, input
       quantity: parsed.data.quantity,
       unit_price: parsed.data.unit_price,
       condition_rank: nextRankCode,
+      ...(pricing ? { pos_pricing: pricing } : {}),
       deduction_reason: parsed.data.deduction_reason?.trim() || null,
     })
     .eq('tenant_id', user.tenant_id)
     .eq('order_id', order.id)
     .eq('id', itemId)
-  const expected = parsed.data.expected
+  if (isYamaguchi && expected?.pricing !== undefined) {
+    update = expected.pricing === null ? update.is('pos_pricing', null) : update.eq('pos_pricing', JSON.stringify(expected.pricing))
+    if (expected.reason !== undefined) {
+      update = expected.reason === null ? update.is('deduction_reason', null) : update.eq('deduction_reason', expected.reason)
+    }
+  }
   if (expected) {
     update = update.eq('quantity', expected.quantity).eq('unit_price', expected.unit_price)
     update = expected.condition_rank === null ? update.is('condition_rank', null) : update.eq('condition_rank', expected.condition_rank)

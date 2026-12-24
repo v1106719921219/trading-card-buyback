@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Search, UserPlus, ArrowRight, Plus, Minus, X, Printer, MessageCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { UnitPriceDialog, PriceChange } from '@/components/pos/unit-price'
 import { ModelInput } from '@/components/pos/model-input'
 import { Input } from '@/components/ui/input'
 import { WaitingTicketPanel, useWaitingTickets } from '@/components/pos/waiting-tickets'
@@ -31,6 +32,8 @@ type DraftItem = {
   refId: string | null
   name: string
   listPrice: number | null
+  base?: number
+  reason?: string | null
   quantity: number
 }
 
@@ -68,7 +71,9 @@ export function IntakeScreen({
   const [itemResults, setItemResults] = useState<StoreProductHit[]>([])
   const [itemSearching, setItemSearching] = useState(false)
   const itemSearchSeq = useRef(0)
+  const [priceKey, setPriceKey] = useState<string | null>(null)
   const [draftItems, setDraftItems] = useState<DraftItem[]>([])
+  const editingPrice = draftItems.find(d => d.key === priceKey)
   useEffect(() => {
     const q = itemQuery.trim()
     if (q.length < 1) return
@@ -229,11 +234,12 @@ export function IntakeScreen({
           product_name: d.name,
           model_number: null,
           list_price: d.listPrice,
-          unit_price: d.listPrice ?? 0,
+          unit_price: d.base ?? d.listPrice ?? 0,
+          intake_price: d.base,
           quantity: d.quantity,
           condition_rank: null,
           price_band_id: null,
-          deduction_reason: null,
+          deduction_reason: d.reason ?? null,
           request_catalog: false,
         })
         if (addRes.error) toast.error(`「${d.name}」を明細に追加できませんでした: ${addRes.error}`)
@@ -405,14 +411,30 @@ export function IntakeScreen({
               </div>
             ) : null}
 
+            {numericFirst && editingPrice && <UnitPriceDialog
+              item={{ product_name: editingPrice.name, quantity: editingPrice.quantity, list_price: editingPrice.listPrice,
+                unit_price: editingPrice.base ?? editingPrice.listPrice ?? 0, deduction_reason: editingPrice.reason,
+                pos_pricing: editingPrice.base == null ? null : { base: editingPrice.base, mode: 'yen', adjustment: 0 } }}
+              ranks={[]} busy={pending} onClose={() => setPriceKey(null)}
+              onSave={(base, reason) => {
+                setDraftItems(rows => rows.map(d => d.key === priceKey ? { ...d, base, reason } : d))
+                setPriceKey(null)
+              }} />}
             {draftItems.length > 0 ? (
               <ul className="mt-3 divide-y rounded-xl border">
                 {draftItems.map((d) => (
                   <li key={d.key} className="flex items-center gap-3 px-3 py-2">
                     <div className="flex-1 text-sm">
                       <div className="font-medium leading-tight">{d.name}</div>
-                      {d.listPrice === null ? <div className="text-xs text-muted-foreground">価格未定（査定で入力）</div> : null}
+                      {d.listPrice === null && d.base == null ? <div className="text-xs text-muted-foreground">価格未定（査定で入力）</div> : null}
+                      {numericFirst && d.base != null && <PriceChange ranks={[]} item={{
+                        list_price: d.listPrice, unit_price: d.base, pos_pricing: { base: d.base, mode: 'yen', adjustment: 0 }
+                      }} />}
                     </div>
+                    {numericFirst && <Button type="button" variant="outline" className="h-11" disabled={pending}
+                      onClick={() => setPriceKey(d.key)}>
+                      {d.base != null || d.listPrice != null ? formatYen(d.base ?? d.listPrice!) : '未入力'}　単価変更
+                    </Button>}
                     <div className="flex items-center gap-1">
                       <Button type="button" variant="outline" size="icon" className="h-8 w-8" onClick={() => changeDraftQty(d.key, -1)}>
                         <Minus className="h-3 w-3" />
@@ -429,7 +451,7 @@ export function IntakeScreen({
                 ))}
               </ul>
             ) : (
-              <p className="mt-2 text-xs text-muted-foreground">商品名を入れておくと、査定画面にそのまま明細の下書きとして入ります（ランク・単価は査定で選びます）。空のままでも進められます。</p>
+              <p className="mt-2 text-xs text-muted-foreground">商品名を入れておくと、査定画面にそのまま明細の下書きとして入ります{numericFirst ? '。受付単価を変更してから査定でランクを選べます' : '（ランク・単価は査定で選びます）'}。空のままでも進められます。</p>
             )}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
