@@ -14,6 +14,7 @@ import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
+import { storeFriendship, type Friendship } from '@/lib/pos-line-friendship'
 import { verifyLiffIdToken } from '@/lib/line-store'
 import { grantOrderAccess } from '@/lib/order-access'
 import { calcAge, intakeNumberFromOrderNumber, isMinor, normalizePhone } from '@/lib/pos-buyback'
@@ -22,6 +23,7 @@ type ActionResult<T = { ok?: true }> = ({ error: string } & Partial<T>) | ({ err
 
 const checkinSchema = z.object({
   idToken: z.string().min(1).max(4000),
+  accessToken: z.string().max(4096).optional(),
   name: z.string().trim().max(100).optional().default(''),
   phone: z.string().trim().max(30).optional().default(''),
   occupation: z.string().trim().max(100).optional().default(''),
@@ -72,7 +74,18 @@ export async function lookupAddressByZipcode(zipcode: string): Promise<{ address
   }
 }
 
-export async function checkinFromLine(input: CheckinFromLineInput): Promise<ActionResult<{ orderNumber: string; intakeNumber: string }>> {
+// Read-only recheck after returning from the official account's profile.
+export async function checkStoreFriendship(idToken: string, accessToken: string): Promise<Friendship> {
+  const tenant = await getTenant()
+  if (tenant?.slug !== 'yamaguchi-cardshop' || !isStoreMode(tenant.mode) || !tenant.line_login_channel_id ||
+      !tenant.line_channel_id || !tenant.line_channel_secret || !tenant.line_liff_id ||
+      !z.string().min(1).max(4000).safeParse(idToken).success ||
+      !z.string().min(1).max(4096).safeParse(accessToken).success) return 'unavailable'
+  const verified = await verifyLiffIdToken(idToken, tenant.line_login_channel_id)
+  return verified?.userId ? storeFriendship(tenant.line_login_channel_id, verified.userId, accessToken) : 'unavailable'
+}
+
+export async function checkinFromLine(input: CheckinFromLineInput): Promise<ActionResult<{ orderNumber: string; intakeNumber: string; friendship?: Friendship }>> {
   const tenant = await getTenant()
   if (!tenant || !isStoreMode(tenant.mode)) return { error: 'この店舗ではチェックインを利用できません' }
   if (!tenant.line_login_channel_id) return { error: 'LINEチェックインは準備中です' }
@@ -83,6 +96,17 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
 
   const verified = await verifyLiffIdToken(v.idToken, tenant.line_login_channel_id)
   if (!verified) return { error: 'LINEの認証を確認できませんでした。もう一度開き直してください' }
+
+  // Always check again immediately before accepting a new order, including
+  // returning customers and older clients that did not show the add button.
+  if (tenant.slug === 'yamaguchi-cardshop') {
+    const friendship = tenant.line_channel_id && tenant.line_channel_secret && tenant.line_liff_id
+      ? await storeFriendship(tenant.line_login_channel_id, verified.userId, v.accessToken) : 'unavailable'
+    if (friendship !== 'friend') return {
+      friendship,
+      error: friendship === 'missing' ? '店舗公式LINEの友だち追加が必要です。' : '友だち登録を確認できません。店頭QRをLINEで開き直してください。',
+    }
+  }
 
   const name = (v.name || verified.name || '').normalize('NFKC').trim()
   const phone = v.phone ? v.phone.normalize('NFKC').trim() : ''

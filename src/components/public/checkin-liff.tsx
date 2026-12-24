@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Friendship } from '@/lib/pos-line-friendship'
 import { LinePurchases } from './line-purchases'
 import Script from 'next/script'
-import { checkinFromLine, lookupAddressByZipcode, lookupStoreCustomerByLiff } from '@/actions/pos-line-checkin'
+import { checkinFromLine, checkStoreFriendship, lookupAddressByZipcode, lookupStoreCustomerByLiff } from '@/actions/pos-line-checkin'
 import { OCCUPATIONS } from '@/lib/constants'
 
 const OCCUPATION_PRESETS = OCCUPATIONS.slice(0, -1)
@@ -14,6 +15,7 @@ declare global {
       init: (config: { liffId: string }) => Promise<void>
       isLoggedIn: () => boolean
       login: (config?: { redirectUri?: string }) => void
+      getAccessToken: () => string | null
       getIDToken: () => string | null
       getProfile: () => Promise<{ displayName: string }>
     }
@@ -40,7 +42,7 @@ function daysInMonth(year: number, month: number) {
   return new Date(year, month, 0).getDate()
 }
 
-export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyEnabled = false }: { historyEnabled?: boolean; liffId: string; storeName: string; waitingTicket?: boolean }) {
+export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyEnabled = false, friendUrl }: { friendUrl?: string; historyEnabled?: boolean; liffId: string; storeName: string; waitingTicket?: boolean }) {
   const [stage, setStage] = useState<Stage>('loading')
   const [error, setError] = useState('')
   const [name, setName] = useState('')
@@ -58,6 +60,32 @@ export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyE
   const [intakeNumber, setIntakeNumber] = useState<string | null>(null)
   const [sdkLoaded, setSdkLoaded] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+
+  const [friendship, setFriendship] = useState<Friendship | 'checking'>(friendUrl ? 'checking' : 'friend')
+  const request = useRef(0)
+  const verifyFriend = useCallback(async () => {
+    if (!friendUrl) return
+    const seq = ++request.current
+    setFriendship('checking')
+    let result: Friendship = 'unavailable'
+    try {
+      const token = window.liff?.getIDToken()
+      const access = window.liff?.getAccessToken()
+      if (token && access) result = await checkStoreFriendship(token, access)
+    } catch {
+      // Remain on the verification step. A retry never creates an order.
+    }
+    if (seq === request.current) setFriendship(result)
+  }, [friendUrl])
+
+  useEffect(() => {
+    if (friendship !== 'missing' && friendship !== 'unavailable') return
+    const onReturn = () => {
+      if (!document.hidden) void verifyFriend()
+    }
+    document.addEventListener('visibilitychange', onReturn)
+    return () => document.removeEventListener('visibilitychange', onReturn)
+  }, [friendship, verifyFriend])
 
   const occupationSelectValue = occupation
     ? (OCCUPATION_PRESETS.includes(occupation as typeof OCCUPATION_PRESETS[number]) ? occupation : 'その他')
@@ -107,6 +135,7 @@ export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyE
           window.liff.login()
           return
         }
+        void verifyFriend()
         try {
           const profile = await window.liff.getProfile()
           if (!cancelled) setName((n) => n || profile.displayName || '')
@@ -152,10 +181,10 @@ export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyE
     return () => {
       cancelled = true
     }
-  }, [sdkLoaded, liffId])
+  }, [sdkLoaded, liffId, verifyFriend])
 
   async function submit() {
-    if (!window.liff) return
+    if (!window.liff || submitting || friendship !== 'friend') return
     const token = window.liff.getIDToken()
     if (!token || !name.trim() || !address.trim() || !occupation.trim() || !birthDate) {
       setError(!token ? 'LINEのログイン状態を確認できませんでした' : 'お名前・住所・職業・生年月日を入力してください')
@@ -163,7 +192,14 @@ export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyE
       return
     }
     setSubmitting(true)
-    const res = await checkinFromLine({ idToken: token, name, phone, occupation, address, birthDate })
+    const accessToken = friendUrl ? window.liff.getAccessToken() ?? undefined : undefined
+    const res = await checkinFromLine({ idToken: token, accessToken, name, phone, occupation, address, birthDate })
+    if (res.friendship && res.friendship !== 'friend') {
+      setSubmitting(false)
+      setFriendship(res.friendship)
+      window.scrollTo(0, 0)
+      return
+    }
     if (res.error || !res.intakeNumber || !res.orderNumber) {
       setSubmitting(false)
       setError(res.error ?? 'チェックインできませんでした')
@@ -183,9 +219,29 @@ export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyE
 
         {stage === 'loading' ? <p className="text-sm text-muted-foreground">読み込み中…</p> : null}
 
+        {friendUrl && (stage === 'quick' || stage === 'ready') && friendship !== 'friend' && (
+          <section className="w-full space-y-4 rounded-2xl border bg-card p-5" aria-live="polite">
+            {friendship === 'checking' ? <p role="status">公式LINEの友だち追加を確認中…</p> : (
+              <>
+                <h2 className="text-lg font-bold">買取受付には友だち追加が必要です</h2>
+                <p className="text-left text-sm leading-relaxed">
+                  査定が終わると、トレカLOBBYの公式LINEからお知らせします。友だち追加またはブロック解除をして、この画面にお戻りください。
+                </p>
+                {friendship === 'unavailable' && (
+                  <p className="text-left text-sm text-destructive">LINEに確認できませんでした。再確認しても進めない場合は、スタッフにお声がけください。</p>
+                )}
+                <a href={friendUrl} target="_blank" rel="noopener noreferrer"
+                  className="block rounded-xl bg-green-700 px-3 py-3 font-bold text-white">トレカLOBBYを友だち追加</a>
+                <button type="button" onClick={() => void verifyFriend()}
+                  className="w-full rounded-xl border px-3 py-3 font-bold">友だち追加を再確認する</button>
+              </>
+            )}
+          </section>
+        )}
+
         {historyEnabled && (stage === 'quick' || stage === 'ready' || stage === 'done') && <LinePurchases key={stage} />}
 
-        {stage === 'quick' ? (
+        {stage === 'quick' && friendship === 'friend' ? (
           <div className="w-full space-y-4 rounded-2xl border bg-card p-5 text-left">
             <h2 className="text-center font-bold">買取のチェックイン</h2>
             <div className="rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
@@ -228,7 +284,7 @@ export function CheckinLiff({ liffId, storeName, waitingTicket = false, historyE
           </div>
         ) : null}
 
-        {stage === 'ready' ? (
+        {stage === 'ready' && friendship === 'friend' ? (
           <div className="w-full space-y-4 rounded-2xl border bg-card p-5 text-left">
             <h2 className="text-center font-bold">買取のチェックイン</h2>
             <label className="block text-sm">
