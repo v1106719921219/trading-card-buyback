@@ -5,8 +5,30 @@ import { resolveTenantSlug } from '@/lib/tenant-slug'
 import { getTenantMode } from '@/lib/tenant-mode'
 import { isStoreHiddenPath, POS_HOME } from '@/lib/store-mode'
 
+/**
+ * 店舗テナントで差し替えるアイコン（ブラウザのタブ・ホーム画面）。
+ * アプリ全体のアイコン（src/app の favicon.ico / icon.png / apple-icon.png）は通販のロゴなので、
+ * 店舗のドメインで開いたときだけ、同じ URL で店舗のロゴ（public/store/）を返す。
+ */
+const STORE_ICON_REWRITES: Record<string, string> = {
+  '/favicon.ico': '/store/favicon.ico',
+  '/icon.png': '/store/tab-icon.png',
+  '/apple-icon.png': '/store/apple-icon.png',
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
+
+  // アイコンは画像を返すだけなので、通信回数の制限やセッション更新は通さない
+  const storeIcon = STORE_ICON_REWRITES[pathname]
+  if (storeIcon) {
+    const slug = resolveTenantSlug(request.headers.get('host') || '', request.nextUrl)
+    if ((await getTenantMode(slug)) === 'store') {
+      return NextResponse.rewrite(new URL(storeIcon, request.url))
+    }
+    return NextResponse.next()
+  }
+
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
     ?? request.headers.get('x-real-ip')
     ?? 'unknown'
@@ -112,5 +134,9 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    // 店舗テナントで差し替えるアイコン（上の除外に当たるので、個別に対象へ入れる）
+    '/favicon.ico',
+    '/icon.png',
+    '/apple-icon.png',
   ],
 }
