@@ -530,13 +530,14 @@ export async function removeAppraisalItem(orderId: string, itemId: string): Prom
  * 査定を確定して提示へ（申込 → 検品完了 = 査定確定）。
  * 明細が無ければ確定できない。検品完了への変更は検品者名が必須（既存トリガー）なので担当者名を入れる。
  */
-export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ total: number }>> {
+export async function confirmAppraisal(orderId: string): Promise<ActionResult<{ total: number; notified?: boolean }>> {
   return finishAppraisal(orderId)
 }
 
-async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<ActionResult<{ total: number }>> {
+async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<ActionResult<{ total: number; notified?: boolean }>> {
   const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
+  let notified: boolean | undefined
   const db = await createClient()
   const { order, error: orderError } = await loadOpenOrder(db, user.tenant_id, orderId, ['申込', '検品完了'])
   if (orderError || !order) return { error: orderError ?? '受付が見つかりません' }
@@ -585,15 +586,16 @@ async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<
     // 署名リンクは本人確認の完了時（saveIdentityCheck）に送る。失敗しても査定確定は止めない
     if (revisedTotal === undefined && order.line_push_user_id) {
       const intakeNumber = intakeNumberFromOrderNumber(order.order_number)
-      pushStoreMessage(
+      const message = pushStoreMessage(
         tenant,
         order.line_push_user_id,
         `査定が完了しました（受付番号 ${intakeNumber}）。カウンターへお越しください。`
-      ).catch(() => {})
+      ).catch(() => ({ success: false }))
+      if (tenant.slug === 'yamaguchi-cardshop') notified = (await message).success
     }
   }
   for (const p of posPaths(order.id)) revalidatePath(p)
-  return { total }
+  return notified === undefined ? { total } : { total, notified }
 }
 
 // 提示中に1明細ずつ返却。署名・支払に進んだ受付は変更しない。

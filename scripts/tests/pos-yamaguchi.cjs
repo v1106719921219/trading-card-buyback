@@ -29,7 +29,7 @@ const paper = p.buildEposRequestXml(p.buildPaidReceipt({
 for (const s of ['買取明細書', '再発行', '商品A &amp; &lt;B&gt;（S）','3点 × 4,500円 = 13,500円', '調整額 -500円', '13,000円']) assert.ok(paper.includes(s), s)
 assert.equal(paper.match(/<cut /g).length, 1)
 
-const tenant = { id: 'shop', slug: 'yamaguchi-cardshop', line_login_channel_id: 'login', line_liff_id: 'liff', line_channel_id: 'msg' }
+const tenant = { id: 'shop', name: '山口テスト店', slug: 'yamaguchi-cardshop', line_login_channel_id: 'login', line_liff_id: 'liff', line_channel_id: 'msg' }
 const user = { tenant_id: tenant.id, id: 'staff', display_name: '担当者' }
 const tables = {}
 const db = { from(table) {
@@ -247,7 +247,59 @@ async function ticketChecks(){
   assert.ok((await api.reserveWaitingTicket(id,false,tenant.printer_address)).skip)
   console.log('PASS iPad, no paper probe, old tab, changed address, concurrent reservation, printed ticket')
 }
+async function testZeroWait(){
+  const actions = load('src/actions/pos-zero-appraisal.ts',deps)
+  const calls=[]
+  const flow=load('src/actions/pos-buyback.ts',{...deps,'@/lib/line-store':{async pushStoreMessage(t,u,text){
+    calls.push(text)
+    return {success:calls.length===1}
+  }}})
+  const scan=load('src/actions/pos-ticket-scan.ts',deps)
+  const line={...item,condition_rank:'買取不可',unit_price:0,tenant_id:tenant.id,order_id:id,id:itemId,inspected_quantity:3}
+  const order={id,tenant_id:tenant.id,channel:'store',line_push_user_id:'test',customer_name:'テスト',order_number:'ST-20261224-003',
+    status:'申込',updated_at:'v1',order_items:[line],paid_amount:0}
+  tables.orders=[order]
+  tables.order_items=[line]
+  tenant.printer_address='mock.local'
+  tenant.invoice_registration_number='T1234567890123'
+  const print=()=>actions.zeroAppraisalReceipt(id,'v1')
+  assert.ok((await print()).error)
+  const saved=await flow.confirmAppraisal(id)
+  assert.equal(saved.total,0)
+  assert.equal(saved.notified,true)
+  assert.equal(order.status,'検品完了')
+  assert.equal((await scan.checkAppraisalTicket(order.order_number)).path,'/pos/buy/'+id)
+  assert.equal((await flow.confirmAppraisal(id)).total,0)
+  assert.equal(calls.length,1)
+  assert.match(calls[0],/003/)
+  assert.ok(!calls[0].includes('円'))
+  const before=JSON.stringify(tables)
+  const job=await print()
+  assert.equal(job.address,tenant.printer_address)
+  const xml=p.buildEposRequestXml(p.buildPaidReceipt(job.receipt))
+  for (const label of ['買取査定明細書','0円','3点','買取不可','お支払いはありません','テスト 様','T1234567890123']) assert.ok(xml.includes(label),label)
+  assert.ok(!/受領|現金|振込|署名済|買取成立/.test(xml))
+  assert.equal(xml.match(/<cut /g).length,1)
+  assert.equal(JSON.stringify(tables),before)
+  assert.ok((await actions.zeroAppraisalReceipt(id,'stale')).error)
+  for(const [key,value] of [['status','振込済'],['tenant_id','other'],['channel','web'],['paid_amount',1],['inspected_total_amount',1],['order_items',[]],['order_items',[item]]]){
+    const old=order[key];order[key]=value
+    assert.ok((await print()).error)
+    order[key]=old
+  }
+  order.status='キャンセル'
+  assert.ok((await print()).error)
+  order.notes='持ち帰り（査定のみで終了）'
+  assert.ok((await print()).receipt.reprint)
+  order.status='申込'
+  assert.equal((await flow.confirmAppraisal(id)).notified,false)
+  assert.equal(order.status,'検品完了')
+  delete tenant.printer_address
+  delete tenant.invoice_registration_number
+  console.log('PASS zero appraisal, no payment or writes, reprint, waiting, resume, single LINE, failed LINE')
+}
 async function run(){
+  await testZeroWait()
   await ticketChecks()
   await pricingTest()
   await grading()

@@ -1,5 +1,6 @@
 'use client'
 
+import { ZeroAppraisalButton } from './zero-appraisal-button'
 import { buyDisplay } from '@/lib/pos-display'
 import { DisplayStatus, useDisplay } from './display-bridge'
 
@@ -33,12 +34,15 @@ import type { Order, OrderItem } from '@/types/database'
 export function PresentScreen({ order, items }: { order: Order; items: OrderItem[] }) {
   const display = useDisplay(buyDisplay(order.order_number,items))
   const router = useRouter()
-  const [pending, startTransition] = useTransition()
+  const [saving, startTransition] = useTransition()
+  const [printing, setPrinting] = useState(false)
+  const pending = saving || printing
   const [walkOpen, setWalkOpen] = useState(false)
   const [walkNote, setWalkNote] = useState('')
   const { count, total } = sumAppraisal(items)
 
   const yamaguchi = !!useWaitingTickets()
+  const zero = yamaguchi && total === 0 && count > 0
   const [returnId, setReturnId] = useState('')
   const [quantity, setQuantity] = useState('1')
   const target = items.find(item => item.id === returnId)
@@ -100,12 +104,17 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
             <p className="mt-4 text-sm text-muted-foreground">{display==='online' ? 'お客様用iPadに査定額を表示しています' : 'お客様にこの画面を向けて金額を確認してもらいます'}</p>
             <p><DisplayStatus status={display}/></p>
           </section>
-          <section className="rounded-2xl border bg-card p-4 text-sm">
+          {yamaguchi && <Button variant="outline" className="h-12 text-base" disabled={pending}
+            onClick={() => router.replace('/pos/buy')}>お客様待ち・受付一覧に戻る</Button>}
+          {zero ? <section className="space-y-2 rounded-2xl border bg-card p-4 text-sm">
+            <ZeroAppraisalButton id={order.id} updatedAt={order.updated_at} disabled={saving} onBusy={setPrinting}/>
+            <p>お支払いはありません。商品をお返ししたら「持ち帰る」で終了してください。</p>
+          </section> : <section className="rounded-2xl border bg-card p-4 text-sm">
             <h2 className="mb-1 font-bold">この金額で進める場合</h2>
             <p className="text-muted-foreground">
               本人確認 → 申込書への署名 → 現金のお渡し、の順です。署名は 1 回で、査定額への同意・誓約・受領を兼ねます。
             </p>
-          </section>
+          </section>}
         </div>
         <div className="min-h-[320px]">
           <SummaryPane items={items} customerLabel={`受付 ${intakeNumberFromOrderNumber(order.order_number)} ・ ${order.customer_name} 様`} />
@@ -118,7 +127,7 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
             <ArrowLeft className="h-4 w-4" />
             査定に戻る
           </Button>
-          {yamaguchi && count > 1 && <Button type="button" variant="outline" disabled={pending}
+          {yamaguchi && !zero && count > 1 && <Button type="button" variant="outline" disabled={pending}
             onClick={() => { setReturnId(items[0].id); setQuantity('1') }}>
             一部キャンセル
           </Button>}
@@ -127,10 +136,10 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
             持ち帰る（査定のみで終了）
           </Button>
         </div>
-        <Button type="button" onClick={() => router.push(`/pos/buy/${order.id}/identity`)} disabled={pending} className="h-12 px-6 text-base">
+        {!zero && <Button type="button" onClick={() => router.push(`/pos/buy/${order.id}/identity`)} disabled={pending} className="h-12 px-6 text-base">
           同意して本人確認へ
           <ArrowRight className="h-4 w-4" />
-        </Button>
+        </Button>}
       </div>
 
       <AlertDialog open={!!target} onOpenChange={open => { if (!open && !pending) setReturnId('') }}>

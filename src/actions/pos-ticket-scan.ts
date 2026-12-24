@@ -16,7 +16,8 @@ export async function checkAppraisalTicket(value: string) {
     .eq('tenant_id', tenant.id).eq('channel', 'store').eq(byNumber ? 'order_number' : 'id', value).maybeSingle()
   if (error) return { error: '受付の確認に失敗しました。もう一度読み取ってください。' }
   if (!data) return { error: '該当する受付がありません。店舗控えをご確認ください。' }
-  if (data.status === '検品完了') return { error: '査定は確定済みです。「買取」の進行中の受付から続けてください。' }
+  // 受付詳細の既存の振り分けを使う。再度確定・LINE通知をせず、振込待ちはその手続きに戻す。
+  if (data.status === '検品完了') return { path: '/pos/buy/' + data.id }
   if (data.status !== '申込') return { error: '終了または取消済みの受付です。査定は開始できません。' }
   return { path: '/pos/buy/' + data.id + '/appraise' }
 }

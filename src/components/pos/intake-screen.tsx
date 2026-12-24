@@ -534,7 +534,7 @@ export function IntakeScreen({
                   ) : null}
                   <Button asChild variant="outline" size="sm">
                     <Link href={o.transferPending ? `/pos/buy/${o.id}/pay` : o.status === '検品完了' ? `/pos/buy/${o.id}/present` : `/pos/buy/${o.id}/appraise`}>
-                      {o.transferPending ? '振込手続きへ' : o.status === '検品完了' ? '提示へ' : '続ける'}
+                      {o.transferPending ? '振込手続きへ' : o.status === '検品完了' ? (numericFirst ? '査定結果を提示' : '提示へ') : '続ける'}
                     </Link>
                   </Button>
                 </li>

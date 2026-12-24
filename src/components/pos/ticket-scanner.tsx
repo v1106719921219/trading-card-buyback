@@ -106,11 +106,11 @@ export function TicketScanner({ dirty = false, disabled = false }: { dirty?: boo
   return <section className="w-full max-w-3xl rounded-xl border border-amber-700/30 bg-amber-50 px-4 py-3 text-amber-950">
     <label className="flex flex-wrap items-center gap-3">
       <ScanLine className="size-6" aria-hidden/>
-      <span className="font-bold">店舗控えをスキャンして査定開始</span>
+      <span className="font-bold">店舗控えをスキャンして査定開始・再開</span>
       <input ref={input} type="text" inputMode="none" autoComplete="off" spellCheck={false} maxLength={160}
         aria-label="店舗控えのQR・バーコードスキャン欄" placeholder="QR・バーコードをスキャン（ここをタップ）"
         disabled={disabled || pending} className="h-11 min-w-0 flex-1 basis-80 rounded-lg border bg-white px-3 text-base placeholder:text-sm focus:ring-2 focus:ring-amber-600"/>
     </label>
-    <p role="status" className="text-sm font-medium mt-2 empty:hidden">{pending ? '査定画面を開いています…' : message}</p>
+    <p role="status" className="text-sm font-medium mt-2 empty:hidden">{pending ? '受付を開いています…' : message}</p>
   </section>
 }

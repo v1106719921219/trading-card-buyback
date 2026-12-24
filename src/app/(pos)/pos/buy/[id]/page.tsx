@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { ZeroAppraisalButton } from '@/components/pos/zero-appraisal-button'
 import { redirect } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { SummaryPane } from '@/components/pos/summary-pane'
@@ -39,6 +40,9 @@ export default async function PosBuybackOrderPage({ params }: { params: Promise<
       />
     )
   }
+  const reprintZero = order.status === 'キャンセル' && order.inspected_total_amount === 0 &&
+    order.notes?.includes('持ち帰り（査定のみで終了）') && items.length > 0 && items.every(i => i.unit_price === 0) &&
+    (await getTenant())?.slug === 'yamaguchi-cardshop'
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-4">
       <div className="flex items-center gap-3">
@@ -49,6 +53,7 @@ export default async function PosBuybackOrderPage({ params }: { params: Promise<
       <div className="min-h-[320px]">
         <SummaryPane items={items} customerLabel={`${order.customer_name} 様`} />
       </div>
+      {reprintZero && <ZeroAppraisalButton id={order.id} updatedAt={order.updated_at}/>}
       {order.notes ? <pre className="whitespace-pre-wrap rounded-xl border bg-card p-3 text-xs text-muted-foreground">{order.notes}</pre> : null}
       <div>
         <Button asChild variant="outline">
