@@ -4,7 +4,7 @@ import { resolveReceiptHeader } from '@/lib/pos-buyback'
 import { CustomerDisplay } from '@/components/pos/customer-display'
 
 export const dynamic = 'force-dynamic'
-export const metadata = {title:'お客様用画面',robots:{index:false,follow:false},appleWebApp:{capable:true,title:'お客様用画面'}}
+export const metadata = {manifest:'/customer-display.webmanifest',title:'お客様用画面',robots:{index:false,follow:false},appleWebApp:{capable:true,title:'お客様用画面'}}
 
 export default async function DisplayPage() {
   const tenant=await getTenant()

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, PenLine } from 'lucide-react'
+import { DisplayPairCamera, FullscreenButton, useDisplayMode } from './display-mode'
 import { SignaturePad } from '@/components/admin/signature-pad'
 import { Button } from '@/components/ui/button'
 import { agreementText, formatYen } from '@/lib/pos-buyback'
@@ -14,11 +15,13 @@ const setup = 'レジの「設定」で接続用QRを表示し、このiPadの�
 type Connection = ReturnType<typeof connectDisplay>
 
 export function CustomerDisplay({store}:{store:string}) {
+  const mode=useDisplayMode()
   const [status,setStatus]=useState(waiting)
   const [bill,setBill]=useState<DisplayBill|null>(null)
   const [code,setCode]=useState('')
   const [online,setOnline]=useState(false)
   const [retryable,setRetryable]=useState(false)
+  const canScan=mode==='standalone' && !online && !code && (retryable || status===setup || status.startsWith('接続時間') || status.startsWith('接続できません'))
   const channel=useRef<Connection|null>(null)
   const view=useRef('')
   useEffect(() => {
@@ -98,7 +101,7 @@ export function CustomerDisplay({store}:{store:string}) {
           setRetryable(false)
           setStatus('接続時間を過ぎました。レジの設定で新しいQRを表示し、カメラで読み直してください。')
         },125000)
-      } catch { if (!closed) setStatus('接続できません。Safariで新しいQRを読み取り直してください。') }
+      } catch { if (!closed) setStatus('接続できません。新しい接続用QRを読み取り直してください。') }
     }
     void start()
     function visibility() {
@@ -124,12 +127,16 @@ export function CustomerDisplay({store}:{store:string}) {
   return <main className="flex h-dvh flex-col overflow-hidden bg-[#f7f5f0] text-[#202925]">
     <header className="flex shrink-0 items-center justify-between border-b border-black/10 px-[4vw] py-3">
       <strong className="text-lg tracking-wide">{store}</strong>
+      <div className="flex items-center gap-4">
       {bill?.number ? <span className="font-semibold tabular-nums">買取受付　{bill.number}</span> :
         <span className="flex items-center gap-2 text-sm"><span className={'size-2.5 rounded-full '+(online?'bg-emerald-600':'bg-amber-500')}/>{online?'接続中':'接続待ち'}</span>}
+      {mode==='browser' && bill?.mode!=='sign' && <FullscreenButton/>}
+      </div>
     </header>
     {!bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
       {code && <p className="text-6xl font-bold tracking-widest">{code}</p>}
-      <p className={online?'text-4xl font-bold':'text-xl font-medium leading-relaxed'}>{status}</p>
+      <p className={online?'text-4xl font-bold':'text-xl font-medium leading-relaxed'}>{canScan && status===setup ? 'レジの「設定」で接続用QRを表示し、下のボタンで読み取ってください。' : status}</p>
+      {canScan && <DisplayPairCamera/>}
       {!online && retryable && <Button className="h-12 px-8 text-base" onClick={() => {
         setRetryable(false)
         setStatus(waiting)
