@@ -10,19 +10,19 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/
 import { BuySteps } from '@/components/pos/buy-steps'
 import { SignaturePad } from '@/components/admin/signature-pad'
 import { getStoreDocumentUrl, signAgreement } from '@/actions/pos-checkout'
-import { AGREEMENT_TEMPLATE, formatYen, guardianRelationLabel, identityDocumentLabel, identityMethodLabel, intakeNumberFromOrderNumber, sumAppraisal } from '@/lib/pos-buyback'
+import { agreementText, formatYen, guardianRelationLabel, identityDocumentLabel, identityMethodLabel, intakeNumberFromOrderNumber, sumAppraisal } from '@/lib/pos-buyback'
 import type { Order, OrderItem, StoreAgreement, StoreIdentityCheck } from '@/types/database'
 
 /**
  * 申込書兼受領書への署名（docs/pos/design.md 4 章 #6、3.1 節 5）。
  * 明細・合計・誓約事項・個人情報の利用目的・本人確認の内容を 1 画面に出し、署名してもらう。
- * 署名は 1 回で「査定額への同意」「誓約」「現金の受領」を兼ねる。
+ * 支払方法の変更時は署名を消し、新しい条件で署名する。
  */
 export function SignScreen({
   order,
   items,
   identity,
-  storeName,
+  storeName, invoice, allowTransfer,
   existing,
   compact = false,
 }: {
@@ -30,12 +30,17 @@ export function SignScreen({
   items: OrderItem[]
   identity: StoreIdentityCheck
   storeName: string
+  invoice?: string
+  allowTransfer?: boolean
   existing: StoreAgreement | null
   compact?: boolean
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [signature, setSignature] = useState<string | null>(null)
+  const [transfer, setTransfer] = useState(existing?.content_snapshot.payment_method === 'bank_transfer')
+  const template = agreementText(transfer, compact)
+  const next = transfer ? '振込手続きへ' : '現金支払いへ'
   const { count, total } = sumAppraisal(items)
 
   function submit() {
@@ -44,7 +49,7 @@ export function SignScreen({
       return
     }
     startTransition(async () => {
-      const res = await signAgreement(order.id, signature)
+      const res = await signAgreement(order.id, signature, transfer ? 'bank_transfer' : 'cash')
       if (res.error) {
         toast.error(res.error)
         return
@@ -66,25 +71,25 @@ export function SignScreen({
 
   const terms = (
     <>
-      <h2 className="font-bold">誓約事項</h2>
-      <ol className="mt-1 list-decimal space-y-1 pl-5">
-        {AGREEMENT_TEMPLATE.pledges.map((p) => (
+      <h2 className="font-bold">ご確認事項</h2>
+      <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+        {template.pledges.map((p) => (
           <li key={p}>{p}</li>
         ))}
       </ol>
 
-      <h2 className="mt-3 font-bold">個人情報の利用目的</h2>
-      <p className="mt-1">{AGREEMENT_TEMPLATE.privacy}</p>
+      <h2 className="mt-1 font-bold">個人情報の利用目的</h2>
+      <p className="mt-1">{template.privacy}</p>
     </>
   )
   const agreement = (
     <article className="rounded-2xl border bg-card p-5 text-sm leading-relaxed">
-      <h1 className="text-center text-lg font-bold">{AGREEMENT_TEMPLATE.title}</h1>
+      <h1 className="text-center text-lg font-bold">{template.title}</h1>
       <p className="mt-1 text-center text-xs text-muted-foreground">
-        {storeName} ・ 受付 {intakeNumberFromOrderNumber(order.order_number)}（{order.order_number}）
+        {storeName} {invoice && '登録番号 ' + invoice} ・ 受付 {intakeNumberFromOrderNumber(order.order_number)}（{order.order_number}）
       </p>
 
-      <h2 className="mt-5 font-bold">売渡人</h2>
+      <h2 className="mt-5 font-bold">お客様情報</h2>
       <dl className="mt-1 grid grid-cols-[6em_1fr] gap-y-1">
         <dt className="text-muted-foreground">氏名</dt>
         <dd>{identity.name}</dd>
@@ -111,11 +116,11 @@ export function SignScreen({
             <dt className="text-muted-foreground">本人確認</dt>
             <dd>{identity.guardian_document_type ? identityDocumentLabel(identity.guardian_document_type) : '（書類の提示なし）'}</dd>
           </dl>
-          <p className="mt-2 rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{AGREEMENT_TEMPLATE.guardian_consent}（保護者の同意署名は本人確認の画面で記録済み。申込書 PDF に載ります）</p>
+          <p className="mt-2 rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{template.guardian_consent}（保護者の同意署名は本人確認の画面で記録済み。申込書 PDF に載ります）</p>
         </>
       ) : null}
 
-      <h2 className="mt-5 font-bold">売渡品目</h2>
+      <h2 className="mt-5 font-bold">買取商品明細</h2>
       <table className="mt-1 w-full">
         <thead className="text-xs text-muted-foreground">
           <tr>
@@ -153,9 +158,9 @@ export function SignScreen({
   )
   const signing = (
     <section className={compact ? 'space-y-1' : 'rounded-2xl border bg-card p-4'}>
-      <h2 className="font-bold">売渡人 署名</h2>
-      <p className="mb-2 text-sm">申込書の内容に同意し、売却を申し込むとともに、買取代金を現金で受領したことの署名です。{!compact && 'iPad をお客様に向けて、指かペンで署名してもらってください。'}</p>
-      <SignaturePad onChange={setSignature} disabled={pending} compact={compact} />
+      <h2 className="font-bold">お客様ご署名</h2>
+      <p className="mb-2 text-sm">{transfer ? '申込内容と銀行振込に同意のうえ、ご署名ください。' : '申込内容と現金の受領をご確認のうえ、ご署名ください。'}{!compact && 'iPad をお客様に向けて、指かペンで署名してもらってください。'}</p>
+      <SignaturePad key={String(transfer)} onChange={setSignature} disabled={pending} compact={compact} />
     </section>
   )
 
@@ -166,8 +171,20 @@ export function SignScreen({
         ? 'mx-auto grid w-full max-w-6xl flex-1 gap-3 p-3 md:min-h-0 md:grid-cols-2 md:grid-rows-1'
         : 'mx-auto w-full max-w-3xl flex-1 space-y-4 p-4'}>
         {compact ? (
-          <article className="rounded-2xl border bg-card p-4 text-sm leading-5 md:overflow-y-auto md:overscroll-contain">
-            <h1 className="mb-3 font-bold sm:text-base">{AGREEMENT_TEMPLATE.title}</h1>
+          <article className="rounded-2xl border bg-card p-3 text-sm leading-5 md:overflow-y-auto md:overscroll-contain">
+            <div className="flex flex-wrap items-center justify-between">
+              <h1 className="font-bold sm:text-base">{template.title}</h1>
+              <span className="text-xs">{storeName} {invoice && '登録番号 ' + invoice}</span>
+            </div>
+            <div role="group" aria-label="支払方法" className="my-2 flex gap-2">
+              {[false, true].map(bank => <Button type="button" key={String(bank)} className="h-11 flex-1"
+                aria-pressed={bank === transfer} variant={bank === transfer ? 'default' : 'outline'}
+                disabled={pending || !!existing || (bank && !allowTransfer)}
+                onClick={() => { if (bank !== transfer) { setSignature(null); setTransfer(bank) } }}>
+                {bank ? '銀行振込' : '現金'}
+              </Button>)}
+            </div>
+            {!allowTransfer && !existing && <p className="text-xs">銀行振込にはLINEチェックインが必要です。</p>}
             {terms}
           </article>
         ) : agreement}
@@ -183,7 +200,7 @@ export function SignScreen({
                   <Button variant="outline" className="h-11 px-2"><FileText />本人情報・明細</Button>
                 </DialogTrigger>
                 <DialogContent className="max-h-[90dvh] gap-2 overflow-y-auto p-3 sm:max-w-3xl" aria-describedby={undefined}>
-                  <DialogTitle className="px-2 py-1">本人情報・売渡品目</DialogTitle>
+                  <DialogTitle className="px-2 py-1">お客様情報・買取商品明細</DialogTitle>
                   {agreement}
                 </DialogContent>
               </Dialog>
@@ -211,13 +228,13 @@ export function SignScreen({
         {existing ? (
           <Button asChild className="h-12 px-6 text-base">
             <Link href={`/pos/buy/${order.id}/pay`}>
-              現金支払いへ
+              {next}
               <ArrowRight className="h-4 w-4" />
             </Link>
           </Button>
         ) : (
           <Button type="button" onClick={submit} disabled={pending || !signature} className="h-12 px-6 text-base">
-            署名を保存して現金支払いへ
+            署名を保存して{next}
             <ArrowRight className="h-4 w-4" />
           </Button>
         )}

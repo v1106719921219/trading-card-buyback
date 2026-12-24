@@ -161,6 +161,7 @@ export async function checkinFromLine(input: CheckinFromLineInput): Promise<Acti
 
 
 export type LinePurchase = {
+  transfer?: boolean
   number: string
   paidAt: string
   amount: number
@@ -177,7 +178,7 @@ export async function linePurchases(idToken: string, offset: number): Promise<Ac
   if (!verified?.userId) return { error: 'LINEから開き直してください' }
   const pageSize = 5
   const { data, error } = await createAdminClient().from('orders')
-    .select('order_number, order_items(product_name, condition_rank, quantity, unit_price), order_payments!inner(created_at, amount)')
+    .select('order_number, order_items(product_name, condition_rank, quantity, unit_price), order_payments!inner(created_at, amount, method, paid_on)')
     .eq('tenant_id', tenant.id).eq('channel', 'store').eq('line_user_id', verified.userId)
     .in('status', ['振込済', '振込確認済'])
     .eq('order_items.tenant_id', tenant.id).eq('order_payments.tenant_id', tenant.id).is('order_payments.voided_at', null)
@@ -190,7 +191,8 @@ export async function linePurchases(idToken: string, offset: number): Promise<Ac
     const payment = row.order_payments[0]
     if (!payment || !(payment.amount > 0)) return []
     return [{
-      number: row.order_number, paidAt: payment.created_at, amount: Number(payment.amount),
+      transfer: payment.method === 'bank_transfer',
+      number: row.order_number, paidAt: payment.method === 'bank_transfer' && payment.paid_on ? payment.paid_on + 'T00:00:00+09:00' : payment.created_at, amount: Number(payment.amount),
       items: row.order_items.map(({ product_name, condition_rank, quantity, unit_price }) =>
         ({ product_name, condition_rank, quantity, unit_price })),
     }]

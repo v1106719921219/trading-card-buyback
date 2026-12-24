@@ -10,8 +10,9 @@ import { BuySteps } from '@/components/pos/buy-steps'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import { queueReceipt } from '@/lib/pos-print'
 import { useWaitingTickets } from '@/components/pos/waiting-tickets'
-import { recordStoreCashPayment, requestHighValueApproval } from '@/actions/pos-checkout'
-import { formatYen, intakeNumberFromOrderNumber, sumAppraisal } from '@/lib/pos-buyback'
+import { showTransferAccount, type TransferAccount } from '@/actions/pos-transfer'
+import { recordStoreTransfer, recordStoreCashPayment, requestHighValueApproval } from '@/actions/pos-checkout'
+import { todayJst, formatYen, intakeNumberFromOrderNumber, sumAppraisal } from '@/lib/pos-buyback'
 import type { Order, OrderItem } from '@/types/database'
 
 /**
@@ -24,14 +25,33 @@ export function PayScreen({
   items,
   approvalThreshold,
   adminLineLinked,
+  transfer,
 }: {
   order: Order
   items: OrderItem[]
   approvalThreshold: number | null
   adminLineLinked: boolean
+  transfer?: { agreement: string; registered: boolean; failed: boolean; manager: boolean; name: string }
 }) {
   const router = useRouter()
   const printer = useWaitingTickets()
+  const [account, setAccount] = useState<TransferAccount>()
+  const [paidOn, setPaidOn] = useState(() => todayJst())
+  const [confirmed, setConfirmed] = useState(false)
+  const waiting = transfer && !transfer.registered
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setInterval(() => router.refresh(), 10000)
+    return () => clearInterval(timer)
+  }, [waiting, router])
+  function reveal() {
+    if (!transfer) return
+    startTransition(async () => {
+      const result = await showTransferAccount(order.id, transfer.agreement)
+      if (!result.account) { toast.error(result.error); router.refresh(); return }
+      setAccount(result.account)
+    })
+  }
   const [pending, startTransition] = useTransition()
   const [requesting, setRequesting] = useState(false)
   const { count, total } = sumAppraisal(items)
@@ -64,17 +84,20 @@ export function PayScreen({
   }
 
   function submit() {
+    if (transfer && !(account && confirmed && paidOn && transfer.manager && transfer.registered)) return
     const key = `${order.id}:${amount}:${order.updated_at}`
     if (!request.current || request.current.key !== key) request.current = { key, id: crypto.randomUUID() }
     const requestId = request.current.id
     startTransition(async () => {
-      const res = await recordStoreCashPayment(order.id, order.updated_at, requestId)
+      const res = transfer
+        ? await recordStoreTransfer(order.id, order.updated_at, requestId, { agreementId:transfer.agreement, paidOn, confirmed:true })
+        : await recordStoreCashPayment(order.id, order.updated_at, requestId)
       if (res.error) {
         toast.error(res.error)
         if (res.amount) router.push(`/pos/buy/${order.id}/done`)
         return
       }
-      if (printer && res.amount) queueReceipt(order.id, res.amount)
+      if (!transfer && printer && res.amount) queueReceipt(order.id, res.amount)
       toast.success(`${formatYen(res.amount ?? amount)} の支払いを記録しました`)
       router.push(`/pos/buy/${order.id}/done`)
     })
@@ -86,10 +109,31 @@ export function PayScreen({
       <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[1fr_minmax(300px,34%)]">
         <div className="flex flex-col gap-4">
           <section className="rounded-2xl border bg-card px-4 py-10 text-center">
-            <p className="text-sm text-muted-foreground">お渡しする現金（{count} 点）</p>
+            <p className="text-sm text-muted-foreground">{transfer ? '銀行振込額' : 'お渡しする現金'}（{count} 点）</p>
             <p className="mt-2 text-6xl font-bold tabular-nums">{formatYen(amount)}</p>
-            <p className="mt-4 text-sm text-muted-foreground">金庫から数えてお渡しください。キャッシュドロワーは使いません。</p>
+            <p className="mt-4 text-sm text-muted-foreground">{transfer ? 'POSでは送金されません。銀行側の履歴で二重振込がないことをご確認ください。' : '金庫から数えてお渡しください。キャッシュドロワーは使いません。'}</p>
           </section>
+
+          {transfer && <section className="space-y-3 rounded-2xl border bg-card p-4">
+            <h2 className="text-lg font-bold">{transfer.name} 様 ・ {transfer.failed ? '確認できません' : waiting ? '口座入力待ち' : '振込待ち'}</h2>
+            {waiting ? <>
+              <p>お客様のLINEで店頭QRの受付画面を開き、「振込先の入力・買取履歴・明細発行」から口座を登録してください。新規チェックインは不要です。</p>
+              <Button variant="outline" onClick={() => router.refresh()}>登録状況を更新</Button>
+            </> : !transfer.manager ? <p>責任者が振込先を確認し、振込完了を記録してください。</p> :
+              !account ? <Button onClick={reveal} disabled={pending || (highValue && !approved)}>振込先を確認する</Button> :
+                <>
+                  <p className="break-all rounded-xl bg-muted p-3 text-lg">{account.bank}　{account.branch}<br/>{account.kind}　{account.account_no}<br/>{account.holder}</p>
+                  <Button variant="outline" onClick={() => { setAccount(undefined); setConfirmed(false) }}>口座情報を隠す</Button>
+                  <label className="block">振込日 <input type="date" className="rounded-lg border p-2" value={paidOn}
+                    min={todayJst(new Date(account.created_at))} max={todayJst()}
+                    onChange={e => { setPaidOn(e.target.value); setConfirmed(false) }} /></label>
+                  <label className="flex items-center gap-3 font-semibold">
+                    <input type="checkbox" className="size-6" checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/>
+                    本人名義と金額を照合し、銀行で送金完了を確認しました
+                  </label>
+                </>}
+            <p className="text-sm">完了を記録すると、お客様がLINEから買取明細書を発行できます。</p>
+          </section>}
 
           {highValue ? (
             <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm">
@@ -130,14 +174,14 @@ export function PayScreen({
 
       <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t bg-card px-4 py-3">
         <Button asChild variant="ghost">
-          <Link href={`/pos/buy/${order.id}/sign`}>
+          <Link href={transfer ? '/pos/buy' : `/pos/buy/${order.id}/sign`}>
             <ArrowLeft className="h-4 w-4" />
-            署名に戻る
+            {transfer ? '後で振込・受付一覧へ' : '署名に戻る'}
           </Link>
         </Button>
-        <Button type="button" onClick={submit} disabled={pending || (highValue && !approved)} className="h-12 px-6 text-base">
+        <Button type="button" onClick={submit} disabled={pending || (highValue && !approved) || (!!transfer && (!account || !confirmed || !paidOn || !transfer.registered))} className="h-12 px-6 text-base">
           <Banknote className="h-4 w-4" />
-          支払いを記録して完了
+          {transfer ? '振込完了を記録' : '支払いを記録して完了'}
         </Button>
       </div>
     </div>

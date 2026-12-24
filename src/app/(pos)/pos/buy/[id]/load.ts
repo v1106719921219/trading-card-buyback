@@ -1,3 +1,5 @@
+import { requirePosUser } from '@/lib/pos-auth'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { requireTenantId } from '@/lib/tenant'
@@ -50,12 +52,14 @@ export async function loadAgreement(orderId: string): Promise<StoreAgreement | n
   return (data as StoreAgreement | null) ?? null
 }
 
-/** 最新の有効な現金支払い（完了画面の日時用） */
+/** 最新の有効な支払い（完了画面の日時用） */
 export async function loadLatestPayment(orderId: string): Promise<{ created_at: string; amount: number } | null> {
-  const supabase = await createClient()
-  const { data } = await supabase
+  const { user } = await requirePosUser()
+  if (!user) return null
+  const { data } = await createAdminClient()
     .from('order_payments')
     .select('created_at, amount')
+    .eq('tenant_id',user.tenant_id)
     .eq('order_id', orderId)
     .is('voided_at', null)
     .order('created_at', { ascending: false })

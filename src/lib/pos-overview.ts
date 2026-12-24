@@ -31,13 +31,13 @@ export async function loadPosOverview(from: string, to: string): Promise<PosOver
   const [payments, sales, closedOripas] = await Promise.all([
     admin
       .from('order_payments')
-      .select('amount, created_at, orders!inner(channel)')
+      .select('amount, paid_on, orders!inner(channel)')
       .eq('tenant_id', user.tenant_id)
-      .eq('method', 'cash')
+      .in('method', ['cash','bank_transfer'])
       .is('voided_at', null)
       .eq('orders.channel', 'store')
-      .gte('created_at', start)
-      .lte('created_at', end)
+      .gte('paid_on', from)
+      .lte('paid_on', to)
       .limit(10000),
     admin
       .from('sales')
@@ -71,7 +71,7 @@ export async function loadPosOverview(from: string, to: string): Promise<PosOver
   const live = saleRows.filter((s) => !s.voided_at).map((s) => ({ ...s, net: s.total - (s.refunded_total ?? 0), items: netSaleItems(s.sale_items ?? []) }))
   const refunded = saleRows.filter((s) => (s.refunded_total ?? 0) > 0)
   const rows = buildDailyRows(from, to, {
-    buybacks: (payments.data ?? []).map((p) => ({ paid_on: jstDateOf(p.created_at), amount: Number(p.amount) })),
+    buybacks: (payments.data ?? []).map((p) => ({ paid_on: p.paid_on, amount: Number(p.amount) })),
     sales: live.map((s) => ({
       sold_on: jstDateOf(s.created_at),
       total: s.net,

@@ -2,7 +2,7 @@ import 'server-only'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { getFont } from '@/lib/pdf'
-import { formatDateTimeJst, formatYen, type AgreementSnapshot, type ReceiptHeader } from '@/lib/pos-buyback'
+import { formatDateTimeJst, formatYen, type AgreementSnapshot, type StoreHeader } from '@/lib/pos-buyback'
 
 /**
  * 店頭買取の帳票（docs/pos/design.md 8 章）。
@@ -54,6 +54,7 @@ export async function generateAgreementPdf(
   doc.setFontSize(9)
   const storeLines = [
     snapshot.store.store_name,
+    snapshot.store.invoice ? '登録番号 ' + snapshot.store.invoice : '',
     snapshot.store.address,
     snapshot.store.phone ? `TEL ${snapshot.store.phone}` : '',
     snapshot.store.license_number ? `古物商許可番号 ${snapshot.store.license_number}` : '',
@@ -64,7 +65,7 @@ export async function generateAgreementPdf(
   // 売渡人（客）
   doc.setFontSize(10)
   doc.setFont(FONT, 'bold')
-  doc.text('売渡人', left, y)
+  doc.text('お客様情報', left, y)
   doc.setFont(FONT, 'normal')
   y += 2
   autoTable(doc, {
@@ -109,7 +110,7 @@ export async function generateAgreementPdf(
   // 明細
   doc.setFontSize(10)
   doc.setFont(FONT, 'bold')
-  doc.text('売渡品目', left, y)
+  doc.text('買取商品明細', left, y)
   doc.setFont(FONT, 'normal')
   y += 2
   autoTable(doc, {
@@ -142,7 +143,7 @@ export async function generateAgreementPdf(
   ensureSpace(40)
   doc.setFontSize(10)
   doc.setFont(FONT, 'bold')
-  doc.text('誓約事項', left, y)
+  doc.text('ご確認事項', left, y)
   doc.setFont(FONT, 'normal')
   doc.setFontSize(8.5)
   y += 5
@@ -167,9 +168,9 @@ export async function generateAgreementPdf(
   // 署名
   ensureSpace(45)
   doc.setFontSize(9)
-  doc.text('上記の内容に同意し、売却を申し込むとともに、買取代金を現金で受領しました。', left, y)
+  doc.text(snapshot.payment_method === 'bank_transfer' ? '上記の内容と本人名義の指定口座への銀行振込に同意し、売却を申し込みます。' : '上記の内容に同意し、売却を申し込むとともに、買取代金を現金で受領しました。', left, y)
   y += 6
-  doc.text('売渡人 署名', left, y + 4)
+  doc.text('お客様ご署名', left, y + 4)
   doc.setDrawColor(120)
   doc.rect(left + 26, y - 2, 80, 28)
   try {
@@ -211,7 +212,10 @@ export async function generateAgreementPdf(
 }
 
 export interface ReceiptData {
-  store: Required<ReceiptHeader>
+  store: StoreHeader
+  customerName?: string
+  transfer?: boolean
+  paidOn?: string
   orderNumber: string
   intakeNumber: string
   paidAt: string
@@ -227,69 +231,66 @@ export async function generateReceiptPdf(data: ReceiptData): Promise<Buffer> {
   const width = 80
   const margin = 4
   const inner = width - margin * 2
-  // 高さはおおまかに見積もってから、最後に実寸へ切り詰めることはできないので余裕を持たせる
-  const estimated = 70 + data.items.length * 11 + 40
-  const doc = new jsPDF({ unit: 'mm', format: [width, Math.max(120, estimated)] })
+  const doc = new jsPDF({ unit: 'mm', format: [width, 120] })
   await withFont(doc)
-  let y = 8
-  const center = width / 2
-
-  doc.setFontSize(12)
-  doc.setFont(FONT, 'bold')
-  doc.text(data.store.store_name, center, y, { align: 'center' })
-  doc.setFont(FONT, 'normal')
-  doc.setFontSize(7)
-  y += 4.5
-  for (const line of [data.store.address, data.store.phone ? `TEL ${data.store.phone}` : '', data.store.license_number ? `古物商許可番号 ${data.store.license_number}` : ''].filter(Boolean)) {
-    const lines = doc.splitTextToSize(line, inner)
-    doc.text(lines, center, y, { align: 'center' })
-    y += lines.length * 3.2
+  type Row = { left: string; right?: string; size: number; height: number; center?: boolean; rule?: boolean }
+  const rows: Row[] = []
+  function text(value: string, size = 9, center = false, right?: string) {
+    doc.setFontSize(size)
+    if (right && doc.getTextWidth(value + '  ' + right) > inner) {
+      text(value, size)
+      value = ' '
+    }
+    const lines: string[] = doc.splitTextToSize(value, inner)
+    for (const left of lines) rows.push({ left, size, center, right, height: size * 0.48 + 0.4 })
   }
-  y += 3
-  doc.setFontSize(11)
-  doc.setFont(FONT, 'bold')
-  doc.text('買取明細書', center, y, { align: 'center' })
-  doc.setFont(FONT, 'normal')
-  y += 5
-  doc.setFontSize(7.5)
-  doc.text(`日時 ${formatDateTimeJst(data.paidAt)}`, margin, y)
-  y += 3.6
-  doc.text(`取引番号 ${data.orderNumber}（受付 ${data.intakeNumber}）`, margin, y)
-  y += 3.6
-  doc.text(`担当 ${data.staffName}`, margin, y)
-  y += 3
-  doc.setDrawColor(150)
-  doc.line(margin, y, width - margin, y)
-  y += 4
-
-  doc.setFontSize(8)
-  for (const i of data.items) {
-    const nameLines = doc.splitTextToSize(i.rank ? `${i.name}（${i.rank}）` : i.name, inner)
-    doc.text(nameLines, margin, y)
-    y += nameLines.length * 3.6
-    doc.text(`${i.quantity} × ${formatYen(i.unit_price)}`, margin + 2, y)
-    doc.text(formatYen(i.amount), width - margin, y, { align: 'right' })
-    y += 4.5
+  function rule() { rows.push({ left: '', size: 0, height: 3, rule: true }) }
+  text(data.store.store_name, 12, true)
+  if (data.store.address) text(data.store.address, 8, true)
+  if (data.store.phone) text('TEL ' + data.store.phone, 8, true)
+  if (data.store.license_number) text('古物商許可番号 ' + data.store.license_number, 8, true)
+  if (data.store.invoice) text('登録番号 ' + data.store.invoice, 9, true)
+  rule()
+  text('買取明細書', 13, true)
+  if (data.customerName) text(data.customerName + ' 様', 11)
+  text(data.transfer && data.paidOn ? '振込日 ' + data.paidOn.replaceAll('-', '/') : '日時 ' + formatDateTimeJst(data.paidAt))
+  text('取引番号 ' + data.orderNumber + '（受付 ' + data.intakeNumber + '）', 8)
+  if (data.staffName) text('担当 ' + data.staffName, 8)
+  rule()
+  let subtotal = 0
+  for (const item of data.items) {
+    text(item.name + (item.rank ? '（' + item.rank + '）' : ''))
+    text(item.quantity + '点 × ' + formatYen(item.unit_price), 9, false, formatYen(item.amount))
+    subtotal += item.amount
   }
-  doc.line(margin, y, width - margin, y)
-  y += 5
-  doc.setFontSize(9)
-  doc.text(`合計 ${data.count} 点`, margin, y)
-  doc.setFontSize(13)
-  doc.setFont(FONT, 'bold')
-  doc.text(formatYen(data.total), width - margin, y + 1, { align: 'right' })
-  doc.setFont(FONT, 'normal')
-  y += 8
-  doc.setFontSize(7.5)
-  doc.text('支払方法 現金', margin, y)
-  y += 3.6
-  doc.text(`本人確認 済（${data.identityLabel}）`, margin, y)
-  y += 5
-  doc.setFontSize(6.8)
-  const notes = doc.splitTextToSize(data.store.notes, inner)
-  doc.text(notes, margin, y)
-  y += notes.length * 3 + 4
-  doc.text('店頭買取はクーリングオフの対象外です。', margin, y)
+  rule()
+  if (subtotal !== data.total) text('調整額', 9, false, formatYen(data.total - subtotal))
+  text('合計 ' + data.count + '点', 12, false, formatYen(data.total))
+  text('支払方法　' + (data.transfer ? '銀行振込' : '現金'), 10)
+  text('本人確認 済（' + data.identityLabel + '）', 8)
+  rule()
+  text(data.store.notes, 8)
+  text('店頭買取はクーリングオフの対象外です。', 8)
 
+  // 長い商品名や多数の明細も収まるよう、折り返し後の行高で用紙を分割する。
+  let start = 0
+  doc.deletePage(1)
+  while (start < rows.length) {
+    let end = start, height = 10
+    while (end < rows.length && height + rows[end].height < 450) height += rows[end++].height
+    doc.addPage([width, Math.max(85, height)], 'portrait')
+    doc.setFont(FONT, 'normal')
+    doc.setLineWidth(0.06)
+    let y = 4
+    for (const row of rows.slice(start, end)) {
+      y += row.height
+      if (row.rule) { doc.line(margin, y - 1, width - margin, y - 1); continue }
+      doc.setFontSize(row.size)
+      const renderingMode = 'fillThenStroke' as const
+      doc.text(row.left, row.center ? width / 2 : margin, y - 1, { align: row.center ? 'center' : 'left', renderingMode })
+      if (row.right) doc.text(row.right, width - margin, y - 1, { align: 'right', renderingMode })
+    }
+    start = end
+  }
   return Buffer.from(doc.output('arraybuffer'))
 }
