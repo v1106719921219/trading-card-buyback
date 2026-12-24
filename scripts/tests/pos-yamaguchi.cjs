@@ -42,7 +42,8 @@ const db = { from(table) {
   return {
     select(fields, opts){ counted = opts?.count; return this },
     eq(k,v){
-      if (k.includes('.')) {
+      if(k==='pos_pricing') rows=rows.filter(r=>JSON.stringify(r[k]??null)===(v??'null'))
+      else if (k.includes('.')) {
         const [key,field] = k.split('.')
         rows = rows.map(r => ({...r, [key]:r[key].filter(a=>a[field] === v)}))
         if (key === 'order_payments') rows = rows.filter(r => r[key].length)
@@ -83,7 +84,67 @@ const deps = {
     pushStoreMessage(){throw Error('unexpected LINE notification')}},
 }
 const buy = load('src/actions/pos-buyback.ts',deps)
+{
+  const {planRankChange} = deps['@/lib/pos-buyback']
+  const ranks = [{code:'A',rate:1},{code:'B',rate:.8},{code:'C',rate:.65},{code:'D',rate:.4}]
+  const item = {condition_rank:'B',list_price:1000,unit_price:800}
+  const plan = (code,patch={}) => planRankChange({...item,...patch},ranks.find(r=>r.code===code),ranks)
+  assert.equal(plan('B').action,'unchanged')
+  assert.equal(plan('B',{unit_price:750,deduction_reason:'角'}).action,'unchanged')
+  assert.equal(plan('B',{list_price:null,unit_price:0}).action,'unchanged')
+  for (const rank of ranks) {
+    const initial=plan(rank.code,{condition_rank:null,unit_price:1000})
+    assert.equal(initial.action,'save')
+    assert.equal(initial.price,1000*rank.rate)
+  }
+  assert.equal(plan('C').price,650)
+  assert.equal(plan('A',{list_price:null,unit_price:350}).price,350)
+  assert.equal(plan('A',{condition_rank:null,list_price:null,unit_price:0}).action,'error')
+  assert.equal(plan('D',{unit_price:850}).price,450)
+  const adjusted={base:1200,mode:'percent',adjustment:-10}
+  const calc=deps['@/lib/pos-buyback'].calculatePricing
+  assert.equal(calc(adjusted,.8).price,864)
+  assert.equal(calc({...adjusted,adjustment:10},.8).price,1056)
+  assert.equal(calc({...adjusted,mode:'yen',adjustment:-100},.8).price,860)
+  assert.equal(calc({...adjusted,mode:'yen',adjustment:100},.8).price,1060)
+  assert.equal(calc({...adjusted,base:999},.8).price,719)
+  assert.equal(calc({...adjusted,adjustment:-110},.8).valid,false)
+  assert.equal(calc({...adjusted,mode:'yen',adjustment:-961},.8).valid,false)
+  assert.equal(plan('C',{pos_pricing:adjusted,unit_price:864}).price,702)
+  console.log('PASS no-op repeated grade, automatic rates, individual price and required reason')
+}
 const line = load('src/actions/pos-line-checkin.ts',deps)
+async function pricingTest(){
+  tables.orders=[{id,tenant_id:tenant.id,status:'申込',channel:'store'}]
+  tables.order_items=[]
+  tables.condition_ranks=['A','B'].map((code,i)=>({tenant_id:tenant.id,code,rate:i?0.8:1}))
+  const input={product_id:id,product_name:'カード',quantity:3,list_price:900,intake_price:1200,unit_price:900,
+    condition_rank:null,price_band_id:null,deduction_reason:null}
+  assert.ok((await buy.addAppraisalItem(id,{...input,intake_price:650})).error)
+  assert.ok((await buy.addAppraisalItem(id,input)).itemId)
+  const row=tables.order_items[0]
+  assert.equal(row.list_price,1000)
+  assert.equal(row.unit_price,1200)
+  const edit=(unit_price,condition_rank,pricing,deduction_reason=null,from=row.pos_pricing)=>buy.updateAppraisalItem(id,id,{
+    quantity:3,unit_price,condition_rank,pricing,deduction_reason,
+    expected:{quantity:3,condition_rank:row.condition_rank,unit_price:row.unit_price,pricing:from,reason:row.deduction_reason}
+  })
+  const base={base:1100,mode:'yen',adjustment:0}
+  assert.ok(!(await edit(1100,null,base)).error)
+  assert.ok((await edit(890,'B',base)).error)
+  assert.ok(!(await edit(880,'B',base)).error)
+  const discount={...base,mode:'percent',adjustment:-10}
+  assert.ok((await edit(792,'B',discount)).error)
+  assert.ok(!(await edit(792,'B',discount,'対象外特典')).error)
+  assert.ok((await edit(990,'A',discount,'対象外特典',base)).error)
+  assert.ok(!(await edit(990,'A',discount,'対象外特典')).error)
+  assert.ok(!(await edit(1200,'A',{...base,adjustment:100})).error)
+  assert.equal(row.list_price,1000)
+  assert.equal(row.pos_pricing.base,1100)
+  assert.equal(row.unit_price,1200)
+  assert.equal((await buy.confirmAppraisal(id)).total,3600)
+  console.log('PASS intake override, rank, percent, fixed yen, stale edit, invalid price, final total')
+}
 async function grading(){
   tables.orders=[{id,tenant_id:tenant.id,status:'申込',channel:'store'}]
   tables.order_items=[]
@@ -188,6 +249,7 @@ async function ticketChecks(){
 }
 async function run(){
   await ticketChecks()
+  await pricingTest()
   await grading()
   const base = { tenant_id:tenant.id, channel:'store', line_user_id:'owner', line_push_user_id:'notify', created_at:new Date().toISOString() }
   tables.orders = [{...base, id, status:'検品完了', updated_at:'v1', inspected_total_amount:13500, paid_amount:0, high_value_approval_status:null}]

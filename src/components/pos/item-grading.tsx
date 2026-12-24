@@ -8,10 +8,9 @@ import { updateAppraisalItem } from '@/actions/pos-buyback'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { Button } from '@/components/ui/button'
 import { PriceChange, UnitPriceDialog } from '@/components/pos/unit-price'
-import { applyConditionRate, appraisalReference, formatYen, needsItemRank, sumAppraisal } from '@/lib/pos-buyback'
-import type { ConditionRank, Order, OrderItem } from '@/types/database'
+import { calculatePricing, missingBase, pricingFor, formatYen, needsItemRank, planRankChange, sumAppraisal } from '@/lib/pos-buyback'
+import type { ConditionRank, Order, OrderItem, PosPricing } from '@/types/database'
 
-type Adjustment = { item: OrderItem; code: string | null }
 
 export function ItemGrading({ initialId, order, items: savedItems, ranks, customerLabel, confirming, onBack, onConfirm }: {
   initialId: string
@@ -31,17 +30,17 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
   }, [initialId])
   const [saving, startSave] = useTransition()
   // 選択と合計を即時表示。サーバーが返した明細を基準に、保存中の行だけ重ねる。
-  const [items, preview] = useOptimistic(savedItems, (rows, change: Pick<OrderItem, 'id' | 'condition_rank' | 'unit_price' | 'deduction_reason'>) =>
+  const [items, preview] = useOptimistic(savedItems, (rows, change: Pick<OrderItem, 'id' | 'condition_rank' | 'unit_price' | 'deduction_reason' | 'pos_pricing'>) =>
     rows.map(row => row.id === change.id ? { ...row, ...change } : row)
   )
-  const [draft, setDraft] = useState<Adjustment | null>(null)
+  const [draft, setDraft] = useState<OrderItem | null>(null)
   const busy = saving || confirming
   const originals = new Map(savedItems.map(row => [row.id, row]))
   const singles = items.filter(i => !i.price_band_id)
   const bulk = items.filter(i => i.price_band_id)
   const missing = singles.filter(needsItemRank)
   const { count, total } = sumAppraisal(items)
-  function save(item: OrderItem, code: string | null, price: number, reason: string | null) {
+  function save(item: OrderItem, code: string | null, price: number, reason: string | null | undefined, pricing: PosPricing) {
     if (confirming) return
     const original = originals.get(item.id)
     if (!original || original.quantity !== item.quantity || original.unit_price !== item.unit_price ||
@@ -52,11 +51,11 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
     }
     setDraft(null)
     startSave(async () => {
-      preview({ id: item.id, condition_rank: code, unit_price: price, deduction_reason: reason })
+      preview({ id: item.id, condition_rank: code, unit_price: price, deduction_reason: reason ?? null, pos_pricing: pricing })
       try {
         const result = await updateAppraisalItem(order.id, item.id, {
-          quantity: item.quantity, condition_rank: code, unit_price: price, deduction_reason: reason,
-          expected: { quantity: item.quantity, unit_price: item.unit_price, condition_rank: item.condition_rank ?? null },
+          quantity: item.quantity, condition_rank: code, unit_price: price, deduction_reason: reason ?? null, pricing,
+          expected: { pricing: item.pos_pricing ?? null, reason: item.deduction_reason ?? null, quantity: item.quantity, unit_price: item.unit_price, condition_rank: item.condition_rank ?? null },
         })
         if (result.error) {
           toast.error(item.product_name + '　' + result.error)
@@ -71,14 +70,10 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
   }
 
   function choose(item: OrderItem, rank: ConditionRank) {
-    const previous = ranks.find(r => r.code === item.condition_rank)
-    const manual = item.list_price == null || item.unit_price !== applyConditionRate(item.list_price, previous?.rate)
-    if (rank.rate === null || manual || item.deduction_reason || item.condition_rank === rank.code) {
-      // 個別単価と手入力の理由を、ランク変更だけで消さない。
-      setDraft({ item, code: rank.code })
-      return
-    }
-    save(item, rank.code, applyConditionRate(item.list_price!, rank.rate), null)
+    const plan = planRankChange(item, rank, ranks)
+    if (plan.action === 'unchanged') return
+    if (plan.action === 'error') return toast.error(plan.message)
+    save(item, rank.code, plan.price, item.deduction_reason, plan.pricing)
   }
 
   return (
@@ -94,40 +89,44 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
             {saving && '保存中…　'}設定済み {singles.length - missing.length} / {singles.length} 行
           </span>
         </div>
-        <p className="text-xs text-muted-foreground">選んだランクは商品ごとに保存されます。同じ行の全枚数に適用されます。「単価変更」で金額や理由を調整できます。</p>
+        <p className="text-xs text-muted-foreground">選んだランクは商品ごとに保存されます。同じ行の全枚数に適用されます。受付単価にランクの率を掛け、その後に「状態以外の調整」を適用します。</p>
         {!ranks.length && <p role="alert" className="text-destructive">状態ランクを読み込めません。「設定」で有効なランクをご確認ください。</p>}
         {singles.map((item, index) => {
           const pending = originals.get(item.id) !== item
           const ungraded = needsItemRank(item)
+          const pricing = pricingFor(item, ranks)
           return (
             <section key={item.id} id={'grade-' + item.id} className={'scroll-mt-20 rounded-2xl border p-4 ' + (item.id === initialId ? 'ring-2 ring-primary ' : '') + (ungraded ? 'border-amber-300 bg-amber-50/40' : 'bg-card')}>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <h3 className="break-words font-semibold">{index + 1}. {item.product_name}　<span className="whitespace-nowrap text-primary">{item.quantity} 枚</span></h3>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {item.list_price == null ? '自由入力' : '価格表 ' + formatYen(item.list_price)}
+                    {missingBase(item) ? '商品・枚数に戻って受付単価を入力してください' : '受付単価 ' + formatYen(pricing.base)}
                     {item.deduction_reason && ' ・ ' + item.deduction_reason}
                   </p>
                 </div>
                 {!ungraded && <Button type="button" className="h-11" variant="outline" disabled={pending || confirming}
-                  onClick={() => setDraft({ item, code: item.condition_rank ?? null })}>単価変更</Button>}
+                  onClick={() => setDraft(item)}>状態以外の調整</Button>}
                 {ungraded ? <span className="rounded-md bg-amber-100 px-3 py-1 text-sm text-amber-900">未設定</span> :
                   <div className="text-right tabular-nums">
                     <div className="text-xs">{item.condition_rank}　{formatYen(item.unit_price)} × {item.quantity}</div>
                     <strong className="text-lg">{formatYen(item.quantity * item.unit_price)}</strong>
                   </div>}
               </div>
-              <PriceChange reference={appraisalReference(item, ranks)} price={item.unit_price} />
+              <PriceChange item={item} ranks={ranks} />
               <div role="group" aria-label={item.product_name + 'の状態ランク'} className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {ranks.map(rank => {
                   const active = item.condition_rank === rank.code
+                  const next = calculatePricing(pricing, rank.rate)
                   return (
                     <button type="button" key={rank.code} aria-pressed={active} title={rank.description ?? rank.label}
-                      disabled={confirming || pending} onClick={() => choose(item, rank)}
+                      disabled={confirming || pending || missingBase(item)} onClick={() => choose(item, rank)}
                       className={'touch-manipulation rounded-xl border px-2 py-2 text-sm ' + (active ? 'border-primary bg-primary text-primary-foreground' : 'bg-background hover:border-primary')}>
                       <span className="block">{active && <Check className="mr-1 inline h-4 w-4" />}<b>{rank.code}</b> {rank.label}</span>
-                      <span className="text-xs tabular-nums">{rank.rate == null || item.list_price == null ? '単価を入力' :
-                        Math.round(rank.rate * 100) + '% ・ ' + formatYen(applyConditionRate(item.list_price, rank.rate))}</span>
+                      <span className="text-xs tabular-nums">
+                        {missingBase(item) ? '単価未定' : !next.valid ? '調整を見直す' :
+                          (rank.rate == null ? '個別' : Math.round(rank.rate * 100) + '%') + ' ・ ' + formatYen(next.price)}
+                      </span>
                     </button>
                   )
                 })}
@@ -140,9 +139,9 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
           {bulk.map(item => (
             <div key={item.id} className="flex flex-wrap items-center gap-2">
               <span>{item.product_name}　{formatYen(item.unit_price)} × {item.quantity} 枚　{formatYen(item.quantity * item.unit_price)}</span>
-              <PriceChange reference={appraisalReference(item, ranks)} price={item.unit_price} />
+              <PriceChange item={item} ranks={ranks} />
               <Button type="button" className="ml-auto h-11" variant="outline" disabled={confirming || originals.get(item.id) !== item}
-                onClick={() => setDraft({ item, code: null })}>単価変更</Button>
+                onClick={() => setDraft(item)}>状態以外の調整</Button>
             </div>
           ))}
         </section>}
@@ -157,8 +156,8 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
           </Button>
         ) : <Button type="button" className="h-12 px-6 text-base" disabled={busy || !items.length} onClick={onConfirm}>査定結果を提示<ArrowRight /></Button>}
       </div>
-      {draft && <UnitPriceDialog item={draft.item} code={draft.code} ranks={ranks} busy={busy}
-        onClose={() => setDraft(null)} onSave={(price, reason) => save(draft.item, draft.code, price, reason)} />}
+      {draft && <UnitPriceDialog item={draft} extra ranks={ranks} busy={busy}
+        onClose={() => setDraft(null)} onSave={(price, reason, pricing) => save(draft, draft.condition_rank ?? null, price, reason, pricing)} />}
     </div>
   )
 }

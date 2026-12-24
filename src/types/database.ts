@@ -191,7 +191,15 @@ export interface Order {
   office?: Office
 }
 
+export interface PosPricing {
+  base: number
+  mode: 'yen' | 'percent'
+  adjustment: number
+}
+
 export interface OrderItem {
+  /** 受付時の基準単価と、状態を反映した後に適用する1枚あたりの増減。 */
+  pos_pricing?: PosPricing | null
   psa_cert_numbers?: string[]
   inspection_cost_bands?: import('@/lib/inspection-costs').InspectionCostBand[]
   products?: { subcategories?: { name: string } | null } | null

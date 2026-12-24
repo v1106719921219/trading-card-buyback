@@ -3,7 +3,7 @@
 import { Button } from '@/components/ui/button'
 import { ArrowRight, X } from 'lucide-react'
 import { PriceChange } from '@/components/pos/unit-price'
-import { appraisalReference, formatYen, needsItemRank, sumAppraisal } from '@/lib/pos-buyback'
+import { pricingFor, missingBase, formatYen, needsItemRank, sumAppraisal } from '@/lib/pos-buyback'
 import type { ConditionRank, OrderItem } from '@/types/database'
 
 /**
@@ -33,7 +33,7 @@ export function SummaryPane({
   busy?: boolean
   collecting?: boolean
   ranks?: ConditionRank[]
-  onEditPrice?: (item: OrderItem) => void
+  onEditPrice?: (item: OrderItem, extra?: boolean) => void
   onGrade?: (id?: string) => void
 }) {
   const { count, total } = sumAppraisal(items)
@@ -57,14 +57,14 @@ export function SummaryPane({
               <tr>
                 <th className="px-3 py-2 text-left font-normal">商品</th>
                 <th className="px-2 py-2 text-right font-normal">数</th>
-                <th className="px-2 py-2 text-right font-normal">単価</th>
+                <th className="px-2 py-2 text-right font-normal">{onEditPrice ? '受付単価' : '単価'}</th>
                 <th className="px-3 py-2 text-right font-normal">金額</th>
                 {onRemove ? <th className="w-8" /> : null}
               </tr>
             </thead>
             <tbody>
               {items.map((i) => {
-                const deducted = i.list_price != null && i.unit_price < i.list_price
+                const deducted = !ranks && i.list_price != null && i.unit_price < i.list_price
                 return (
                   <tr
                     key={i.id}
@@ -85,7 +85,9 @@ export function SummaryPane({
                           </button>
                         ) : i.condition_rank ? <span className="rounded bg-muted px-1.5">{i.condition_rank}</span> : null}
                         {i.price_band_id ? <span className="rounded bg-muted px-1.5">まとめ</span> : null}
-                        {ranks && <PriceChange reference={appraisalReference(i, ranks)} price={i.unit_price} />}
+                        {i.price_band_id && onEditPrice && <button type="button" className="rounded-lg border px-2 py-2 text-primary"
+                          disabled={busy} onClick={() => onEditPrice(i, true)}>状態以外の調整</button>}
+                        {ranks && <PriceChange item={i} ranks={ranks} />}
                         {deducted ? <span>価格表 {formatYen(i.list_price!)}</span> : null}
                         {i.deduction_reason ? <span>／ {i.deduction_reason}</span> : null}
                       </div>
@@ -104,10 +106,12 @@ export function SummaryPane({
                       )}
                     </td>
                     <td className="px-2 py-2 text-right tabular-nums">
-                      {onEditPrice && !needsItemRank(i) ? (
+                      {onEditPrice && ranks ? (
                         <button type="button" disabled={busy} className="min-h-11 rounded-lg border px-1.5 text-primary"
-                          onClick={() => onEditPrice(i)}>
-                          {formatYen(i.unit_price)}<span className="block whitespace-nowrap text-xs">単価変更</span>
+                          id={'intake-price-' + i.id} onClick={() => onEditPrice(i)}>
+
+                          {missingBase(i) ? '未入力' : formatYen(pricingFor(i, ranks).base)}
+                          <span className="block whitespace-nowrap text-xs">単価変更</span>
                         </button>
                       ) : onUpdateItem && (!collecting || i.price_band_id) ? (
                         <NumberCell
@@ -120,7 +124,10 @@ export function SummaryPane({
                         formatYen(i.unit_price)
                       )}
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums font-medium">{formatYen(i.unit_price * i.quantity)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums font-medium">
+                      {onEditPrice && i.condition_rank && <span className="block whitespace-nowrap text-xs text-muted-foreground">{formatYen(i.unit_price)} × {i.quantity}</span>}
+                      {formatYen(i.unit_price * i.quantity)}
+                    </td>
                     {onRemove ? (
                       <td className="py-2 pr-2">
                         <button

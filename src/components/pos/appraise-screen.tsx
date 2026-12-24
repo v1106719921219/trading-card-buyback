@@ -21,9 +21,9 @@ import {
   updateAppraisalItem,
   type StoreProductHit,
 } from '@/actions/pos-buyback'
-import { applyConditionRate, formatYen, intakeNumberFromOrderNumber } from '@/lib/pos-buyback'
+import { applyConditionRate, formatYen, missingBase, intakeNumberFromOrderNumber } from '@/lib/pos-buyback'
 import { splitProductCode } from '@/lib/product-display'
-import type { ConditionRank, Order, OrderItem, PriceBand } from '@/types/database'
+import type { ConditionRank, Order, OrderItem, PriceBand, PosPricing } from '@/types/database'
 
 type Mode = 'search' | 'bulk' | 'free'
 
@@ -53,9 +53,17 @@ export function AppraiseScreen({
 
   const [mode, setMode] = useState<Mode>('search')
   const [priceItem, setPriceItem] = useState<OrderItem | null>(null)
+  const [editingExtra, setEditingExtra] = useState(false)
   const [grading, setGrading] = useState<string | null>(null)
   function openGrading(id = '') {
-    if (!pending) setGrading(id)
+    if (pending) return
+    const missing = items.find(missingBase)
+    if (missing) {
+      document.getElementById('intake-price-' + missing.id)?.scrollIntoView({ block: 'center' })
+      toast.error('「' + missing.product_name + '」の受付単価を入力してください')
+      return
+    }
+    setGrading(id)
   }
   const [rankCode, setRankCode] = useState<string | null>(perItem ? null : ranks[0]?.code ?? null)
   const [quantities, setQuantities] = useState<Record<string, string>>({})
@@ -161,6 +169,7 @@ export function AppraiseScreen({
   function submitDraft() {
     if (!draft) return
     const quantity = Number(draft.quantity)
+    if (perItem && !/^[0-9]+$/.test(draft.unitPrice)) return toast.error('受付単価を入力してください')
     const unitPrice = Number(draft.unitPrice)
     if (!Number.isInteger(quantity) || quantity < 1) return toast.error('数量は 1 以上で入力してください')
     if (!Number.isInteger(unitPrice) || unitPrice < 0) return toast.error('単価は 0 円以上の整数で入力してください')
@@ -174,6 +183,7 @@ export function AppraiseScreen({
         product_name: draft.name,
         list_price: draft.listPrice,
         unit_price: unitPrice,
+        intake_price: perItem ? unitPrice : undefined,
         quantity,
         condition_rank: rankCode,
         price_band_id: null,
@@ -276,7 +286,7 @@ export function AppraiseScreen({
     })
   }
   // 査定明細の表の中で数量・単価を直接直す（2026-12-03 追加: 毎回「明細を直す」を開かなくても済むように）
-  function updateItemInline(id: string, patch: { quantity?: number; unit_price?: number; deduction_reason?: string | null }, snapshot?: OrderItem) {
+  function updateItemInline(id: string, patch: { quantity?: number; unit_price?: number; deduction_reason?: string | null; pricing?: PosPricing }, snapshot?: OrderItem) {
     const it = snapshot ?? items.find((i) => i.id === id)
     if (!it) return
     startTransition(async () => {
@@ -285,7 +295,8 @@ export function AppraiseScreen({
         unit_price: patch.unit_price ?? it.unit_price,
         condition_rank: it.price_band_id ? null : it.condition_rank,
         deduction_reason: patch.deduction_reason === undefined ? it.deduction_reason ?? null : patch.deduction_reason,
-        expected: perItem ? { quantity: it.quantity, unit_price: it.unit_price, condition_rank: it.condition_rank ?? null } : undefined,
+        pricing: patch.pricing,
+        expected: perItem ? { pricing: it.pos_pricing ?? null, reason: it.deduction_reason ?? null, quantity: it.quantity, unit_price: it.unit_price, condition_rank: it.condition_rank ?? null } : undefined,
       })
       if (res.error) toast.error(res.error)
       router.refresh()
@@ -381,7 +392,7 @@ export function AppraiseScreen({
 
           <section className="min-w-0 rounded-2xl border bg-card p-4">
             <h2 className="mb-2 font-bold">{perItem ? '① 商品と枚数を登録' : '② 商品を探して明細に追加'}</h2>
-            {perItem && <p className="mb-3 text-sm text-muted-foreground">まとめて追加し、次の画面で商品ごとにランクを選びます。同じ商品で状態が違う場合は、枚数を分けて追加してください。</p>}
+            {perItem && <p className="mb-3 text-sm text-muted-foreground">追加後「単価変更」で受付単価を変更できます。次の画面でランクを選ぶと自動計算します。同じ商品で状態が違う場合は、枚数を分けて追加してください。</p>}
             <div className="mb-3 flex flex-wrap gap-2">
               <ModeButton active={mode === 'search'} onClick={() => setMode('search')} icon={<Search className="h-4 w-4" />} label="価格表から探す" />
               <ModeButton active={mode === 'bulk'} onClick={() => setMode('bulk')} icon={<Layers className="h-4 w-4" />} label="まとめ買取" />
@@ -538,7 +549,7 @@ export function AppraiseScreen({
                     <div className="mt-1 flex h-11 items-center tabular-nums">{draft.listPrice !== null ? formatYen(draft.listPrice) : '—（自由入力）'}</div>
                   </div>
                   <label className="text-sm">
-                    <span className="text-muted-foreground">{perItem ? '仮単価（後で入力可）' : '買取単価'}</span>
+                    <span className="text-muted-foreground">{perItem ? '受付単価（ランク適用前）' : '買取単価'}</span>
                     <Input type="text" pattern="[0-9]*" value={draft.unitPrice} onChange={(e) => setDraft({ ...draft, unitPrice: e.target.value })} inputMode="numeric" className="mt-1 h-11" />
                   </label>
                   <label className="text-sm">
@@ -615,9 +626,9 @@ export function AppraiseScreen({
 
         <div className="min-h-[320px] lg:sticky lg:top-14 lg:h-[calc(100vh-7.5rem)]">
           {priceItem && perItem && !locked && (
-            <UnitPriceDialog item={priceItem} code={priceItem.condition_rank ?? null} ranks={ranks} busy={pending}
-              onClose={() => setPriceItem(null)} onSave={(unit_price, deduction_reason) => {
-                updateItemInline(priceItem.id, { unit_price, deduction_reason }, priceItem)
+            <UnitPriceDialog item={priceItem} extra={editingExtra} ranks={ranks} busy={pending}
+              onClose={() => setPriceItem(null)} onSave={(unit_price, deduction_reason, pricing) => {
+                updateItemInline(priceItem.id, { unit_price, deduction_reason, pricing }, priceItem)
                 setPriceItem(null)
               }} />
           )}
@@ -626,7 +637,10 @@ export function AppraiseScreen({
             customerLabel={customerLabel}
             onRemove={locked ? undefined : remove}
             ranks={perItem ? ranks : undefined}
-            onEditPrice={perItem && !locked ? setPriceItem : undefined}
+            onEditPrice={perItem && !locked ? (row, extra = false) => {
+              setEditingExtra(extra)
+              setPriceItem(row)
+            } : undefined}
             collecting={perItem && !locked}
             onGrade={needsGradingStep ? openGrading : undefined}
             onSelect={locked || perItem ? undefined : openEdit}
