@@ -6,6 +6,8 @@
  * 受付票はテキスト、買取明細書は日本語の画像として組み立て、ブラウザから送信する。
  */
 
+import { tenantOrigin } from '@/lib/tenant-slug'
+
 export type PrintCommand =
   | { type: 'align'; value: 'left' | 'center' | 'right' }
   | { type: 'size'; width: number; height: number }
@@ -213,7 +215,7 @@ function buildStoreCopy(ticket: WaitingTicketPair): PrintCommand[] {
     { type: 'align', value: 'center' },
     { type: 'text', value: ticket.orderId ? '受付を開く（スタッフ専用）\n' : 'テスト：買取受付を開く\n' },
     { type: 'feed' },
-    { type: 'qr', value: 'https://yamaguchi-cardshop.kaitorisquare.com/pos/buy' + (ticket.orderId ? '/' + ticket.orderId : '') },
+    { type: 'qr', value: tenantOrigin('yamaguchi-cardshop') + '/pos/buy' + (ticket.orderId ? '/' + ticket.orderId : '') },
     { type: 'feed' },
     ...(barcode ? [
       { type: 'text', value: 'スキャナーで査定開始\n' },

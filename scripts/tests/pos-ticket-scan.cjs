@@ -3,11 +3,21 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 function load(path, deps = {}) {
   const m = { exports: {} }
   const js = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k] })
+  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k], process: { env: { NODE_ENV: 'production' } } })
   return m.exports
 }
-const { scannedTicket } = load('src/lib/pos-ticket-scan.ts')
-const { buildWaitingPrintJob, commandsToEposBody } = load('src/lib/pos-print.ts')
+const slugLib = load('src/lib/tenant-slug.ts')
+const slugDeps = { '@/lib/tenant-slug': slugLib }
+const { scannedTicket } = load('src/lib/pos-ticket-scan.ts', slugDeps)
+const { buildWaitingPrintJob, commandsToEposBody } = load('src/lib/pos-print.ts', slugDeps)
+// 店舗専用のドメイン: 開かれたら店舗として扱う。発行する URL は、開けるのを確認するまで従来のまま
+assert.equal(slugLib.resolveTenantSlug('pos.torecalobby.com'), 'yamaguchi-cardshop')
+assert.equal(slugLib.resolveTenantSlug('POS.torecalobby.com:443'), 'yamaguchi-cardshop')
+assert.equal(slugLib.resolveTenantSlug('yamaguchi-cardshop.kaitorisquare.com'), 'yamaguchi-cardshop')
+for (const h of ['torecalobby.com', 'x.pos.torecalobby.com', 'pos.torecalobby.com.example.com', 'constructor', 'kaitorisquare.com', ''])
+  assert.equal(slugLib.resolveTenantSlug(h), 'quadra', h)
+assert.equal(slugLib.tenantOrigin('yamaguchi-cardshop'), 'https://yamaguchi-cardshop.kaitorisquare.com')
+assert.equal(slugLib.tenantOrigin('chiba'), 'https://chiba.kaitorisquare.com')
 const id = '144320dc-bde5-4436-a0c4-83973fa77101'
 const ticket = {orderId:id, orderNumber:'ST-20261224-003', storeName:'山口', intakeNumber:'003', customerName:'テスト', createdAt:'2026-12-24T01:00:00Z'}
 const store=buildWaitingPrintJob(ticket,'store')
@@ -19,6 +29,9 @@ assert.equal(buildWaitingPrintJob(ticket,'customer').some(c=>['qr','barcode'].in
 assert.equal(scannedTicket(barcode+'\r'),ticket.orderNumber)
 assert.equal(scannedTicket('ｙ２０２６１２２４００３'),ticket.orderNumber)
 assert.equal(scannedTicket(qr+'\t'),id)
+assert.equal(scannedTicket('https://pos.torecalobby.com/pos/buy/'+id),id)
+assert.equal(scannedTicket('https://pos.torecalobby.com/pos/buy'),'test')
+assert.equal(scannedTicket('https://pos.torecalobby.com.example.com/pos/buy/'+id),null)
 assert.equal(scannedTicket(qr.toUpperCase().replace(':','+')),id)
 for(const x of ['003','1234567890123',id,qr+'?more',qr+'a',qr.replace('yamaguchi','other'),qr.replace('https','http'),qr.replace('/buy/','/sell/')]) assert.equal(scannedTicket(x),null)
 const test=buildWaitingPrintJob({...ticket,orderId:undefined,intakeNumber:'000'},'store')
