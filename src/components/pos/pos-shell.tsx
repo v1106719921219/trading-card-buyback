@@ -45,7 +45,6 @@ const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/status', label: '状況', icon: Home, figures: true },
   { href: '/pos/standby', label: '待機', icon: LayoutGrid },
   { href: '/pos/buy', label: '買取', icon: ClipboardList },
-  { href: '/pos/transfers', label: '振込', icon: Landmark },
   { href: '/pos/sell', label: '販売', icon: ShoppingCart },
   { href: '/pos/stock', label: '在庫', icon: Package },
   { href: '/pos/prices', label: '価格表', icon: Tags },
@@ -56,6 +55,7 @@ const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/analytics', label: '分析', icon: BarChart3, figures: true },
   { href: '/pos/ledger', label: '台帳', icon: BookOpen },
   { href: '/pos/staff', label: 'スタッフ', icon: Users, adminOnly: true },
+  { href: '/pos/transfers', label: '振込', icon: Landmark },
   { href: '/pos/settings', label: '設定', icon: Settings },
 ]
 

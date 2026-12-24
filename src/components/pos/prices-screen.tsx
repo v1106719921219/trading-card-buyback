@@ -15,6 +15,7 @@ import type { CatalogProduct } from '@/lib/pos-catalog'
 interface Filter {
   q: string
   categoryId: string
+  sub: string
   adjustedOnly: boolean
   page: number
 }
@@ -23,6 +24,7 @@ function hrefFor(filter: Filter): string {
   const p = new URLSearchParams()
   if (filter.q) p.set('q', filter.q)
   if (filter.categoryId) p.set('cat', filter.categoryId)
+  if (filter.sub) p.set('sub', filter.sub)
   if (filter.adjustedOnly) p.set('adj', '1')
   if (filter.page > 1) p.set('page', String(filter.page))
   const s = p.toString()
@@ -39,6 +41,8 @@ export function PricesScreen({
   hasMore,
   loadError,
   categories,
+  groups,
+  groupError,
   sourceName,
   pricing,
   filter,
@@ -49,6 +53,8 @@ export function PricesScreen({
   hasMore: boolean
   loadError: string | null
   categories: { id: string; name: string }[]
+  groups: { name: string; ids: string[] }[] | null
+  groupError: string | null
   sourceName: string | null
   pricing: StorePricing
   filter: Filter
@@ -58,8 +64,12 @@ export function PricesScreen({
   const router = useRouter()
   const [query, setQuery] = useState(filter.q)
 
+  const categoriesById = new Map(categories.map(c => [c.id, c.name]))
+  const typesById = new Map(groups?.flatMap(g => g.ids.map(id => [id, g.name] as const)))
+  const [loading, navigate] = useTransition()
+
   function go(next: Partial<Filter>) {
-    router.push(hrefFor({ ...filter, q: query.normalize('NFKC').trim(), page: 1, ...next }))
+    navigate(() => router.push(hrefFor({ ...filter, q: query.normalize('NFKC').trim(), page: 1, ...next }), { scroll: false }))
   }
 
   return (
@@ -90,9 +100,9 @@ export function PricesScreen({
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="型番・商品名で探す" className="h-11 pl-9" />
         </div>
-        <select
+        {!groups && <select
           value={filter.categoryId}
-          onChange={(e) => go({ categoryId: e.target.value })}
+          onChange={(e) => go({ categoryId: e.target.value, sub: '' })}
           className="h-11 rounded-md border bg-background px-2 text-sm"
           aria-label="カテゴリ"
         >
@@ -102,18 +112,34 @@ export function PricesScreen({
               {c.name}
             </option>
           ))}
-        </select>
+        </select>}
         <Button type="submit" className="h-11">
           検索
         </Button>
         <Button type="button" variant={filter.adjustedOnly ? 'default' : 'outline'} className="h-11" onClick={() => go({ adjustedOnly: !filter.adjustedOnly })}>
           調整済みだけ
         </Button>
+        {groups && (query || filter.q || filter.categoryId || filter.sub || filter.adjustedOnly) && (
+          <Button type="button" variant="ghost" className="h-11" onClick={() => {
+            setQuery('')
+            go({ q: '', categoryId: '', sub: '', adjustedOnly: false })
+          }}>絞り込み解除</Button>
+        )}
       </form>
+      {groups && <div className="space-y-3 rounded-xl border bg-card p-3" aria-busy={loading}>
+        <FilterButtons label="ゲーム" value={filter.categoryId} options={categories}
+          onSelect={categoryId => go({ categoryId, sub: '' })} disabled={loading} />
+        <div className="border-t" />
+        <FilterButtons label="商品種別" value={filter.sub} disabled={loading}
+          options={[...groups.map(({ name }) => ({ id: name, name })), { id: 'unassigned', name: '未分類' }]}
+          onSelect={sub => go({ sub })} />
+      </div>}
+      {loading && <p className="text-sm text-muted-foreground" role="status">価格表を更新中…</p>}
+      {groupError && <p className="text-sm text-destructive" role="alert">{groupError} <Link href="/pos/prices" className="underline">価格表に戻る</Link></p>}
 
       {loadError ? <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{loadError}</p> : null}
 
-      {products.length === 0 && !loadError ? (
+      {products.length === 0 && !loadError && !groupError ? (
         <p className="rounded-2xl border bg-card p-8 text-center text-sm text-muted-foreground">
           {filter.adjustedOnly ? '調整済みの商品はありません。' : '該当する商品がありません。'}
         </p>
@@ -131,7 +157,9 @@ export function PricesScreen({
             </thead>
             <tbody>
               {products.map((p) => (
-                <PriceRow key={`${p.id}:${p.price}:${p.adjusted}`} product={p} canEdit={canEdit} pricing={pricing} />
+                <PriceRow key={`${p.id}:${p.price}:${p.adjusted}`} product={p} canEdit={canEdit} pricing={pricing}
+                  category={groups ? categoriesById.get(p.category_id ?? '') : undefined}
+                  productType={groups ? (p.subcategory_id ? typesById.get(p.subcategory_id) ?? '種別不明' : '未分類') : undefined} />
               ))}
             </tbody>
           </table>
@@ -162,7 +190,28 @@ export function PricesScreen({
   )
 }
 
-function PriceRow({ product, canEdit, pricing }: { product: CatalogProduct; canEdit: boolean; pricing: StorePricing }) {
+function FilterButtons({ label, value, options, onSelect, disabled }: {
+  label: string
+  value: string
+  options: { id: string; name: string }[]
+  onSelect: (id: string) => void
+  disabled: boolean
+}) {
+  return <div className="flex flex-col gap-2 sm:flex-row sm:items-start" role="group" aria-label={label}>
+    <span className="shrink-0 text-sm font-semibold sm:w-16 sm:pt-2.5">{label}</span>
+    <div className="flex flex-wrap gap-1.5">
+      {[{ id: '', name: 'すべて' }, ...options].map(option => (
+        <Button key={option.id} type="button" className="h-10 px-3" aria-pressed={value === option.id}
+          variant={value === option.id ? 'default' : 'outline'} disabled={disabled}
+          onClick={() => { if (value !== option.id) onSelect(option.id) }}>{option.name}</Button>
+      ))}
+    </div>
+  </div>
+}
+
+function PriceRow({ product, canEdit, pricing, category, productType }: {
+  product: CatalogProduct; canEdit: boolean; pricing: StorePricing; category?: string; productType?: string
+}) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [value, setValue] = useState(String(product.price))
@@ -202,6 +251,9 @@ function PriceRow({ product, canEdit, pricing }: { product: CatalogProduct; canE
   return (
     <tr className="border-b last:border-b-0 align-middle">
       <td className="px-3 py-2">
+        {productType && <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {category}<span className="rounded bg-primary/10 px-1.5 py-0.5 font-semibold text-primary">{productType}</span>
+        </div>}
         <div className="font-medium leading-tight">{product.name}</div>
         <div className="text-xs text-muted-foreground">
           {code}
