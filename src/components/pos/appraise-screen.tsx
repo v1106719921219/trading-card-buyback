@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { printAppraisal } from './zero-appraisal-button'
 import { BuySteps } from '@/components/pos/buy-steps'
 import { UnitPriceDialog } from '@/components/pos/unit-price'
+import { CardScan } from '@/components/pos/card-scan'
 import { ItemGrading } from '@/components/pos/item-grading'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import {
@@ -408,6 +409,7 @@ export function AppraiseScreen({
 
           <section className="min-w-0 rounded-2xl border bg-card p-4">
             <h2 className="mb-2 font-bold">{perItem ? '① 商品と枚数を登録' : '② 商品を探して明細に追加'}</h2>
+            {perItem && !locked && <CardScan key={order.id} orderId={order.id} number={intakeNumberFromOrderNumber(order.order_number)} disabled={pending}/>}
             {perItem && <p className="mb-3 text-sm text-muted-foreground">追加後「単価変更」で受付単価を変更できます。次の画面でランクを選ぶと自動計算します。同じ商品で状態が違う場合は、枚数を分けて追加してください。</p>}
             <div className="mb-3 flex flex-wrap gap-2">
               <ModeButton active={mode === 'search'} onClick={() => setMode('search')} icon={<Search className="h-4 w-4" />} label="価格表から探す" />
