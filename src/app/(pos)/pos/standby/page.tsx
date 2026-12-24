@@ -1,4 +1,6 @@
 import Link from 'next/link'
+import { getTenant } from '@/lib/tenant'
+import { TicketScanner } from '@/components/pos/ticket-scanner'
 import { ClipboardList, ShoppingCart } from 'lucide-react'
 import { listOpenIntakes } from '@/actions/pos-buyback'
 
@@ -10,10 +12,11 @@ export const dynamic = 'force-dynamic'
  * 買取は段階 1、販売は段階 2 で使えるようになった。
  */
 export default async function PosStandbyPage() {
-  const open = await listOpenIntakes()
+  const [open, tenant] = await Promise.all([listOpenIntakes(), getTenant()])
   const openCount = open.intakes?.length ?? 0
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-8 p-6">
+      {tenant?.slug === 'yamaguchi-cardshop' && <TicketScanner />}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 w-full max-w-3xl">
         <WaitingButton
           href="/pos/buy"

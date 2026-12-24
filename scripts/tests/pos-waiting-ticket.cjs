@@ -37,10 +37,12 @@ const actions = load('src/actions/pos-waiting-ticket.ts', {
 })
 ;(async()=>{
   assert.deepEqual(Array.from((await actions.pendingWaitingTickets()).ids),[id])
-  const issue = (manual=false)=>actions.reserveWaitingTicket(id,manual)
+  assert.ok((await actions.reserveWaitingTicket(id,false)).error)
+  const issue = (manual=false)=>actions.reserveWaitingTicket(id,manual,tenant.printer_address)
   const results = await Promise.all([issue(),issue(),issue()])
   assert.equal(results.filter(r=>r.ticket).length,1)
   assert.equal(results[0].ticket.intakeNumber,'012')
+  assert.equal(results[0].ticket.orderNumber,'ST-20261224-012')
   assert.equal(results[0].ticket.customerName,'買取 花子')
   assert.equal(results[0].ticket.createdAt,row.created_at)
   const printer = load('src/lib/pos-print.ts', {})

@@ -1,0 +1,203 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { CheckCircle2, PenLine } from 'lucide-react'
+import { SignaturePad } from '@/components/admin/signature-pad'
+import { Button } from '@/components/ui/button'
+import { agreementText, formatYen } from '@/lib/pos-buyback'
+import { connectDisplay, connectTopic, joinInvite, linkCode } from '@/lib/pos-display-link'
+import type { DisplayBill } from '@/lib/pos-display'
+
+const key = 'lobby.customer.display.v1'
+const waiting = 'レジに接続しています'
+const setup = 'レジの「設定」で接続用QRを表示し、このiPadのカメラで読み取ってください。'
+type Connection = ReturnType<typeof connectDisplay>
+
+export function CustomerDisplay({store}:{store:string}) {
+  const [status,setStatus]=useState(waiting)
+  const [bill,setBill]=useState<DisplayBill|null>(null)
+  const [code,setCode]=useState('')
+  const [online,setOnline]=useState(false)
+  const channel=useRef<Connection|null>(null)
+  const view=useRef('')
+  useEffect(() => {
+    let closed=false, last=0, pairing=false
+    let invite:ReturnType<typeof connectTopic> | undefined
+    let repeat:ReturnType<typeof setInterval> | undefined
+    let timeout:ReturnType<typeof setTimeout> | undefined
+    const fragment=location.hash.slice(1)
+    function stopPairing() {
+      pairing=false
+      clearInterval(repeat); clearTimeout(timeout)
+      invite?.close()
+      setCode('')
+    }
+    function blank() {
+      setBill(null)
+      setOnline(false)
+      last=0
+      view.current=crypto.randomUUID()
+    }
+    function idle() {
+      if (closed || document.hidden) return
+      if (last && Date.now()-last > 12000) { blank(); setStatus('接続を確認しています。レジの画面を開いてください。') }
+      void channel.current?.send({kind:'ready', view:view.current})
+    }
+    function connect(secret:string) {
+      view.current=crypto.randomUUID()
+      channel.current=connectDisplay(secret, msg => {
+        if (closed || document.hidden) return
+        if (msg.kind==='unlink') {
+          blank(); stopPairing(); channel.current?.close()
+          localStorage.removeItem(key); setStatus(setup)
+        } else if (msg.kind==='show' && msg.view===view.current) {
+          if (pairing) {
+            localStorage.setItem(key,secret)
+            stopPairing()
+            history.replaceState(null,'',location.pathname)
+          }
+          last=Date.now()
+          setOnline(true)
+          setBill(msg.bill)
+          setStatus('いらっしゃいませ')
+        }
+      },idle)
+    }
+    async function start() {
+      try {
+        const saved=localStorage.getItem(key)
+        if (!fragment) {
+          if (saved) connect(saved)
+          else setStatus(setup)
+          return
+        }
+        const {id,secret,wrapped}=await joinInvite(fragment)
+        const {code}=await linkCode(secret)
+        if (closed) return
+        pairing=true
+        setCode(code)
+        setStatus('レジで同じ番号を確認し、接続してください。')
+        connect(secret)
+        invite=connectTopic('pair-'+id,()=>{},()=>{void invite?.send(wrapped)})
+        repeat=setInterval(()=>{void invite?.send(wrapped)},2500)
+        timeout=setTimeout(()=>{
+          stopPairing(); channel.current?.close()
+          setStatus('接続時間を過ぎました。レジで新しいQRを表示してください。')
+        },125000)
+      } catch { if (!closed) setStatus('接続できません。Safariで新しいQRを読み取り直してください。') }
+    }
+    void start()
+    function visibility() {
+      if (document.hidden) { blank(); if (!pairing) setStatus(localStorage.getItem(key) ? waiting : setup) }
+      else idle()
+    }
+    const timer=setInterval(idle,3000)
+    document.addEventListener('visibilitychange',visibility)
+    window.addEventListener('pagehide',blank)
+    window.addEventListener('pageshow',idle)
+    return () => {
+      closed=true
+      clearInterval(timer);clearInterval(repeat);clearTimeout(timeout)
+      invite?.close(); channel.current?.close()
+      document.removeEventListener('visibilitychange',visibility)
+      window.removeEventListener('pagehide',blank)
+      window.removeEventListener('pageshow',idle)
+    }
+  },[])
+  async function sign(request:string, png:string) {
+    return await channel.current?.send({kind:'signature',view:view.current,request,png})
+  }
+  return <main className="flex h-dvh flex-col overflow-hidden bg-[#f7f5f0] text-[#202925]">
+    <header className="flex shrink-0 items-center justify-between border-b border-black/10 px-[4vw] py-3">
+      <strong className="text-lg tracking-wide">{store}</strong>
+      {bill?.number ? <span className="font-semibold tabular-nums">買取受付　{bill.number}</span> :
+        <span className="flex items-center gap-2 text-sm"><span className={'size-2.5 rounded-full '+(online?'bg-emerald-600':'bg-amber-500')}/>{online?'接続中':'接続待ち'}</span>}
+    </header>
+    {!bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
+      {code && <p className="text-6xl font-bold tracking-widest">{code}</p>}
+      <p className={online?'text-4xl font-bold':'text-xl font-medium leading-relaxed'}>{status}</p>
+      {online && <p className="text-xl text-stone-600">こちらに金額が表示されます</p>}
+    </div> : bill.mode==='sign' && bill.request ?
+      <SignPanel key={bill.request} bill={bill} onSubmit={sign}/> : <BillPanel bill={bill}/>}
+  </main>
+}
+
+function Lines({bill}:{bill:DisplayBill}) {
+  return <ul className="divide-y divide-black/10">
+    {bill.lines.map((line,i)=><li key={i} className="flex items-center justify-between gap-3 py-3">
+      <div className="min-w-0 break-words font-medium">{line.name} {line.rank && <b className="rounded bg-stone-100 px-2 text-sm">{line.rank}</b>}
+        <div className="mt-1 text-sm text-stone-600">{formatYen(line.price)} × {line.qty}点</div>
+      </div>
+      <strong className="shrink-0 tabular-nums">{formatYen(line.price*line.qty)}</strong>
+    </li>)}
+  </ul>
+}
+
+function BillPanel({bill}:{bill:DisplayBill}) {
+  const sale=bill.mode==='sale'
+  const title=sale?'お会計（税込）':bill.mode==='price'?'販売価格（税込）':bill.mode==='pay'?'買取金額':'買取査定額'
+  return <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 p-[4vw] lg:grid-cols-[1fr_1fr] lg:grid-rows-1">
+    <div className="flex flex-col justify-center gap-4">
+      <h1 className="text-2xl font-bold">{title}</h1>
+      <p className="break-words text-[clamp(2rem,7vw,7rem)] font-black leading-tight tracking-tight text-[#ae3c17] tabular-nums">{formatYen(bill.total)}</p>
+      {sale && bill.tax != null && <p>うち消費税　{formatYen(bill.tax)}</p>}
+      {bill.method && <p className="text-xl">お支払方法　{bill.method==='cash'?'現金':'銀行振込'}</p>}
+      {sale && bill.tendered != null && <div className="space-y-2 border-t border-black/20 pt-4 text-xl">
+        <p className="flex justify-between">お預かり <strong>{formatYen(bill.tendered)}</strong></p>
+        {bill.tendered>=bill.total && <p className="flex justify-between text-2xl font-bold">おつり <span>{formatYen(bill.tendered-bill.total)}</span></p>}
+      </div>}
+    </div>
+    <section className="flex min-h-0 flex-col rounded-2xl border border-black/5 bg-white px-6 py-4">
+      <h2 className="border-b pb-3 text-lg font-semibold">商品明細　{bill.lines.reduce((n,l)=>n+l.qty,0)}点</h2>
+      <div className="min-h-0 overflow-auto text-lg"><Lines bill={bill}/></div>
+    </section>
+  </div>
+}
+
+function SignPanel({bill,onSubmit}:{bill:DisplayBill;onSubmit:(request:string,png:string)=>Promise<boolean|undefined>}) {
+  const [png,setPng]=useState<string|null>(null)
+  const [sending,setSending]=useState(false)
+  const [error,setError]=useState('')
+  const [details,setDetails]=useState(false)
+  const transfer=bill.method==='bank_transfer'
+  const terms=agreementText(transfer,true)
+  useEffect(()=>{
+    if (!sending || bill.received) return
+    const timer=setTimeout(()=>{ setSending(false); setError('レジへの送信を確認できません。もう一度送信してください。') },8000)
+    return ()=>clearTimeout(timer)
+  },[sending,bill.received])
+  if (bill.received) return <div className="m-auto space-y-5 text-center">
+    <CheckCircle2 className="mx-auto size-16 text-emerald-700"/>
+    <h1 className="text-3xl font-bold">署名をレジに送りました</h1>
+    <p>スタッフの確認をお待ちください。</p>
+  </div>
+  return <div className="grid min-h-0 flex-1 gap-4 p-4 md:grid-cols-2 md:grid-rows-1 max-md:overflow-auto">
+    <article className="flex min-h-0 flex-col rounded-2xl bg-white p-4 max-md:min-h-60">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h1 className="text-lg font-bold">{details?'買取商品明細':terms.title}</h1>
+        <Button variant="outline" onClick={()=>setDetails(v=>!v)}>{details?'確認事項に戻る':'明細を確認'}</Button>
+      </div>
+      <div className="overflow-auto text-sm leading-relaxed">
+        {details ? <Lines bill={bill}/> : <>
+          {bill.invoice && <p className="text-xs">登録番号 {bill.invoice}</p>}
+          <h2 className="mt-2 font-bold">ご確認事項</h2>
+          <ol className="list-decimal space-y-1 pl-5">{terms.pledges.map(t=><li key={t}>{t}</li>)}</ol>
+          <h2 className="mt-3 font-bold">個人情報の利用目的</h2>
+          <p>{terms.privacy}</p>
+        </>}
+      </div>
+    </article>
+    <section className="flex min-w-0 flex-col justify-center gap-3 rounded-2xl bg-white p-4 md:overflow-auto">
+      <p className="font-bold">買取金額 ・ {transfer?'銀行振込':'現金'}</p>
+      <strong className="text-4xl tabular-nums text-[#ae3c17]">{formatYen(bill.total)}</strong>
+      <h2 className="flex items-center gap-2 text-lg font-bold"><PenLine className="size-5"/>お客様ご署名</h2>
+      <SignaturePad compact onChange={setPng} disabled={sending}/>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <Button className="h-12 shrink-0 text-lg" disabled={!png || sending} onClick={async ()=>{
+        if (!png || !bill.request) return
+        setError(''); setSending(true)
+        if (!await onSubmit(bill.request,png)) { setSending(false);setError('送信できませんでした。接続を確認してください。') }
+      }}>{sending?'送信中…':'内容に同意して署名を送る'}</Button>
+    </section>
+  </div>
+}

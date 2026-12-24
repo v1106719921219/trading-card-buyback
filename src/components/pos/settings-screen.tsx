@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { DisplaySetup } from './display-bridge'
 import { toast } from 'sonner'
 import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -65,6 +66,7 @@ export function SettingsScreen({
         <h1 className="text-lg font-bold">設定</h1>
         {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">閲覧のみ（変更は管理者が行います）</span> : null}
       </div>
+      <DisplaySetup />
       <StoreInfoSection canEdit={canEdit} header={header} fallback={fallback} tenantFields={tenantFields} />
       <LineChannelSection canEdit={canEdit} initial={lineChannel} checkinUrl={checkinUrl} />
       <AdminLineApprovalSection canEdit={canEdit} linked={adminLineLinked} channelConfigured={!!lineChannel.line_channel_id} />
@@ -382,7 +384,7 @@ function StoreInfoSection({
             <Input value={form.printer_address} onChange={set('printer_address')} placeholder="192.168.1.50" disabled={!canEdit} className="h-11" />
             <p className="mt-1 text-xs text-muted-foreground">店の Wi-Fi 内での IP アドレス。空欄なら受付票の印刷ボタンは出ません。プリンタ本体の自己署名証明書を端末に入れる作業は別途必要です。</p>
           </Field>
-          <Field label="客向けの売価表示（段階 2 で使用）">
+          <Field label="客向けの金額表示">
             <div className="flex flex-wrap gap-2">
               {CUSTOMER_PRICE_DISPLAYS.map((d) => (
                 <Chip key={d.value} active={form.customer_price_display === d.value} disabled={!canEdit} onClick={() => setForm((f) => ({ ...f, customer_price_display: d.value }))} label={d.label} />

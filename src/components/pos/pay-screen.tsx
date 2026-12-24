@@ -1,5 +1,8 @@
 'use client'
 
+import { buyDisplay } from '@/lib/pos-display'
+import { DisplayStatus, useDisplay } from './display-bridge'
+
 import { useEffect, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -56,6 +59,8 @@ export function PayScreen({
   const [requesting, setRequesting] = useState(false)
   const { count, total } = sumAppraisal(items)
   const amount = (order.inspected_total_amount ?? total) - (order.inspection_discount ?? 0)
+  // 後日振込のため再度開いた受付は、次のお客様に見せない。
+  const display = useDisplay(transfer ? null : { ...buyDisplay(order.order_number,items,amount), mode:'pay',method:'cash' })
   // 同じ内容での再送は同じ ID を使い、二重登録を防ぐ（record_order_payment は同じ ID なら重複登録しない）
   const request = useRef<{ key: string; id: string } | null>(null)
   const highValue = approvalThreshold !== null && amount >= approvalThreshold
@@ -112,6 +117,7 @@ export function PayScreen({
             <p className="text-sm text-muted-foreground">{transfer ? '銀行振込額' : 'お渡しする現金'}（{count} 点）</p>
             <p className="mt-2 text-6xl font-bold tabular-nums">{formatYen(amount)}</p>
             <p className="mt-4 text-sm text-muted-foreground">{transfer ? 'POSでは送金されません。銀行側の履歴で二重振込がないことをご確認ください。' : '金庫から数えてお渡しください。キャッシュドロワーは使いません。'}</p>
+            {!transfer && <DisplayStatus status={display}/>}
           </section>
 
           {transfer && <section className="space-y-3 rounded-2xl border bg-card p-4">

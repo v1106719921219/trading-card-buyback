@@ -1,5 +1,8 @@
 'use client'
 
+import { buyDisplay } from '@/lib/pos-display'
+import { DisplayStatus, useDisplay } from './display-bridge'
+
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -28,6 +31,7 @@ import type { Order, OrderItem } from '@/types/database'
  * お客様に画面を向けて合計を見せる。「持ち帰る」は査定のみで終了（記録は残す）。
  */
 export function PresentScreen({ order, items }: { order: Order; items: OrderItem[] }) {
+  const display = useDisplay(buyDisplay(order.order_number,items))
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [walkOpen, setWalkOpen] = useState(false)
@@ -93,7 +97,8 @@ export function PresentScreen({ order, items }: { order: Order; items: OrderItem
           <section className="rounded-2xl border bg-card px-4 py-10 text-center">
             <p className="text-sm text-muted-foreground">買取合計（{count} 点）</p>
             <p className="mt-2 text-6xl font-bold tabular-nums">{formatYen(total)}</p>
-            <p className="mt-4 text-sm text-muted-foreground">お客様にこの画面を向けて金額を確認してもらいます</p>
+            <p className="mt-4 text-sm text-muted-foreground">{display==='online' ? 'お客様用iPadに査定額を表示しています' : 'お客様にこの画面を向けて金額を確認してもらいます'}</p>
+            <p><DisplayStatus status={display}/></p>
           </section>
           <section className="rounded-2xl border bg-card p-4 text-sm">
             <h2 className="mb-1 font-bold">この金額で進める場合</h2>
