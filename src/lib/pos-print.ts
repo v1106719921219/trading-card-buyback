@@ -102,19 +102,70 @@ export type PrintResult = { ok: true } | { ok: false; error: string }
 
 /** 受付票を実際にプリンタへ送る（ブラウザ側で呼ぶ。失敗しても受付自体は取り消さない） */
 export async function sendIntakeTicket(printerAddress: string, input: IntakeTicketInput): Promise<PrintResult> {
-  const commands = buildIntakeTicketCommands(input)
+  return sendCommands(printerAddress, buildIntakeTicketCommands(input), false)
+}
+
+async function sendCommands(printerAddress: string, commands: PrintCommand[], requireAck: boolean): Promise<PrintResult> {
   const body = buildEposRequestXml(commands)
   try {
     const res = await fetch(eposRequestUrl(printerAddress), {
       method: 'POST',
       headers: { 'Content-Type': 'text/xml; charset=utf-8', SOAPAction: '""' },
       body,
+      signal: requireAck ? AbortSignal.timeout(15_000) : undefined,
     })
     if (!res.ok) return { ok: false, error: `プリンタが応答しませんでした（${res.status}）` }
     const text = await res.text()
     if (/success="false"/.test(text)) return { ok: false, error: 'プリンタが印刷できませんでした（用紙切れ等を確認してください）' }
+    if (requireAck) {
+      const xml = new DOMParser().parseFromString(text, 'application/xml')
+      const response = xml.getElementsByTagNameNS('*', 'response')[0]
+      if (xml.querySelector('parsererror') || response?.getAttribute('success') !== 'true') {
+        return { ok: false, error: '印刷結果を確認できません。用紙とプリンタの状態をご確認ください' }
+      }
+    }
     return { ok: true }
   } catch {
     return { ok: false, error: 'プリンタに接続できませんでした。IP アドレスと Wi-Fi を確認してください' }
   }
+}
+
+/** お客様が持つ番号札。氏名・商品・注文番号はプリンタに渡さない。 */
+export type WaitingTicket = {
+  storeName: string
+  intakeNumber: string
+  createdAt: string
+  reprint?: boolean
+}
+
+export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[] {
+  const stamp = new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(ticket.createdAt))
+  const commands: PrintCommand[] = [
+    { type: 'align', value: 'center' },
+    { type: 'text', value: ticket.storeName + '\n' },
+    { type: 'text', value: '買取お待ち番号\n' },
+    { type: 'feed' },
+    { type: 'size', width: 4, height: 4 },
+    { type: 'text', value: ticket.intakeNumber + '\n' },
+    { type: 'size', width: 1, height: 1 },
+    { type: 'feed' },
+    { type: 'text', value: stamp + ' 受付\n' },
+  ]
+  if (ticket.reprint) commands.push({ type: 'text', value: '（再発行）\n' })
+  commands.push(
+    { type: 'feed' },
+    { type: 'text', value: 'この券をお持ちください。\n' },
+    { type: 'text', value: '番号をお呼びしたら\n' },
+    { type: 'text', value: '買取カウンターまでどうぞ。\n' },
+    { type: 'feed', lines: 2 },
+    { type: 'cut' },
+  )
+  return commands
+}
+
+export async function sendWaitingTicket(address: string, ticket: WaitingTicket): Promise<PrintResult> {
+  return sendCommands(address, buildWaitingTicketCommands(ticket), true)
 }
