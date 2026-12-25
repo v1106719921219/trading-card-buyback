@@ -7,8 +7,9 @@ import { toast } from 'sonner'
 import { ClipboardList, Plus, Printer, Search, Truck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { addManualInventory, addTransferInInventory, adjustInventory, allocateInventory, quoteTransferIn, setInventorySalePrice, type TransferInQuote } from '@/actions/pos-sales'
+import { addManualInventory, addTransferInInventory, adjustInventory, allocateInventory, allocateReceipt, quoteTransferIn, setInventorySalePrice, type TransferInQuote } from '@/actions/pos-sales'
 import { searchStoreProducts, type StoreProductHit } from '@/actions/pos-buyback'
+import { receiptDigits, receiptGroups, MAX_RECEIPT_BATCH, MAX_RECEIPT_LINES, type ReceiptGroup, type StockItem } from '@/lib/pos-receipt-stock'
 import { formatYen } from '@/lib/pos-buyback'
 import { INVENTORY_SOURCE_LABELS, daysSince } from '@/lib/pos-sales'
 import { storeSalePrice, type StorePricing } from '@/lib/pos-prices'
@@ -40,7 +41,7 @@ function toInt(v: string): number {
  * 価格帯: 帯ごとの枚数（理論値）を実数に合わせる。
  */
 export function StockScreen({
-  tab,
+  tab, receipt, page, more,
   q,
   items,
   bands,
@@ -51,8 +52,11 @@ export function StockScreen({
   canReview,
 }: {
   tab: StockTab
+  receipt: string
+  page: number
+  more: boolean
   q: string
-  items: InventoryItem[]
+  items: StockItem[]
   bands: PriceBand[]
   ranks: ConditionRank[]
   counts: { pending: number; store: number; storeUnpriced: number }
@@ -64,6 +68,7 @@ export function StockScreen({
   canReview: boolean
 }) {
   const router = useRouter()
+  const [ticket, setTicket] = useState(receipt)
   const [query, setQuery] = useState(q)
   const [adding, setAdding] = useState<null | 'manual' | 'transfer'>(null)
   // ラベルを印刷する在庫の選択（店頭在庫タブ）。検索し直しても残るので、いま一覧に出ているものだけを数える
@@ -83,10 +88,13 @@ export function StockScreen({
     })
   }
 
-  function go(next: { tab?: StockTab; q?: string }) {
+  function go(next: { tab?: StockTab; q?: string; page?: number }) {
     const p = new URLSearchParams()
     p.set('tab', next.tab ?? tab)
-    const nq = (next.q ?? query).trim()
+    if (next.tab) { setTicket(''); setQuery('') }
+    if (!next.tab && tab === 'pending' && ticket) p.set('receipt', next.page ? receipt : ticket)
+    if (next.page) p.set('page', String(next.page))
+    const nq = (next.q ?? (next.page ? q : query)).trim()
     if (nq) p.set('q', nq)
     router.push(`/pos/stock?${p.toString()}`)
   }
@@ -97,6 +105,7 @@ export function StockScreen({
         <h1 className="mr-auto text-lg font-bold">在庫</h1>
         {tab !== 'bands' ? (
           <>
+            {tab === 'pending' && <Input aria-label="受付番号" inputMode="numeric" value={ticket} onChange={e => setTicket(receiptDigits(e.target.value))} onKeyDown={e => e.key === 'Enter' && go({})} placeholder="受付番号" className="h-10 w-28" />}
             <Input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go({})} placeholder="商品名・型番・バーコード" className="h-10 w-56" />
             <Button type="button" variant="outline" onClick={() => go({})} className="h-10">
               <Search className="h-4 w-4" />
@@ -151,8 +160,13 @@ export function StockScreen({
         <BandList bands={bands} />
       ) : items.length === 0 ? (
         <div className="rounded-2xl border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-          {q ? '該当する在庫がありません' : tab === 'pending' ? '振分待ちの在庫はありません。買取の支払いが終わると、ここに入ります。' : '店頭在庫はありません。振分待ちから「店頭販売」に回すか、手入力で入庫してください。'}
+          {q || receipt || page > 1 ? '該当する在庫がありません' : tab === 'pending' ? '振分待ちの在庫はありません。買取の支払いが終わると、ここに入ります。' : '店頭在庫はありません。振分待ちから「店頭販売」に回すか、手入力で入庫してください。'}
         </div>
+      ) : tab === 'pending' ? (
+        receiptGroups(items).map(group => (
+          <PendingGroup key={group.key + ':' + group.rows.map(i => i.id + '/' + i.quantity).join(',')}
+            group={group} bands={bands} pricing={pricing} heldRequests={heldRequests} canReview={canReview} />
+        ))
       ) : (
         <>
         {tab === 'store' ? (
@@ -183,14 +197,19 @@ export function StockScreen({
           {/* 数量・売価が変わったら入力欄を作り直す */}
           {items.map((item) => {
             const key = `${item.id}:${item.quantity}:${item.sale_price ?? ''}`
-            return tab === 'pending' ? <PendingRow key={`${key}:${heldRequests[item.id]?.requestId ?? ''}`} item={item} bands={bands} pricing={pricing} held={heldRequests[item.id] ?? null} canReview={canReview} /> : <StoreRow key={key} item={item} picked={picked.has(item.id)} pickDisabled={pickFull && !picked.has(item.id)} onTogglePicked={() => togglePicked(item.id)} />
+            return <StoreRow key={key} item={item} picked={picked.has(item.id)} pickDisabled={pickFull && !picked.has(item.id)} onTogglePicked={() => togglePicked(item.id)} />
           })}
         </ul>
         </>
       )}
-      <p className="text-xs text-muted-foreground">
-        最大 300 件まで表示します。まとめて数え直すときは「棚卸し」を使ってください。ラベル印刷・本部からの入庫・開封入庫は、機材と運用が決まり次第ここに足します。
-      </p>
+      {tab === 'pending' && (more || page > 1) && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Button variant="outline" disabled={page <= 1} onClick={() => go({ page: page - 1 })}>前へ</Button>
+          {page}ページ目（300件ずつ表示・集計と全選択は表示分のみ）
+          <Button variant="outline" disabled={!more} onClick={() => go({ page: page + 1 })}>次へ</Button>
+        </div>
+      )}
+      {tab === 'store' && more && <p className="text-xs text-muted-foreground">新しい順に300件まで表示しています。検索で絞り込めます。</p>}
     </div>
   )
 }
@@ -215,13 +234,131 @@ function ItemHead({ item }: { item: InventoryItem }) {
   )
 }
 
-function PendingRow({ item, bands, pricing, held, canReview }: { item: InventoryItem; bands: PriceBand[]; pricing: StorePricing; held: HeldRequest | null; canReview: boolean }) {
+type Draft = { qty: string; price: string; selected: boolean }
+type GroupProps = {
+  group: ReceiptGroup
+  bands: PriceBand[]
+  pricing: StorePricing
+  heldRequests: Record<string, HeldRequest>
+  canReview: boolean
+}
+
+function PendingGroup({ group, bands, pricing, heldRequests, canReview }: GroupProps) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
-  const [qty, setQty] = useState(String(item.quantity))
-  // 売価の初期値は仕入単価に上乗せ率を掛けたもの（設定タブで変更可）。ここで直せる
-  const suggested = storeSalePrice(item.cost, pricing)
-  const [price, setPrice] = useState(suggested === null ? '' : String(suggested))
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [mode, setMode] = useState<'rate' | 'fixed'>('rate')
+  const [amount, setAmount] = useState(String(Math.round((pricing.saleMarkupRate - 1) * 10000) / 100))
+  const [progress, setProgress] = useState('')
+  const available = group.rows.filter(i => !heldRequests[i.id])
+  function draft(i: InventoryItem): Draft {
+    return drafts[i.id] ?? { selected: false, qty: String(i.quantity), price: String(storeSalePrice(i.cost, pricing) ?? '') }
+  }
+  const selected = available.filter(i => draft(i).selected)
+  function change(rows: InventoryItem[], patch: (i: InventoryItem) => Partial<Draft>) {
+    const next = { ...drafts }
+    for (const i of rows) next[i.id] = { ...draft(i), ...patch(i) }
+    setDrafts(next)
+  }
+  function applyPrice() {
+    const n = Number(amount)
+    if (!amount.trim() || !Number.isFinite(n) || n < 0 || (mode === 'rate' ? n > 400 : !Number.isInteger(n) || n > 100000000)) {
+      return toast.error(mode === 'rate' ? '上乗せ率は0〜400%で入力してください' : '売価は0〜1億円の整数で入力してください')
+    }
+    change(selected, i => ({ price: mode === 'fixed' ? String(n) : String(storeSalePrice(i.cost, { ...pricing, saleMarkupRate: 1 + n / 100 }) ?? '') }))
+  }
+  function submit(target: 'store' | 'transfer', print = false) {
+    if (!selected.length || pending) return
+    const lines = selected.map(i => ({
+      itemId: i.id, cost: i.cost, available: i.quantity,
+      quantity: toInt(draft(i).qty), salePrice: target === 'store' ? toInt(draft(i).price) : null,
+    }))
+    const bad = lines.findIndex(l => !(l.quantity >= 1 && l.quantity <= l.available) ||
+      (l.salePrice !== null && !(l.salePrice >= 0 && l.salePrice <= 100000000)))
+    if (bad >= 0) return toast.error(selected[bad].name + ' の数量・売価を確認してください')
+    if (print && lines.some(l => l.quantity > 100)) return toast.error('数量分の印刷は1明細100枚までです。「回す枚数」を分けてください')
+    const qty = lines.reduce((sum, l) => sum + l.quantity, 0)
+    const below = lines.filter(l => l.salePrice !== null && l.salePrice < l.cost).length
+    const total = lines.reduce((sum, l) => sum + l.quantity * (l.salePrice ?? 0), 0)
+    const action = target === 'transfer' ? '本部へ移動' : '店頭販売へ登録（売価計 ' + formatYen(total) + '）'
+    if (!window.confirm(group.time + ' ' + group.title + '\n' + lines.length + '件・' + qty + '点を' + action + 'します。' +
+      (below ? '\n注意：仕入単価を下回る商品が' + below + '件あります。' : '') +
+      (print ? '\n登録後に印刷画面を開きます。印刷を中止しても登録は残ります。' : '') + '\nよろしいですか？')) return
+    startTransition(async () => {
+      const ids: string[] = []
+      let failure = ''
+      try {
+        for (let offset = 0; offset < lines.length; offset += MAX_RECEIPT_BATCH) {
+          setProgress(ids.length + ' / ' + lines.length + ' 件 処理中')
+          const result = await allocateReceipt({ orderId: selected[0].source_order_id, target, lines: lines.slice(offset, offset + MAX_RECEIPT_BATCH) })
+          ids.push(...result.ids)
+          if (result.error) { failure = result.error; break }
+        }
+      } catch {
+        failure = '通信が途切れました。再操作の前に最新の在庫を確認してください'
+      }
+      setProgress('')
+      if (failure) toast.error(lines.length + '件中' + ids.length + '件の登録を確認。' + failure, { duration: 12000 })
+      else toast.success(ids.length + '件を' + action + 'しました')
+      if (print && ids.length) {
+        router.push('/pos/stock/labels?from=pending&ids=' + ids.join(','))
+      } else router.refresh()
+    })
+  }
+
+  return (
+    <fieldset disabled={pending} className="min-w-0 overflow-hidden rounded-2xl border bg-card">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-muted/60 px-4 py-3">
+        <h2 className="text-lg font-bold tabular-nums">{group.title}</h2>
+        <span className="text-sm">{group.time}</span>
+        <span className="ml-auto text-sm tabular-nums">未振分（表示分） <b>{group.quantity}点</b> ・ 買取額 <b>{formatYen(group.cost)}</b></span>
+      </div>
+      {available.length > 0 && (
+        <div className="space-y-2 border-b px-4 py-2">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Button variant="outline" onClick={() => change(available.slice(0, MAX_RECEIPT_LINES), () => ({ selected: true }))}>
+              {available.length > MAX_RECEIPT_LINES ? '先頭200件を選択' : '全選択'}
+            </Button>
+            <Button variant="ghost" disabled={!selected.length} onClick={() => change(selected, () => ({ selected: false }))}>選択解除</Button>
+            <span>{progress || selected.length + ' / ' + available.length + ' 件選択'}</span>
+            {group.rows.length > available.length && <span className="text-amber-700">名前確認待ちを除く</span>}
+          </div>
+          {selected.length > 0 && <>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <select aria-label="売価の一括設定方法" className="h-10 rounded-md border bg-background px-2" value={mode}
+                onChange={e => { setMode(e.target.value === 'fixed' ? 'fixed' : 'rate'); setAmount('') }}>
+                <option value="rate">仕入単価に上乗せ</option><option value="fixed">同じ売価に設定</option>
+              </select>
+              <Input aria-label="一括設定の値" className="h-10 w-24 text-right" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value.normalize('NFKC'))} />
+              {mode === 'rate' ? '%（' + pricing.saleRoundUnit + '円単位で切上げ）' : '円（税込）'}
+              <Button variant="outline" onClick={applyPrice}>選択分に反映</Button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => submit('store', true)} className="h-11"><Printer className="size-4" />店頭販売＋シール印刷</Button>
+              <Button variant="outline" onClick={() => submit('store')} className="h-11">選択分を店頭販売へ</Button>
+              <Button variant="outline" onClick={() => submit('transfer')} className="h-11">選択分を本部へ移動</Button>
+            </div>
+          </>}
+        </div>
+      )}
+      <ul className="divide-y">
+        {group.rows.map(item => <PendingRow key={item.id} item={item} bands={bands} held={heldRequests[item.id]} canReview={canReview}
+          draft={draft(item)} update={patch => {
+            if (patch.selected && selected.length >= MAX_RECEIPT_LINES) return toast.error('一度に選べるのは200件までです')
+            change([item], () => patch)
+          }} />)}
+      </ul>
+    </fieldset>
+  )
+}
+
+function PendingRow({ item, bands, held, canReview, draft, update }: {
+  item: InventoryItem; bands: PriceBand[]; held?: HeldRequest; canReview: boolean
+  draft: Draft; update: (patch: Partial<Draft>) => void
+}) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const { qty, price, selected } = draft
   const [bandId, setBandId] = useState('')
 
   function run(target: 'store' | 'band' | 'transfer') {
@@ -243,8 +380,11 @@ function PendingRow({ item, bands, pricing, held, canReview }: { item: Inventory
   }
 
   return (
-    <li className="rounded-2xl border bg-card p-4">
+    <li className={selected ? "bg-primary/5 p-4" : "p-4"}>
       <div className="flex items-start gap-3">
+        {!held && <label className="-m-2 flex items-center p-2">
+          <input className="size-6" aria-label={item.name + ' を選択'} type="checkbox" checked={selected} onChange={e => update({ selected: e.target.checked })} />
+        </label>}
         <ItemHead item={item} />
         <div className="whitespace-nowrap text-right text-sm">
           <div className="text-xs text-muted-foreground">仕入単価</div>
@@ -266,12 +406,12 @@ function PendingRow({ item, bands, pricing, held, canReview }: { item: Inventory
         {item.quantity > 1 ? (
           <label className="text-xs text-muted-foreground">
             回す枚数
-            <Input value={qty} onChange={(e) => setQty(e.target.value)} inputMode="numeric" className="mt-1 h-10 w-20 text-right" />
+            <Input value={qty} onChange={(e) => update({ qty: e.target.value.normalize('NFKC') })} inputMode="numeric" className="mt-1 h-10 w-20 text-right" />
           </label>
         ) : null}
         <label className="text-xs text-muted-foreground">
           売価（税込）
-          <Input value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" placeholder="例: 1500" className="mt-1 h-10 w-28 text-right" />
+          <Input value={price} onChange={(e) => update({ price: e.target.value.normalize('NFKC').replace(/[^\d]/g, '') })} inputMode="numeric" placeholder="例: 1500" className="mt-1 h-10 w-28 text-right" />
         </label>
         <Button type="button" onClick={() => run('store')} disabled={pending} className="h-10">
           店頭販売へ

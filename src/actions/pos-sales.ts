@@ -16,7 +16,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requirePosUser } from '@/lib/pos-auth'
 import { resolveOperatorName } from '@/lib/pos-operator'
 import { looksLikeBarcode, validateSalePrice } from '@/lib/pos-sales'
-import { heldInventoryIds, loadCatalogProduct, transferInCost, type TransferInCost } from '@/lib/pos-catalog'
+import { MAX_RECEIPT_BATCH } from '@/lib/pos-receipt-stock'
+import { heldInventoryRequests, heldInventoryIds, loadCatalogProduct, transferInCost, type TransferInCost } from '@/lib/pos-catalog'
 import { NAME_CHECK_HOLD_MESSAGE } from '@/lib/pos-product-requests'
 import { pricingFromTenant, storeSalePrice } from '@/lib/pos-prices'
 import type { InventoryItem } from '@/types/database'
@@ -83,6 +84,56 @@ export async function allocateInventory(input: z.input<typeof allocateSchema>): 
   if (rpcErr) return { error: rpcError(rpcErr, '振り分けに失敗しました') }
   revalidateStock()
   return { itemId: String(data) }
+}
+
+const receiptSchema = z.object({
+  orderId: uuid.nullable(),
+  target: z.enum(['store', 'transfer']),
+  lines: z.array(allocateSchema.pick({ itemId: true, quantity: true, salePrice: true }).extend({
+    available: z.number().int().positive(),
+    cost: z.number().int().nonnegative(),
+  })).min(1).max(MAX_RECEIPT_BATCH),
+})
+
+/** 受付単位の振り分け。1明細ずつ既存のロック付き処理を使い、分割後の在庫番号を明細順に返す。 */
+export async function allocateReceipt(input: z.input<typeof receiptSchema>): Promise<{ ids: string[]; error?: string }> {
+  const { user, error } = await requirePosUser()
+  if (!user) return { ids: [], error }
+  const parsed = receiptSchema.safeParse(input)
+  if (!parsed.success) return { ids: [], error: '数量・売価を確認してください' }
+  const { orderId, target, lines } = parsed.data
+  const ids: string[] = []
+  const keys = lines.map(line => line.itemId)
+  if (new Set(keys).size !== keys.length || (!orderId && keys.length > 1) ||
+    lines.some(line => line.quantity > line.available || (target === 'store' && line.salePrice == null))) {
+    return { ids, error: '選択した商品・数量・売価を確認してください' }
+  }
+  const admin = createAdminClient()
+  const { data, error: readError } = await admin.from('inventory_items')
+    .select('id,source_order_id,source_order_item_id,quantity,cost')
+    .eq('tenant_id', user.tenant_id).eq('status', 'in_stock').eq('allocation', 'pending').in('id', keys)
+  if (readError || !data || lines.some(line => {
+    const item = data.find(row => row.id === line.itemId)
+    return !item || item.source_order_id !== orderId || item.quantity !== line.available || item.cost !== line.cost
+  })) return { ids, error: '在庫が変わったか、取得できませんでした。最新の在庫を確認してください' }
+  try {
+    const held = await heldInventoryRequests(user.tenant_id, data, true)
+    if (Object.keys(held).length) return { ids, error: NAME_CHECK_HOLD_MESSAGE }
+    const name = await resolveOperatorName(user.tenant_id, user.display_name)
+    for (const line of lines) {
+      const { data: id, error: fail } = await admin.rpc('store_allocate_inventory', {
+        p_tenant: user.tenant_id, p_item: line.itemId, p_target: target, p_quantity: line.quantity,
+        p_sale_price: target === 'store' ? line.salePrice : null, p_band: null, p_user: user.id, p_user_name: name,
+      })
+      if (fail || !id) return { ids, error: fail ? rpcError(fail, '振り分けに失敗しました') : '在庫番号を取得できませんでした' }
+      ids.push(String(id))
+    }
+    return { ids }
+  } catch {
+    return { ids, error: '通信に失敗しました。再操作の前に店頭在庫と振分待ちを確認してください' }
+  } finally {
+    if (ids.length) revalidateStock()
+  }
 }
 
 /** 店頭在庫の売価を変える（ラベルに価格は印字しないので、貼り替えは要らない） */

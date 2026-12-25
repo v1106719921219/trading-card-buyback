@@ -239,7 +239,7 @@ export interface HeldRequest {
  * 「名前確認待ち」の在庫（追加申請中の商品から入り、管理者の確認がまだのもの）と、その申請の内容を返す。
  * 在庫 → 買取の明細（source_order_item_id）→ 申請（store_product_id）とたどる。移行前でテーブルが無ければ空。
  */
-export async function heldInventoryRequests(tenantId: string, items: { id: string; source_order_item_id: string | null }[]): Promise<Record<string, HeldRequest>> {
+export async function heldInventoryRequests(tenantId: string, items: { id: string; source_order_item_id: string | null }[], strict = false): Promise<Record<string, HeldRequest>> {
   const sourceIds = [...new Set(items.map((i) => i.source_order_item_id).filter((v): v is string => !!v))]
   if (sourceIds.length === 0) return {}
   const admin = createAdminClient()
@@ -249,6 +249,7 @@ export async function heldInventoryRequests(tenantId: string, items: { id: strin
     .eq('tenant_id', tenantId)
     .in('id', sourceIds)
     .eq('store_products.status', 'pending')
+  if (error && strict) throw new Error('商品名の確認状況を取得できませんでした')
   if (error) return {}
   type Product = { id: string; name: string; model_number: string | null; buy_price: number }
   const bySource = new Map<string, HeldRequest>()
