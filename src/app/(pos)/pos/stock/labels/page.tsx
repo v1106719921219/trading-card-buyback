@@ -10,22 +10,31 @@ const MAX_LABELS = 200
  * 在庫ラベルの印刷（docs/pos/design.md 6.2 節）。バーコード（在庫の番号）・商品名・売価を 1 枚に。
  * ?ids=a,b,c で選んだ在庫、無ければ店頭在庫（?q= で絞り込み）を新しい順に出す。
  */
-export default async function PosLabelsPage({ searchParams }: { searchParams: Promise<{ ids?: string; q?: string }> }) {
+export default async function PosLabelsPage({ searchParams }: { searchParams: Promise<{ ids?: string; q?: string; from?: string }> }) {
   const sp = await searchParams
   const tenantId = await requireTenantId()
   const supabase = await createClient()
   const ids = (sp.ids ?? '').split(',').filter((v) => /^[0-9a-f-]{36}$/i.test(v)).slice(0, MAX_LABELS)
   const q = (sp.q ?? '').normalize('NFKC').trim().slice(0, 50)
 
-  let req = supabase
+  const query = () => supabase
     .from('inventory_items')
     .select('id, name, model_number, condition_rank, psa_cert_number, barcode, sale_price, quantity')
     .eq('tenant_id', tenantId)
     .eq('status', 'in_stock')
-  if (ids.length > 0) {
-    req = req.in('id', ids)
-  } else {
-    req = req.eq('allocation', 'store')
+    .eq('allocation', 'store')
+  if (sp.ids !== undefined || sp.from === 'pending') {
+    // 分割後の在庫IDを引き直し、DBの返却順によらず選択した明細順に並べる。
+    const results = await Promise.all(Array.from({ length: Math.ceil(ids.length / 60) }, (_, i) =>
+      query().in('id', ids.slice(i * 60, i * 60 + 60))))
+    const byId = new Map(results.flatMap(r => (r.data ?? []) as LabelItem[]).map(row => [row.id, row]))
+    const items = ids.flatMap(id => byId.get(id) ?? [])
+    const loadError = !ids.length || results.some(r => r.error) || items.length !== ids.length
+      ? '対象の店頭在庫をすべて取得できませんでした。店頭在庫を確認してから再印刷してください。' : null
+    return <LabelsScreen items={loadError ? [] : items} loadError={loadError} selected q={q} max={MAX_LABELS} fromPending={sp.from === 'pending'} />
+  }
+  let req = query()
+  if (q) {
     for (const t of q.split(/\s+/).map((x) => x.replace(/[,%()."'\\]/g, '')).filter(Boolean).slice(0, 5)) {
       req = req.or(`name.ilike.%${t}%,model_number.ilike.%${t}%,barcode.ilike.%${t}%,psa_cert_number.ilike.%${t}%`)
     }

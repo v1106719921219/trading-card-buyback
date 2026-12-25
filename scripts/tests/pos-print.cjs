@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 function load(file) {
   const m = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
-    { module: m, exports: m.exports, require: () => ({}) });
+    { module: m, exports: m.exports, process: { env: {} }, require: k => k === '@/lib/tenant-slug' ? load('src/lib/tenant-slug.ts') : {} });
   return m.exports;
 }
 const p = load('src/lib/pos-print.ts');

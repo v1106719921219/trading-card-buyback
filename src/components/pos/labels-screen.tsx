@@ -26,9 +26,9 @@ const STORAGE_KEY = 'pos-label-size'
  * 在庫ラベルの印刷（docs/pos/design.md 6.2 節）。
  * ブラウザの印刷で出す。用紙サイズは端末ごとに覚える（プリンタの機種が決まったら合わせる）。
  */
-export function LabelsScreen({ items, loadError, selected, q, max, trial = false }: { items: LabelItem[]; loadError: string | null; selected: boolean; q: string; max: number; /** 試し印刷（/label-test）。見本を出すだけで、在庫への戻り先は出さない */ trial?: boolean }) {
+export function LabelsScreen({ items, loadError, selected, q, max, fromPending = false, trial = false }: { items: LabelItem[]; loadError: string | null; selected: boolean; q: string; max: number; fromPending?: boolean; /** 試し印刷（/label-test）。見本を出すだけで、在庫への戻り先は出さない */ trial?: boolean }) {
   const [size, setSize] = useState<LabelSize>(LABEL_SIZE_PRESETS[0].size)
-  const [perUnit, setPerUnit] = useState(false)
+  const [perUnit, setPerUnit] = useState(fromPending)
   const [showPrice, setShowPrice] = useState(true)
 
   // 前回の用紙サイズを端末から読む
@@ -50,9 +50,9 @@ export function LabelsScreen({ items, loadError, selected, q, max, trial = false
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4 print:m-0 print:max-w-none print:gap-0 print:p-0">
       <div className="flex flex-wrap items-center gap-3 print:hidden">
         {trial ? null : (
-          <Link href="/pos/stock?tab=store" className="flex items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted">
+          <Link href={fromPending ? '/pos/stock?tab=pending' : '/pos/stock?tab=store'} className="flex items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted">
             <ArrowLeft className="h-4 w-4" />
-            在庫
+            {fromPending ? '振分待ち' : '在庫'}
           </Link>
         )}
         <h1 className="text-lg font-bold">{trial ? 'ラベルの試し印刷' : 'ラベル印刷'}</h1>
@@ -65,6 +65,9 @@ export function LabelsScreen({ items, loadError, selected, q, max, trial = false
         </Button>
       </div>
 
+      {fromPending && <p className="rounded-xl bg-muted px-4 py-3 text-sm print:hidden">
+        店頭販売に登録済みです。枚数と売価を確認して「印刷する」を押してください。再印刷は「店頭在庫」からできます。
+      </p>}
       <section className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4 print:hidden">
         <label className="text-xs text-muted-foreground">
           用紙サイズ
