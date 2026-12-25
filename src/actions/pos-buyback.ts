@@ -612,52 +612,72 @@ async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<
   return { total, ...(notified === undefined ? {} : { notified }), ...(printRevision ? { printRevision } : {}) }
 }
 
-// 提示中に1明細ずつ返却。署名・支払に進んだ受付は変更しない。
-// 変更途中は「申込」に戻し、明細と再計算額が揃うまで支払えない状態に保つ。
-export async function cancelPresentedItem(input: {
-  orderId: string; updatedAt: string; itemId: string; quantity: number; original: number; unitPrice: number; total: number
-}): Promise<ActionResult<ConfirmedAppraisal>> {
+const returnItemSchema = z.object({
+  orderId: uuid, updatedAt: z.string().min(1).max(64), itemId: uuid, quantity: z.number().int().positive(),
+  original: z.number().int().positive(), unitPrice: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
+})
+const gradingReturnSchema = returnItemSchema.extend({
+  rank: z.string().max(20).nullable(), finish: z.boolean(),
+})
+
+// 提示後は金額を再確定。ランク入力中の返却では他行が未査定でもよく、印刷・LINE送信はしない。
+export async function cancelPresentedItem(input: z.input<typeof returnItemSchema>): Promise<ActionResult<ConfirmedAppraisal>> {
+  const parsed = returnItemSchema.safeParse(input)
+  if (!parsed.success) return { error: '返却する商品と点数をご確認ください' }
+  return returnItem(parsed.data, null)
+}
+
+export async function returnGradingItem(input: z.input<typeof gradingReturnSchema>) {
+  const parsed = gradingReturnSchema.safeParse(input)
+  if (!parsed.success) return { error: '返却する商品と枚数をご確認ください' }
+  return returnItem(parsed.data, { rank: parsed.data.rank, finish: parsed.data.finish })
+}
+
+async function returnItem(v: z.infer<typeof returnItemSchema>, grading: Pick<z.infer<typeof gradingReturnSchema>, 'rank' | 'finish'> | null): Promise<ActionResult<ConfirmedAppraisal>> {
   const { user, tenant } = await requirePosUser()
   if (!user || tenant.slug !== 'yamaguchi-cardshop' || user.tenant_id !== tenant.id) return { error: '店舗スタッフ専用です' }
-  const parsed = z.object({
-    orderId: uuid, updatedAt: z.string().min(1).max(64), itemId: uuid, quantity: z.number().int().positive(),
-    original: z.number().int().positive(), unitPrice: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
-  }).safeParse(input)
-  if (!parsed.success) return { error: '返却する商品と点数をご確認ください' }
-  const v = parsed.data
   const db = await createClient()
   const stale = { error: '受付内容が変わりました。再読み込みして明細をご確認ください' }
-  const { order } = await loadOpenOrder(db, tenant.id, v.orderId, ['検品完了'])
+  const { order } = await loadOpenOrder(db, tenant.id, v.orderId, [grading ? '申込' : '検品完了'])
   if (!order || order.updated_at !== v.updatedAt) return stale
   const [rows, signed, paid, identity] = await Promise.all([
-    db.from('order_items').select('id, product_name, quantity, unit_price, store_product_id').eq('tenant_id', tenant.id).eq('order_id', order.id),
+    db.from('order_items').select('id, product_name, quantity, unit_price, store_product_id, condition_rank, price_band_id').eq('tenant_id', tenant.id).eq('order_id', order.id),
     db.from('store_agreements').select('id').eq('tenant_id', tenant.id).eq('order_id', order.id).is('voided_at', null).limit(1),
     db.from('order_payments').select('id').eq('tenant_id', tenant.id).eq('order_id', order.id).is('voided_at', null).limit(1),
     db.from('store_identity_checks').select('id').eq('tenant_id', tenant.id).eq('order_id', order.id).is('revoked_at', null).limit(1),
   ])
   if (rows.error || signed.error || paid.error || identity.error) return { error: '受付を確認できません。もう一度お試しください' }
-  if (signed.data.length || paid.data.length) return { error: '署名後・支払後の一部キャンセルはできません' }
-  if (identity.data.length) return { error: '一部キャンセルは本人確認の前に行ってください' }
+  if (signed.data.length || paid.data.length) return { error: '署名後・支払後は返却できません' }
+  if (identity.data.length) return { error: '返却は本人確認の前に行ってください' }
   const item = rows.data.find(row => row.id === v.itemId)
   const { total, count } = sumAppraisal(rows.data)
   if (!item || total !== v.total || item.quantity !== v.original || item.unit_price !== v.unitPrice || v.quantity > item.quantity) return stale
   const next = total - item.unit_price * v.quantity
+  if (grading && (item.price_band_id || (item.condition_rank ?? null) !== grading.rank || grading.finish !== (count === v.quantity))) return stale
+  if (grading?.finish) {
+    // 最後の商品を返す場合は、明細を残したまま持ち帰りとして終了する。
+    const closed = await closeWalkAway(db, tenant.id, order, '全品返却', true)
+    return closed.error ? { error: closed.error } : { total: 0 }
+  }
   if (count <= v.quantity || next < 0) return { error: '買取が残らない場合は「持ち帰る」を選んでください' }
-  const claim = await db.from('orders').update({ status: '申込', inspected_total_amount: null })
-    .eq('tenant_id', tenant.id).eq('channel', 'store').eq('id', order.id).eq('status', '検品完了')
-    .eq('updated_at', order.updated_at).eq('inspected_total_amount', total)
-    .eq('paid_amount', 0).is('high_value_approval_status', null).select('id').maybeSingle()
+  let claimQuery = db.from('orders').update({ status: '申込', inspected_total_amount: null })
+    .eq('tenant_id', tenant.id).eq('channel', 'store').eq('id', order.id).eq('status', order.status)
+    .eq('updated_at', order.updated_at).eq('paid_amount', 0).is('high_value_approval_status', null)
+  if (!grading) claimQuery = claimQuery.eq('inspected_total_amount', total)
+  const claim = await claimQuery.select('id').maybeSingle()
   if (claim.error || !claim.data) return { error: '承認中・承認済み、または変更された受付です。再読み込みしてください' }
   const remaining = item.quantity - v.quantity
   const table = db.from('order_items')
-  const result = await (remaining ? table.update({ quantity: remaining, inspected_quantity: remaining }) : table.delete())
+  let change = (remaining ? table.update({ quantity: remaining, inspected_quantity: grading ? null : remaining }) : table.delete())
     .eq('tenant_id', tenant.id).eq('order_id', order.id).eq('id', item.id)
-    .eq('quantity', item.quantity).eq('unit_price', item.unit_price).select('id').maybeSingle()
+    .eq('quantity', item.quantity).eq('unit_price', item.unit_price)
+  if (grading) change = grading.rank === null ? change.is('condition_rank', null) : change.eq('condition_rank', grading.rank)
+  const result = await change.select('id').maybeSingle()
   for (const path of posPaths(order.id)) revalidatePath(path)
   if (result.error || !result.data) return { error: '返却を確定できません。査定画面で点数をご確認ください' }
   const admin = createAdminClient()
   const audit = await admin.from('security_audit_events').insert({
-    tenant_id: tenant.id, actor_id: user.id, action: 'store_partial_cancel', record_id: order.id,
+    tenant_id: tenant.id, actor_id: user.id, action: grading ? 'store_grading_return' : 'store_partial_cancel', record_id: order.id,
     details: { item_id: item.id, product_name: item.product_name, returned: v.quantity, unit_price: item.unit_price, remaining, total: next },
   })
   if (!remaining && item.store_product_id) {
@@ -665,6 +685,7 @@ export async function cancelPresentedItem(input: {
       .eq('status', 'pending').eq('source_order_id', order.id)
   }
   if (audit.error) return { error: '明細は変更済みですが、返却記録の保存に失敗しました。管理者にご連絡ください' }
+  if (grading) return { total: next }
   const confirmed = await finishAppraisal(order.id, next)
   if (confirmed.error) return { error: '明細は変更済みです。査定画面で金額を確認して再提示してください' }
   return confirmed
@@ -708,22 +729,31 @@ export async function walkAwayAppraisal(orderId: string, note?: string): Promise
       .eq('order_id',orderId).is('voided_at',null).in('content_snapshot->>payment_method',['bank_transfer','no_payment']).limit(1)
     if (signed.error || signed.data.length) return { error: '振込・0円引取の署名後は査定を変更できません' }
   }
+  return closeWalkAway(db, user.tenant_id, order, reason)
+}
+
+async function closeWalkAway(db: Awaited<ReturnType<typeof createClient>>, tenantId: string,
+  order: { id: string; status: string; updated_at: string }, reason: string, fromGrading = false): Promise<ActionResult> {
   const stamp = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })
-  const { data: current } = await db.from('orders').select('notes').eq('tenant_id', user.tenant_id).eq('id', order.id).single()
+  const { data: current, error: readError } = await db.from('orders').select('notes').eq('tenant_id', tenantId).eq('id', order.id).single()
+  if (readError || !current) return { error: '受付の記録を確認できませんでした' }
   const line = `[${stamp}] 持ち帰り（査定のみで終了）${reason ? `: ${reason}` : ''}`
   const notes = current?.notes ? `${current.notes}\n${line}` : line
-  const { error: updateError } = await db
+  let close = db
     .from('orders')
     .update({ status: 'キャンセル', notes })
-    .eq('tenant_id', user.tenant_id)
+    .eq('tenant_id', tenantId)
     .eq('id', order.id)
-    .in('status', ['申込', '検品完了'])
+    .eq('channel', 'store').eq('status', order.status).eq('updated_at', order.updated_at)
+  if (fromGrading) close = close.eq('paid_amount', 0).is('high_value_approval_status', null)
+  const { data: closed, error: updateError } = await close.select('id').maybeSingle()
   if (updateError) return { error: sanitizeError(updateError) }
+  if (!closed) return { error: '受付が変更されたか、承認中です。再読み込みしてください' }
   // 買い取らなかったので、この受付から出した追加申請は取り下げる（移行前でテーブルが無ければ何もしない）
   await createAdminClient()
     .from('store_products')
     .update({ status: 'rejected', reviewed_at: new Date().toISOString(), reviewed_by_name: '（自動）', review_note: '持ち帰りのため取り下げ' })
-    .eq('tenant_id', user.tenant_id)
+    .eq('tenant_id', tenantId)
     .eq('source_order_id', order.id)
     .eq('status', 'pending')
   for (const p of posPaths(order.id)) revalidatePath(p)

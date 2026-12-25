@@ -23,7 +23,7 @@ import {
   updateAppraisalItem,
   type StoreProductHit,
 } from '@/actions/pos-buyback'
-import { applyConditionRate, formatYen, missingBase, intakeNumberFromOrderNumber } from '@/lib/pos-buyback'
+import { applyConditionRate, formatYen, intakeNumberFromOrderNumber } from '@/lib/pos-buyback'
 import { splitProductCode } from '@/lib/product-display'
 import type { ConditionRank, Order, OrderItem, PriceBand, PosPricing } from '@/types/database'
 
@@ -59,12 +59,6 @@ export function AppraiseScreen({
   const [grading, setGrading] = useState<string | null>(null)
   function openGrading(id = '') {
     if (pending) return
-    const missing = items.find(missingBase)
-    if (missing) {
-      document.getElementById('intake-price-' + missing.id)?.scrollIntoView({ block: 'center' })
-      toast.error('「' + missing.product_name + '」の受付単価を入力してください')
-      return
-    }
     setGrading(id)
   }
   const [rankCode, setRankCode] = useState<string | null>(perItem ? null : ranks[0]?.code ?? null)
