@@ -41,6 +41,7 @@ function toInt(v: string): number {
  * 価格帯: 帯ごとの枚数（理論値）を実数に合わせる。
  */
 export function StockScreen({
+  arEnabled,
   tab, receipt, page, more,
   q,
   items,
@@ -51,6 +52,7 @@ export function StockScreen({
   heldRequests,
   canReview,
 }: {
+  arEnabled?: boolean
   tab: StockTab
   receipt: string
   page: number
@@ -103,6 +105,11 @@ export function StockScreen({
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4">
       <div className="flex flex-wrap items-end gap-3">
         <h1 className="mr-auto text-lg font-bold">在庫</h1>
+        {arEnabled && (
+          <Button asChild variant="outline" className="h-10">
+            <Link href="/pos/stock/ar">AR状態入力</Link>
+          </Button>
+        )}
         {tab !== 'bands' ? (
           <>
             {tab === 'pending' && <Input aria-label="受付番号" inputMode="numeric" value={ticket} onChange={e => setTicket(receiptDigits(e.target.value))} onKeyDown={e => e.key === 'Enter' && go({})} placeholder="受付番号" className="h-10 w-28" />}
