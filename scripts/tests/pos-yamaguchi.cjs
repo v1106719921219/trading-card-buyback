@@ -392,12 +392,66 @@ async function testPaperAndIntake() {
   console.log('PASS: single quote on confirmation, reprint guards, signed zero intake, duplicate/stale rejection, stock call without payment')
 }
 
+async function gradingReturns(){
+  const order={tenant_id:tenant.id, id, channel:'store', status:'申込', updated_at:'v1', paid_amount:0, high_value_approval_status:null, notes:'受付メモ'}
+  const target={...item, tenant_id:tenant.id, order_id:id, id:itemId, condition_rank:null, inspected_quantity:null}
+  const zero={...target, id, product_name:'0円引取', quantity:1, unit_price:0, condition_rank:'D'}
+  Object.assign(tables,{orders:[order],order_items:[target,zero],store_agreements:[],order_payments:[],store_identity_checks:[],security_audit_events:[],store_products:[]})
+  const v={orderId:id,itemId,updatedAt:'v1',quantity:1,original:3,unitPrice:4500,total:13500,rank:null,finish:false}
+  const run=patch=>buy.returnGradingItem({...v,...patch})
+  for (const patch of [{updatedAt:'old'},{itemId:id},{total:0},{unitPrice:0},{rank:'A'},{quantity:0},{quantity:4},{quantity:1.5},{original:2},{finish:true}]) {
+    assert.ok((await run(patch)).error)
+  }
+  for (const table of ['store_agreements','order_payments','store_identity_checks']) {
+    tables[table].push({tenant_id:tenant.id,order_id:id,voided_at:null,revoked_at:null})
+    assert.ok((await run()).error)
+    tables[table].pop()
+  }
+  for (const patch of [{channel:'online'},{status:'検品完了'},{status:'振込済'},{paid_amount:10},{high_value_approval_status:'pending'}]) {
+    tables.orders=[{...order,...patch}]
+    assert.ok((await run()).error)
+  }
+  tables.orders=[order]
+  tenant.slug='different'
+  assert.ok((await run()).error)
+  tenant.slug='yamaguchi-cardshop'
+  target.price_band_id=id
+  assert.ok((await run()).error)
+  target.price_band_id=null
+  assert.equal(tables.security_audit_events.length,0)
+  assert.equal(target.quantity,3)
+  const partial=await run()
+  assert.equal(partial.total,9000)
+  assert.equal(partial.printRevision,undefined)
+  assert.equal(order.status,'申込')
+  assert.equal(target.quantity,2)
+  assert.equal(target.condition_rank,null)
+  assert.ok((await run()).error)
+  assert.equal(tables.security_audit_events[0].action,'store_grading_return')
+  assert.equal(tables.security_audit_events[0].details.returned,1)
+  assert.ok((await buy.confirmAppraisal(id)).error)
+  target.condition_rank='A'
+  assert.equal((await run({rank:'A',quantity:2,original:2,total:9000})).total,0)
+  assert.deepEqual(tables.order_items,[zero])
+  assert.equal(order.status,'申込')
+  assert.equal(tables.security_audit_events.length,2)
+  const last={itemId:id,original:1,rank:'D',unitPrice:0,total:0}
+  assert.ok((await run(last)).error)
+  assert.equal((await run({...last,finish:true})).total,0)
+  assert.equal(order.status,'キャンセル')
+  assert.match(order.notes,/受付メモ[\s\S]*全品返却/)
+  assert.ok((await run({...last,finish:true})).error)
+  assert.equal(tables.order_payments.length,0)
+  console.log('PASS: ungraded partial return, guarded retries, whole row, zero intake distinction, all-return close')
+}
+
 async function run(){
   await testPaperAndIntake()
   await testZeroWait()
   await ticketChecks()
   await pricingTest()
   await grading()
+  await gradingReturns()
   const base = { tenant_id:tenant.id, channel:'store', line_user_id:'owner', line_push_user_id:'notify', created_at:new Date().toISOString() }
   tables.orders = [{...base, id, status:'検品完了', updated_at:'v1', inspected_total_amount:13500, paid_amount:0, high_value_approval_status:null}]
   tables.order_items = [{ ...item, tenant_id:tenant.id, order_id:id, id:itemId, inspected_quantity:3 }]

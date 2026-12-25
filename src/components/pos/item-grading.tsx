@@ -2,10 +2,15 @@
 
 import { useEffect, useOptimistic, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { updateAppraisalItem } from '@/actions/pos-buyback'
+import { returnGradingItem, updateAppraisalItem } from '@/actions/pos-buyback'
 import { BuySteps } from '@/components/pos/buy-steps'
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { PriceChange, UnitPriceDialog } from '@/components/pos/unit-price'
 import { calculatePricing, missingBase, pricingFor, formatYen, needsItemRank, planRankChange, sumAppraisal } from '@/lib/pos-buyback'
@@ -35,12 +40,44 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
     rows.map(row => row.id === change.id ? { ...row, ...change } : row)
   )
   const [draft, setDraft] = useState<OrderItem | null>(null)
+  const [returning, setReturning] = useState<{ item: OrderItem; updatedAt: string; quantity: string } | null>(null)
   const busy = saving || confirming
   const originals = new Map(savedItems.map(row => [row.id, row]))
   const singles = items.filter(i => !i.price_band_id)
   const bulk = items.filter(i => i.price_band_id)
   const missing = singles.filter(needsItemRank)
   const { count, total } = sumAppraisal(items)
+  const qty = Number(returning?.quantity)
+  const valid = !!returning && /^\d+$/.test(returning.quantity) && Number.isSafeInteger(qty) && qty > 0 && qty <= returning.item.quantity
+  const finish = valid && qty === count
+
+  function submitReturn() {
+    if (!returning || !valid || busy) return
+    const { item, updatedAt } = returning
+    startSave(async () => {
+      try {
+        const result = await returnGradingItem({
+          orderId: order.id, itemId: item.id, updatedAt, total, original: item.quantity,
+          quantity: qty, unitPrice: item.unit_price, rank: item.condition_rank ?? null, finish,
+        })
+        if (result.error) {
+          toast.error(result.error, { duration: 10000 })
+          router.refresh()
+        } else if (finish) {
+          toast.success('全品返却で受付を終了しました')
+          router.replace('/pos/buy')
+        } else {
+          toast.success(item.product_name + ' ' + qty + '枚を返却分に分けました')
+        }
+      } catch {
+        toast.error('保存結果を確認できません。再操作の前に返却枚数をご確認ください')
+        router.refresh()
+      } finally {
+        setReturning(null)
+      }
+    })
+  }
+
   function save(item: OrderItem, code: string | null, price: number, reason: string | null | undefined, pricing: PosPricing) {
     if (confirming) return
     const original = originals.get(item.id)
@@ -90,7 +127,7 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
             {saving && '保存中…　'}設定済み {singles.length - missing.length} / {singles.length} 行
           </span>
         </div>
-        <p className="text-xs text-muted-foreground">選んだランクは商品ごとに保存されます。同じ行の全枚数に適用されます。受付単価にランクの率を掛け、その後に「状態以外の調整」を適用します。</p>
+        <p className="text-xs text-muted-foreground">一部を返すときは「返却」で枚数を指定してください。選んだランクは残りの全枚数に適用されます。</p>
         {!ranks.length && <p role="alert" className="text-destructive">状態ランクを読み込めません。「設定」で有効なランクをご確認ください。</p>}
         {singles.map((item, index) => {
           const pending = originals.get(item.id) !== item
@@ -102,7 +139,7 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
                 <div className="min-w-0 flex-1">
                   <h3 className="break-words font-semibold">{index + 1}. {item.product_name}　<span className="whitespace-nowrap text-primary">{item.quantity} 枚</span></h3>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {missingBase(item) ? '商品・枚数に戻って受付単価を入力してください' : '受付単価 ' + formatYen(pricing.base)}
+                    {missingBase(item) ? '買取する場合は「商品・枚数に戻る」で受付単価を入力してください' : '受付単価 ' + formatYen(pricing.base)}
                     {item.deduction_reason && ' ・ ' + item.deduction_reason}
                   </p>
                 </div>
@@ -131,6 +168,12 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
                     </button>
                   )
                 })}
+                <button type="button" disabled={busy} aria-label={item.product_name + 'を返却'}
+                  className="min-h-14 touch-manipulation rounded-xl border border-red-300 bg-red-50 px-2 py-2 text-sm text-red-800 hover:border-red-600 disabled:opacity-50"
+                  onClick={() => setReturning({ item, updatedAt: order.updated_at, quantity: '1' })}>
+                  <span className="block font-bold"><Undo2 className="mr-1 inline h-4 w-4" />返却</span>
+                  <span className="text-xs">買取対象外</span>
+                </button>
               </div>
             </section>
           )
@@ -162,6 +205,35 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
           <Button type="button" className="h-12 px-5 text-base" disabled={busy || !items.length} onClick={onConfirm}>査定結果を提示<ArrowRight /></Button>
         </div>}
       </div>
+      {returning && <AlertDialog open onOpenChange={open => { if (!open && !busy) setReturning(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>返却する枚数を確認</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">{returning.item.product_name}（{returning.item.quantity}枚）</AlertDialogDescription>
+          </AlertDialogHeader>
+          {returning.item.quantity > 1 && <div className="flex items-center gap-3">
+            <label htmlFor="return-qty" className="text-sm">返却枚数</label>
+            <Input id="return-qty" className="h-12 w-24 text-center text-lg" inputMode="numeric"
+              value={returning.quantity} onFocus={e => e.target.select()}
+              onChange={e => setReturning({ ...returning, quantity: e.target.value.normalize('NFKC') })} disabled={busy} />
+            <Button type="button" className="h-12" variant="outline" disabled={busy}
+              onClick={() => setReturning({ ...returning, quantity: String(returning.item.quantity) })}>この商品を全て返却</Button>
+          </div>}
+          <div className="rounded-xl bg-muted p-3 text-sm" aria-live="polite">
+            {!valid ? <p className="text-destructive">1〜{returning.item.quantity}枚で入力してください。</p> : <>
+              <p className="font-semibold">返却 {qty}枚　この商品の残り {returning.item.quantity - qty}枚</p>
+              {finish ? <p className="mt-1 text-destructive">買取商品が残らないため、全品をお渡しして「持ち帰り」で受付を終了します。支払い・在庫登録はありません。</p> :
+                <p className="mt-1">返却分は買取金額と在庫から除きます。残り {count - qty}点の{missing.length ? '仮合計' : '合計'} {formatYen(total - qty * returning.item.unit_price)}</p>}
+            </>}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>戻る</AlertDialogCancel>
+            <Button type="button" variant="destructive" disabled={busy || !valid} onClick={submitReturn}>
+              {busy ? '保存中…' : finish ? '全品返却して受付を終了' : valid ? qty + '枚を返却にする' : '返却にする'}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>}
       {draft && <UnitPriceDialog item={draft} extra ranks={ranks} busy={busy}
         onClose={() => setDraft(null)} onSave={(price, reason, pricing) => save(draft, draft.condition_rank ?? null, price, reason, pricing)} />}
     </div>
