@@ -42,17 +42,35 @@ export const useWaitingTickets = () => useContext(Printer)
 
 const copyLabels = { both: 'お客様用・店舗保管用の2枚', customer: 'お客様用のみ', store: '店舗保管用のみ' }
 
+// Treat an unanswered request as unknown. Never repeat a print based on a timeout.
+async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([work, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), ms) })])
+  } finally { clearTimeout(timer) }
+}
+
+async function probePrinter(address: string) {
+  try {
+    const result = await within(checkWaitingPrinter(address), 18000)
+    if (result) return result
+  } catch { /* show the same recovery guidance */ }
+  return { ok: false as const, error: 'プリンタの接続確認がタイムアウトしました' }
+}
+
 async function print(id: string, manual: boolean, copies: TicketCopies, checkedAddress?: string) {
-  const reservation = await reserveWaitingTicket(id, manual, checkedAddress)
+  const reservation = await within(reserveWaitingTicket(id, manual, checkedAddress), 25000)
+  if (!reservation) return '受付情報の取得がタイムアウトしました。この端末からは未送信です。用紙を確認し、買取画面を再読み込みしてください。'
   if ('skip' in reservation) return manual ? '受付情報を更新してからお試しください' : ''
   if ('error' in reservation) return reservation.error
   const { address, ticket } = reservation
-  const result = await sendWaitingTicket(address, ticket, copies)
   const label = '番号札 ' + ticket.intakeNumber + '（' + copyLabels[copies] + '）'
+  const result = await within(sendWaitingTicket(address, ticket, copies), 20000)
+  if (!result) return label + 'の印刷結果が不明です。自動再送はしません。用紙を確認し、不足分のみ手動で印刷してください。'
   if (!result.ok) return label + '：' + result.error + '。出力を確認し、不足した分だけ手動で印刷してください。'
   try {
-    const record = await markTicketPrinted(id)
-    if (!record.error) {
+    const record = await within(markTicketPrinted(id), 20000)
+    if (record && !record.error) {
       toast.success(label + ' を発行しました')
       return ''
     }
@@ -67,7 +85,9 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
   const allScreens = useSyncExternalStore(subscribe, readMode, () => false)
   const [printing, setPrinting] = useState<string | null>(null)
   const [warning, setWarning] = useState('')
-  const busy = useRef(false)
+  // A manual request can supersede a read or a paperless probe, never a live print.
+  const polling = useRef<symbol | null>(null)
+  const issuing = useRef(false)
   const attempted = useRef(new Set<string>())
   function enable(value: boolean) {
     try {
@@ -89,42 +109,54 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
     let stopped = false
     let retryAfter = 0
     async function poll() {
-      if (busy.current || document.visibilityState !== 'visible' || Date.now() < retryAfter) return
-      busy.current = true
+      if (polling.current || issuing.current || document.visibilityState !== 'visible' || Date.now() < retryAfter) return
+      const token = Symbol()
+      polling.current = token
+      const stale = () => stopped || polling.current !== token
       try {
-        const { ids, error } = await pendingWaitingTickets()
-        if (stopped) return
+        const pending = await within(pendingWaitingTickets(), 20000)
+        if (stale()) return
+        if (!pending) {
+          setWarning('受付の取得がタイムアウトしました。通信状況を確認し、買取画面を再読み込みしてください。')
+          return
+        }
+        const { ids, error } = pending
         if (error) { setWarning(error); return }
         if (ids.length === 0) setWarning('')
         const seen = attempted.current
         for (const id of seen) if (!ids.includes(id)) seen.delete(id)
         let changed = false
         for (const id of ids) {
-          if (stopped || document.visibilityState !== 'visible') break
+          if (stale() || document.visibilityState !== 'visible') break
           if (seen.has(id)) continue
-          const probe = await checkWaitingPrinter(checkedAddress)
-          if (stopped || document.visibilityState !== 'visible' || !readEnabled()) break
+          const probe = await probePrinter(checkedAddress)
+          if (stale() || document.visibilityState !== 'visible' || !readEnabled()) break
           if (!probe.ok) {
             retryAfter = Date.now() + 10000
             setWarning('印刷データは未送信です。プリンタへの接続を自動で再確認します。' + probe.error)
             break
           }
+          issuing.current = true
           setWarning('')
           setPrinting(id)
           seen.add(id)
-          const message = await print(id, false, 'both', checkedAddress).catch(() => '番号札の印刷結果が不明です。用紙を確認し、必要な場合は手動で発行してください')
-          if (message) {
-            setWarning(message)
-            toast.error(message, { duration: 10000 })
+          try {
+            const message = await print(id, false, 'both', checkedAddress).catch(() => '番号札の印刷結果が不明です。用紙を確認し、必要な場合は手動で発行してください')
+            if (message) {
+              setWarning(message)
+              toast.error(message, { duration: 10000 })
+            }
+            changed = true
+          } finally {
+            issuing.current = false
+            setPrinting(null)
           }
-          changed = true
         }
         if (!stopped && onIntake && changed) router.refresh()
       } catch {
-        setWarning('番号札の自動発行を確認できません。通信と印刷結果をご確認ください')
+        if (!stale()) setWarning('番号札の自動発行を確認できません。通信と印刷結果をご確認ください')
       } finally {
-        busy.current = false
-        setPrinting(null)
+        if (polling.current === token) polling.current = null
       }
     }
     void poll()
@@ -132,14 +164,17 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
     document.addEventListener('visibilitychange', poll)
     return () => {
       stopped = true
+      polling.current = null
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', poll)
     }
   }, [address, enabled, onIntake, allScreens, router])
 
   async function issue(id: string, copies: TicketCopies) {
-    if (busy.current) { toast.info('受付を確認中です。少し待ってお試しください'); return }
-    busy.current = true
+    if (issuing.current) { toast.info('番号札の印刷中です。用紙をご確認ください'); return }
+    polling.current = null
+    issuing.current = true
+    setWarning('')
     setPrinting(id)
     try {
       const message = await print(id, true, copies)
@@ -147,9 +182,11 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
       if (message) toast.error(message)
       router.refresh()
     } catch {
-      toast.error('番号札の発行結果を確認できません。用紙をご確認ください')
+      const message = '番号札の発行結果を確認できません。用紙をご確認ください'
+      setWarning(message)
+      toast.error(message)
     } finally {
-      busy.current = false
+      issuing.current = false
       setPrinting(null)
     }
   }
@@ -172,7 +209,7 @@ export function WaitingTicketPanel({ address, storeName }: { address: string | n
     setChecking(true)
     setDiagnosis('')
     try {
-      const result = await checkWaitingPrinter(address)
+      const result = await probePrinter(address)
       setDiagnosis(result.ok ? '接続確認に成功しました（紙は出ません）' :
         result.error + '。この端末のWi-Fi・証明書信頼設定・ローカルネットワークの許可をご確認ください。')
     } finally { setChecking(false) }
@@ -181,13 +218,16 @@ export function WaitingTicketPanel({ address, storeName }: { address: string | n
     if (!address) return
     setTesting(true)
     try {
-      const result = await sendWaitingTicket(address, {
+      const result = await within(sendWaitingTicket(address, {
         storeName: storeName + '\n【テスト印刷・無効】', intakeNumber: '000', createdAt: new Date().toISOString(),
         customerName: 'テスト 太郎',
-      }, 'both')
+      }, 'both'), 20000)
+      if (!result) { setDiagnosis('テスト印刷の応答がありません。番号000の用紙をご確認ください。'); return }
       setDiagnosis(result.ok ? '番号 000 を送信しました。2枚ご確認ください。' : result.error)
       if (result.ok) toast.success('テスト印刷に成功しました。番号 000 の2枚をご確認ください')
       else toast.error(result.error, { duration: 10000 })
+    } catch {
+      setDiagnosis('テスト印刷の結果が不明です。用紙をご確認ください。')
     } finally { setTesting(false) }
   }
   return (
@@ -213,6 +253,7 @@ export function WaitingTicketPanel({ address, storeName }: { address: string | n
           {testing ? 'テスト中…' : '番号札をテスト印刷（2枚）'}
         </button>
       </div>
+      {printer.printing && <p role="status" className="w-full font-bold">番号札を発行中です。続けて押さずにお待ちください。</p>}
       {diagnosis && <p role="status" className="w-full">{address}　{diagnosis}</p>}
       {printer.warning && <p role="alert" className="w-full text-amber-800">{printer.warning}</p>}
     </section>
