@@ -139,7 +139,7 @@ export function CustomerDisplay({store}:{store:string}) {
       {mode==='browser' && bill?.mode!=='sign' && bill?.mode!=='zeroSign' && <FullscreenButton/>}
       </div>
     </header>}
-    {welcome ? <div className="m-auto px-8 text-center text-4xl font-bold">
+    {welcome ? <div className="m-auto text-center text-[10.5vw] leading-tight font-bold whitespace-nowrap">
       {mode === 'browser' ? <FullscreenButton welcome/> : <p>いらっしゃいませ</p>}
     </div> : !bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
       {code && <p className="text-6xl font-bold tracking-widest">{code}</p>}

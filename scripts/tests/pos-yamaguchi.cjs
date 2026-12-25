@@ -5,10 +5,10 @@ const sessionStorage = { setItem: cache.set.bind(cache), getItem: cache.get.bind
 function load(path, deps = {}) {
   const m = { exports: {} }
   const js = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k], sessionStorage, console, Buffer })
+  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k], sessionStorage, console, Buffer, process: { env: {} } })
   return m.exports
 }
-const p = load('src/lib/pos-print.ts')
+const p = load('src/lib/pos-print.ts', { '@/lib/tenant-slug': load('src/lib/tenant-slug.ts') })
 const id = '144320dc-bde5-4436-a0c4-83973fa77101', itemId = '265ccd11-ff8a-45de-a738-f4365047749c'
 const ticket = { orderId: id, intakeNumber: '003', customerName: '名前', storeName: '山口', createdAt: '2026-12-24T03:10:00Z' }
 const [customer, store] = p.buildEposRequestXml(p.buildWaitingPrintJob(ticket, 'both')).split('<cut type="feed"/>')
@@ -280,7 +280,9 @@ async function testZeroWait(){
   assert.equal(resumed.total,0)
   assert.equal(resumed.printRevision,undefined)
   assert.equal(calls.length,1)
-  assert.match(calls[0],/003/)
+  assert.match(calls[0],/査定が完了しました\n買取お待ち番号【003】/)
+  assert.match(calls[0],/番号札.*買取カウンター/)
+  assert.ok(!calls[0].includes('テスト'))
   assert.ok(!calls[0].includes('円'))
   const before=JSON.stringify(tables)
   const job=await print()

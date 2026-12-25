@@ -593,7 +593,17 @@ async function finishAppraisal(orderId: string, revisedTotal?: number): Promise<
       const message = pushStoreMessage(
         tenant,
         order.line_push_user_id,
-        `査定が完了しました（受付番号 ${intakeNumber}）。カウンターへお越しください。`
+        tenant.slug === 'yamaguchi-cardshop'
+          ? [
+              '🔔 査定が完了しました',
+              `買取お待ち番号【${intakeNumber}】`,
+              '',
+              'お待たせいたしました。',
+              '受付時の番号札をお持ちのうえ、買取カウンターまでお越しください。',
+              '',
+              'スタッフが査定内容をご説明いたします。ご不明な点はお気軽にお尋ねください。',
+            ].join('\n')
+          : `査定が完了しました（受付番号 ${intakeNumber}）。カウンターへお越しください。`
       ).catch(() => ({ success: false }))
       if (tenant.slug === 'yamaguchi-cardshop') notified = (await message).success
     }
