@@ -68,6 +68,7 @@ export default async function PosStockPage({ searchParams }: { searchParams: Pro
   const heldRequests = Object.assign({}, ...holds)
   return (
     <StockScreen
+      arEnabled={tenant?.slug === 'yamaguchi-cardshop'}
       tab={tab}
       receipt={receipt}
       page={page}
