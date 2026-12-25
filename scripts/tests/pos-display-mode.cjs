@@ -34,8 +34,17 @@ async function run() {
   assert.equal(displayMode(doc), 'browser')
   doc.documentElement.requestFullscreen = async () => { throw Error('denied') }
   await assert.rejects(enterFullscreen(doc), /denied/)
+  doc.documentElement.webkitRequestFullscreen = function () {
+    assert.equal(this, doc.documentElement)
+    doc.webkitFullscreenElement = this
+  }
+  await enterFullscreen(doc)
+  assert.equal(displayMode(doc), 'fullscreen')
+  delete doc.webkitFullscreenElement
+  doc.webkitFullscreenEnabled = false
+  await assert.rejects(enterFullscreen(doc), /denied/)
+  doc.webkitFullscreenEnabled = true
   doc.fullscreenEnabled = false
-  doc.documentElement.webkitRequestFullscreen = () => { doc.webkitFullscreenElement = doc.documentElement }
   await enterFullscreen(doc)
   assert.equal(displayMode(doc), 'fullscreen')
   delete doc.webkitFullscreenElement

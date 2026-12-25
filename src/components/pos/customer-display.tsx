@@ -130,7 +130,8 @@ export function CustomerDisplay({store}:{store:string}) {
     return await channel.current?.send({kind:'signature',view:view.current,request,png})
   }
   const welcome = online && !bill
-  return <main ref={screen} className="fixed inset-0 flex h-dvh flex-col overflow-hidden overscroll-none bg-[#f7f5f0] text-[#202925]">
+  return <main ref={screen} className="fixed inset-0 flex h-dvh flex-col overflow-hidden overscroll-none bg-[#f7f5f0] text-[#202925]"
+    style={welcome ? undefined : { padding: 'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)' }}>
     {!welcome && <header className="flex shrink-0 items-center justify-between border-b border-black/10 px-[4vw] py-3">
       <strong className="text-lg tracking-wide">{store}</strong>
       <div className="flex items-center gap-4">
@@ -139,8 +140,9 @@ export function CustomerDisplay({store}:{store:string}) {
       {mode==='browser' && bill?.mode!=='sign' && bill?.mode!=='zeroSign' && <FullscreenButton/>}
       </div>
     </header>}
-    {welcome ? <div className="m-auto text-center text-[10.5vw] leading-tight font-bold whitespace-nowrap">
-      {mode === 'browser' ? <FullscreenButton welcome/> : <p>いらっしゃいませ</p>}
+    {welcome ? <div className="relative grid size-full place-items-center">
+      <p className="text-center text-[10.5vw] leading-tight font-bold whitespace-nowrap">いらっしゃいませ</p>
+      {mode === 'browser' && <FullscreenButton welcome/>}
     </div> : !bill ? <div className="m-auto max-w-2xl space-y-6 px-10 text-center">
       {code && <p className="text-6xl font-bold tracking-widest">{code}</p>}
       <p className="text-xl font-medium leading-relaxed">{canScan && status===setup ? 'レジの「設定」で接続用QRを表示し、下のボタンで読み取ってください。' : status}</p>

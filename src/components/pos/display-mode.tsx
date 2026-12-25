@@ -35,19 +35,21 @@ export function FullscreenButton({ welcome = false }: { welcome?: boolean }) {
     void enterFullscreen().catch(() => setGuide(true))
   }
   return <>
-    {welcome ? <button type="button" className="cursor-pointer py-4" aria-label="いらっしゃいませ（全画面表示）" onClick={expand}>
-      いらっしゃいませ
+    {welcome ? <button type="button" className="absolute inset-0 size-full cursor-pointer touch-manipulation appearance-none bg-transparent" onClick={expand}>
+      <span className="absolute right-5 bottom-[max(1.25rem,env(safe-area-inset-bottom))] flex items-center gap-2 rounded-full border border-black/15 bg-white/80 px-5 py-3 text-base font-semibold">
+        <Maximize2 className="size-5" aria-hidden/>タップして全画面表示
+      </span>
     </button> : <Button variant="outline" className="h-11 rounded-full bg-white/75 px-4" onClick={expand}>
       <Maximize2 aria-hidden/>全画面表示
     </Button>}
     <Dialog open={guide} onOpenChange={setGuide}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>お客様用画面だけを表示するには</DialogTitle>
-          <DialogDescription>このブラウザでは全画面に切り替えられませんでした。iPadのホーム画面から起動できます。</DialogDescription>
+          <DialogTitle>アドレスバーとタブを非表示にするには</DialogTitle>
+          <DialogDescription>全画面に切り替えられませんでした。iPadでは、次の手順で「お客様用画面」をアプリとして開けます。</DialogDescription>
         </DialogHeader>
         <ol className="list-decimal space-y-3 pl-5 leading-relaxed">
-          <li>このページの「共有」から「ホーム画面に追加」を選びます。見つからない場合はSafariで同じページを開いてください。</li>
+          <li>Safariでこのページの「共有」をタップし、「ホーム画面に追加」を選びます。見当たらない場合は「表示を増やす」をタップします。</li>
           <li>「Webアプリとして開く」があればオンにして「追加」を押します。</li>
           <li>ホーム画面の「お客様用画面」を開きます。接続待ちの場合は、画面内のボタンでレジの新しい接続用QRを読み取ってください。</li>
         </ol>

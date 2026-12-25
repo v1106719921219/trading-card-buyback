@@ -14,13 +14,18 @@ export function displayMode(doc: DisplayDocument = document) {
 // Request synchronously from the tap, before any asynchronous work.
 export async function enterFullscreen(doc: DisplayDocument = document) {
   const root = doc.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void }
+  const webkit = doc.webkitFullscreenEnabled !== false && root.webkitRequestFullscreen
   if (root.requestFullscreen && doc.fullscreenEnabled !== false) {
-    await root.requestFullscreen({ navigationUI: 'hide' })
-  } else if (root.webkitRequestFullscreen && doc.webkitFullscreenEnabled !== false) {
-    await root.webkitRequestFullscreen()
-  } else {
-    throw Error('Fullscreen unavailable')
+    try {
+      await root.requestFullscreen({ navigationUI: 'hide' })
+      return
+    } catch (error) {
+      // Try the alternate API only if it is distinct and enabled.
+      if (!webkit || webkit === root.requestFullscreen) throw error
+    }
   }
+  if (!webkit) throw Error('Fullscreen unavailable')
+  await webkit.call(root)
 }
 
 // Never navigate to a scanned URL. Only accept a pairing invitation for this store.

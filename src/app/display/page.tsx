@@ -1,10 +1,12 @@
+import type { Metadata, Viewport } from 'next'
 import { notFound } from 'next/navigation'
 import { getTenant } from '@/lib/tenant'
 import { resolveReceiptHeader } from '@/lib/pos-buyback'
 import { CustomerDisplay } from '@/components/pos/customer-display'
 
 export const dynamic = 'force-dynamic'
-export const metadata = {manifest:'/customer-display.webmanifest',title:'お客様用画面',robots:{index:false,follow:false},appleWebApp:{capable:true,title:'お客様用画面'}}
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#f7f5f0' }
+export const metadata: Metadata = {manifest:'/customer-display.webmanifest',title:'お客様用画面',robots:{index:false,follow:false},appleWebApp:{capable:true,statusBarStyle:'black-translucent',title:'お客様用画面'}}
 
 export default async function DisplayPage() {
   const tenant=await getTenant()
