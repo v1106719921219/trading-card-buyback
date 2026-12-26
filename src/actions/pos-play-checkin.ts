@@ -145,23 +145,7 @@ async function readDoor(tenantId: string) {
   return !error && data && z.uuid().safeParse(data.value).success ? String(data.value) : null
 }
 
-// 固定QRは店舗単位。スタッフの一時受付QRと別のキーで管理する。
-export async function playDoorUrl() {
-  const { user, tenant } = await requirePosUser()
-  if (!user || tenant?.slug !== 'yamaguchi-cardshop' || user.tenant_id !== tenant.id ||
-      !tenant.line_liff_id || !tenant.line_login_channel_id || !tenant.line_channel_id) return { error: unavailable }
-  let id = await readDoor(tenant.id)
-  if (!id) {
-    const { error } = await createAdminClient().from('app_settings').insert({
-      tenant_id: tenant.id, key: doorKey(tenant.id), value: crypto.randomUUID(), description: 'プレイ席・店頭固定QR',
-    })
-    if (error && error.code !== '23505') return { error: unavailable }
-    id = await readDoor(tenant.id)
-  }
-  if (!id) return { error: unavailable }
-  return { url: 'https://liff.line.me/' + tenant.line_liff_id + '?play=self-' + id }
-}
-
+// 店頭掲示の固定QRは既存の店舗キーと照合する。POSからは発行・表示しない。
 const selfRequest = login.extend({
   action: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('open') }),

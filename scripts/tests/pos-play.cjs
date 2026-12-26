@@ -88,7 +88,6 @@ const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pu
 ;(async()=>{
   const staff = user
   for (user of [null,{tenant_id:'other',role:'admin'}]) {
-    assert.ok((await entry.playDoorUrl()).error)
     assert.ok((await entry.issuePlayInvite({size:2})).error)
     assert.ok((await api.readPlayBoard()).error)
     assert.ok((await api.changePlayBoard(null,{kind:'wait',size:1})).error)
@@ -171,10 +170,13 @@ const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pu
   assert.deepEqual(Object.keys(output).sort(),['ads','fetchedAt'])
   assert.equal((await read()).active.length,6)
   rows.delete('pos-play-v1:yamaguchi')
-  const {url}=await entry.playDoorUrl()
-  assert.equal((await entry.playDoorUrl()).url,url)
-  assert.match(url,/^https:\/\/liff\.line\.me\/liff\?play=self-/)
-  const token={id:url.split('self-')[1],idToken:'good-self',accessToken:'friend'}
+  assert.equal(entry.playDoorUrl,undefined)
+  assert.deepEqual(play.assignedDesks([12,1,4,5,8,9]),[
+    {label:'入口側',seats:[1,4]},{label:'中央',seats:[5,8]},{label:'店内奥',seats:[9,12]},
+  ])
+  const door=crypto.randomUUID()
+  rows.set('pos-play-door:yamaguchi',{value:door})
+  const token={id:door,idToken:'good-self',accessToken:'friend'}
   const self=(idToken,action)=>entry.selfPlay({...token,idToken,action})
   const join=(size,profile)=>({kind:'join',size,profile})
   const profile={name:'代表 新規',address:'登録住所'}

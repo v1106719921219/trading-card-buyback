@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { initLiff } from '@/lib/liff-client'
-import { capacity, desks, seatLabel, ticket, type PlayView } from '@/lib/pos-play'
+import { assignedDesks, capacity, desks, seatLabel, ticket, type PlayView } from '@/lib/pos-play'
 import { checkInForPlay, playProfile, selfPlay } from '@/actions/pos-play-checkin'
 
 const green = 'block w-full rounded-xl bg-emerald-700 p-4 text-center font-bold text-white disabled:opacity-50'
@@ -219,14 +219,17 @@ export function SelfPlayCheckin({ id, liffId, storeName, friendUrl }: {
       <div role="status" className="space-y-2 rounded-2xl bg-emerald-50 p-4 text-emerald-950">
         <p className="font-bold">受付 {ticket(own.no)}　{own.seats.length}名様</p>
         <h2 className="text-xl font-bold">こちらの席をご利用ください</h2>
-        <p className="flex flex-wrap justify-center gap-x-3 text-3xl font-bold">{own.seats.map(n => <span key={n}>{seatLabel(n)}</span>)}</p>
+        {assignedDesks(own.seats).map(d => <div key={d.label} className="border-t border-emerald-200 pt-2">
+          <p className="text-2xl font-bold text-emerald-800">{d.label}の卓</p>
+          <p className="flex flex-wrap justify-center gap-x-3 text-3xl font-bold">{d.seats.map(n => <span key={n}>{seatLabel(n)}</span>)}</p>
+        </div>)}
       </div>
       <div className="grid grid-cols-[1.5rem_1fr_1.5rem] items-center gap-2 text-sm">
         <span>壁側</span>
         <div className="space-y-3">
           {[...desks].reverse().map(({ label, pairs }) => <div key={label} className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-2">
             {[1, 0].map(side => <div key={side} className="contents">
-              {!side && <p className="col-span-2 text-xs font-bold">{label}の卓</p>}
+              {!side && <p className="col-span-2 text-sm font-bold">{label}の卓</p>}
               {pairs.map(pair => pair[side]).map(n => <span key={n} className={'rounded-lg py-2 ' + (own.seats.includes(n) ? 'bg-emerald-700 font-bold text-white' : 'bg-white text-stone-500')}>
                 {seatLabel(n)}{own.seats.includes(n) && ' ✓'}
               </span>)}
@@ -234,6 +237,7 @@ export function SelfPlayCheckin({ id, liffId, storeName, friendUrl }: {
           </div>)}
         </div>
         <span>通路</span>
+        <p className="col-span-3 font-bold">↑ 入口から見た配置</p>
       </div>
       <p>退席時はレジで受付番号をお伝えください。</p>
     </section>}
