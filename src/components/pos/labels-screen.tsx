@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { code128Bars } from '@/lib/code128'
 import { formatYen } from '@/lib/pos-buyback'
-import { LABEL_SIZE_PRESETS, labelConditionText, labelFontSizes, labelNameText, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
+import { LABEL_SIZE_PRESETS, labelBarcodeLayout, labelConditionText, labelFontSizes, labelNameText, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
 
 export interface LabelItem {
   id: string
@@ -134,6 +134,7 @@ export function LabelsScreen({ items, loadError, selected, q, max, fromPending =
 
 /**
  * ラベル 1 枚。上から、バーコード → 番号と状態 → 商品名（型番） → 税込の売価（2026-12-05 に並びを変更）。
+ * バーコードの高さは 2026-12-26 に 1/3 へ。空いた分は商品名の行数に回し、売価は下端に置く。
  * バーコードを上端に置くのは、値札として貼ったときにレジで読み取りやすくするため。
  */
 function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; showPrice: boolean }) {
@@ -141,15 +142,16 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
   const font = labelFontSizes(size)
   const condition = labelConditionText(item.condition_rank)
   const withPrice = showPrice && item.sale_price !== null
+  const layout = labelBarcodeLayout(size, withPrice)
   return (
     <div
       className="pos-label flex flex-col overflow-hidden rounded border bg-white text-black shadow-sm"
       style={{ width: `${size.width}mm`, height: `${size.height}mm`, padding: `${font.padding}mm ${font.paddingX}mm`, boxSizing: 'border-box', fontFamily: 'system-ui, -apple-system, "Hiragino Sans", sans-serif' }}
     >
       {/* 文字は印字できない左右の帯（3mm）の内側。バーコードは白い余白を帯に重ねて、棒の幅を保つ */}
-      <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', marginInline: `${font.barcodeInset - font.paddingX}mm` }}>
+      <div style={{ flex: `0 0 ${layout.barcodeHeight}mm`, minHeight: 0, display: 'flex', marginInline: `${font.barcodeInset - font.paddingX}mm` }}>
         {code ? (
-          // 余白（左右 10 モジュール）つき。棒は縦いっぱいに伸ばし、にじまないよう輪郭をくっきり出す
+          // 余白（左右 10 モジュール）つき。棒の幅はそのまま、高さだけ低くしている。にじまないよう輪郭をくっきり出す
           <svg viewBox={`0 0 ${code.width} 10`} preserveAspectRatio="none" shapeRendering="crispEdges" style={{ width: '100%', height: '100%' }} role="img" aria-label={`バーコード ${item.barcode}`}>
             {code.bars.map((b) => (
               <rect key={b.x} x={b.x} y={0} width={b.width} height={10} fill="#000" />
@@ -161,9 +163,9 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
         <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', letterSpacing: '0.05em' }}>{item.barcode}</span>
         {condition ? <span style={{ fontWeight: 700 }}>{condition}</span> : null}
       </div>
-      <div style={{ marginTop: '0.4mm', fontSize: `${font.name}mm`, lineHeight: 1.15, fontWeight: 700, maxHeight: `${font.name * 1.15 * font.nameLines}mm`, overflow: 'hidden', overflowWrap: 'anywhere' }}>{labelNameText(item, font.showDetail)}</div>
+      <div style={{ marginTop: '0.4mm', fontSize: `${font.name}mm`, lineHeight: 1.15, fontWeight: 700, maxHeight: `${font.name * 1.15 * layout.nameLines}mm`, overflow: 'hidden', overflowWrap: 'anywhere' }}>{labelNameText(item, font.showDetail)}</div>
       {withPrice ? (
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: '0.6mm', whiteSpace: 'nowrap' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: 'auto', paddingTop: '0.6mm', whiteSpace: 'nowrap' }}>
           <span style={{ fontSize: `${font.name}mm`, fontWeight: 700 }}>税込</span>
           <span style={{ fontSize: `${font.price}mm`, fontWeight: 800, lineHeight: 1 }}>{formatYen(item.sale_price!)}</span>
         </div>
