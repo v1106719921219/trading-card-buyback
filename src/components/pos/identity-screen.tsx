@@ -26,6 +26,7 @@ import {
   agreementText,
   GUARDIAN_RELATIONS,
   IDENTITY_DOCUMENT_TYPES,
+  birthEraYear,
   calcAge,
   guardianRelationLabel,
   identityDocumentLabel,
@@ -76,7 +77,8 @@ export function IdentityScreen({
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
-  const zero = !!useWaitingTickets() && order.inspected_total_amount === 0
+  const yamaguchi = !!useWaitingTickets()
+  const zero = yamaguchi && order.inspected_total_amount === 0
   const src = existing ?? customer
   // 本人確認書類の提示のみに統一（2026-12-04 決定）。既存の手書き記録を開いたときだけ、その内容で表示を保つ
   const [method] = useState<IdentityMethod>(existing?.method ?? 'id_document')
@@ -115,6 +117,9 @@ export function IdentityScreen({
 
   const doc = IDENTITY_DOCUMENT_TYPES.find((d) => d.value === docType)
   const age = birth ? calcAge(birth) : null
+  const era = yamaguchi && birthYear
+    ? birthEraYear(Number(birthYear), Number(birthMonth) || undefined, Number(birthDay) || undefined)
+    : ''
   const minor = age !== null && isMinor(age)
   const canReuse = !!customer?.last_verified_at && !existing
   const guardianCheck = age === null ? { ok: false as const, error: '' } : validateGuardianConsent(age, { guardian_name: guardianName, guardian_relation: guardianRelation, guardian_signature: guardianSignature })
@@ -287,40 +292,45 @@ export function IdentityScreen({
                 <span className="text-muted-foreground">住所</span>
                 <Input value={address} onChange={(e) => setAddress(e.target.value)} className="mt-1 h-11" placeholder="山口県山口市○○1-2-3" />
               </label>
-              <label className="text-sm">
-                <span className="text-muted-foreground">生年月日</span>
-                <div className="mt-1 grid grid-cols-3 gap-2">
-                  <Select value={birthYear} onValueChange={setBirthYear}>
-                    <SelectTrigger className="h-11"><SelectValue placeholder="年" /></SelectTrigger>
-                    <SelectContent>
-                      {BIRTH_YEARS.map((y) => (
-                        <SelectItem key={y} value={String(y)}>{y}年</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select value={birthMonth} onValueChange={setBirthMonth}>
-                    <SelectTrigger className="h-11"><SelectValue placeholder="月" /></SelectTrigger>
-                    <SelectContent>
-                      {BIRTH_MONTHS.map((m) => (
-                        <SelectItem key={m} value={String(m)}>{m}月</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select value={birthDay} onValueChange={setBirthDay}>
-                    <SelectTrigger className="h-11"><SelectValue placeholder="日" /></SelectTrigger>
-                    <SelectContent>
-                      {birthDayOptions.map((d) => (
-                        <SelectItem key={d} value={String(d)}>{d}日</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              <div className="flex flex-wrap items-start gap-x-6 gap-y-2 sm:col-span-2">
+                <div className="text-sm">
+                  <span className="text-muted-foreground">生年月日</span>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <Select value={birthYear} onValueChange={setBirthYear}>
+                      <SelectTrigger aria-label="生年" className="data-[size=default]:h-11">
+                        <SelectValue placeholder="年">{birthYear ? birthYear + '年' + (era ? '（' + era + '）' : '') : undefined}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {BIRTH_YEARS.map((y) => (
+                          <SelectItem key={y} value={String(y)}>{y}年{yamaguchi && '（' + birthEraYear(y) + '）'}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select value={birthMonth} onValueChange={setBirthMonth}>
+                      <SelectTrigger aria-label="生月" className="data-[size=default]:h-11"><SelectValue placeholder="月" /></SelectTrigger>
+                      <SelectContent>
+                        {BIRTH_MONTHS.map((m) => (
+                          <SelectItem key={m} value={String(m)}>{m}月</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select value={birthDay} onValueChange={setBirthDay}>
+                      <SelectTrigger aria-label="生日" className="data-[size=default]:h-11"><SelectValue placeholder="日" /></SelectTrigger>
+                      <SelectContent>
+                        {birthDayOptions.map((d) => (
+                          <SelectItem key={d} value={String(d)}>{d}日</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {yamaguchi && birth && age === null && <p role="alert" className="mt-1 text-destructive">生年月日を確認してください。</p>}
                 </div>
-              </label>
-              <div className="text-sm">
-                <span className="text-muted-foreground">年齢（自動）</span>
-                <div className={['mt-1 flex h-11 items-center text-lg font-bold', minor ? 'text-destructive' : ''].join(' ')}>
-                  {age === null ? '—' : `${age} 歳`}
-                  {minor ? <span className="ml-2 rounded-full bg-destructive px-2 py-0.5 text-xs text-white">18 歳未満</span> : null}
+                <div className="text-sm">
+                  <span className="text-muted-foreground">年齢（自動）</span>
+                  <div className={['mt-1 flex h-11 items-center text-lg font-bold', minor ? 'text-destructive' : ''].join(' ')}>
+                    {age === null ? '—' : `${age} 歳`}
+                    {minor ? <span className="ml-2 rounded-full bg-destructive px-2 py-0.5 text-xs text-white">18 歳未満</span> : null}
+                  </div>
                 </div>
               </div>
             </div>

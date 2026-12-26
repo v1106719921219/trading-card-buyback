@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowLeft, ArrowRight, Check, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { returnGradingItem, updateAppraisalItem } from '@/actions/pos-buyback'
+import { BatchReturn } from './batch-return'
 import { BuySteps } from '@/components/pos/buy-steps'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -127,7 +128,10 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
             {saving && '保存中…　'}設定済み {singles.length - missing.length} / {singles.length} 行
           </span>
         </div>
-        <p className="text-xs text-muted-foreground">一部を返すときは「返却」で枚数を指定してください。選んだランクは残りの全枚数に適用されます。</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">一部を返すときは「返却」で枚数を指定してください。選んだランクは残りの全枚数に適用されます。</p>
+          {singles.length > 1 && <BatchReturn stage="grading" order={order} items={items} disabled={busy} />}
+        </div>
         {!ranks.length && <p role="alert" className="text-destructive">状態ランクを読み込めません。「設定」で有効なランクをご確認ください。</p>}
         {singles.map((item, index) => {
           const pending = originals.get(item.id) !== item

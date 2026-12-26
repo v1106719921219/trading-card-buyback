@@ -240,6 +240,22 @@ export function identityMethodLabel(method: IdentityMethod, documentType: string
   return method === 'handwritten' ? '面前での手書き' : `${identityDocumentLabel(documentType)}の提示`
 }
 
+const eraYear = new Intl.DateTimeFormat('ja-JP-u-ca-japanese', {
+  timeZone: 'UTC', era: 'long', year: 'numeric',
+})
+
+/** 年の候補では改元前後を併記し、日付が決まれば当日の元号だけを表示する。 */
+export function birthEraYear(year: number, month?: number, day?: number): string {
+  if (month !== undefined && day !== undefined) {
+    const date = new Date(Date.UTC(year, month - 1, day))
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return ''
+    return eraYear.format(date)
+  }
+  const first = eraYear.format(Date.UTC(year, 0, 1))
+  const last = eraYear.format(Date.UTC(year, 11, 31))
+  return first === last ? first : first + '／' + last
+}
+
 /** 生年月日（YYYY-MM-DD）から、基準日（JST の今日）時点の満年齢。形式が不正なら null */
 export function calcAge(birthDate: string, at: Date = new Date()): number | null {
   const m = birthDate.match(/^(\d{4})-(\d{2})-(\d{2})$/)

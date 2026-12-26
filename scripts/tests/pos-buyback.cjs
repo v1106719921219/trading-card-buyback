@@ -182,3 +182,14 @@ assert.equal(ps.safeValidatePriceBands([{ ...bands[1], buy_price: '' }]).ok, fal
 assert.equal(ps.safeValidatePriceBands([{ ...bands[1], buy_price: '1,000', sell_price: '' }]).value[0].buy_price, 1000);
 assert.equal(ps.safeValidatePriceBands([]).ok, true);
 console.log('PASS pos-settings');
+
+assert.equal(pb.birthEraYear(1992), '平成4年')
+assert.equal(pb.birthEraYear(1989), '昭和64年／平成元年')
+assert.equal(pb.birthEraYear(2019), '平成31年／令和元年')
+for (const [y,m,d,expected] of [
+  [1926,12,24,'大正15年'],[1926,12,25,'昭和元年'],
+  [1989,1,7,'昭和64年'],[1989,1,8,'平成元年'],
+  [2019,4,30,'平成31年'],[2019,5,1,'令和元年'],
+  [2000,2,29,'平成12年'],[2001,2,29,''],
+]) assert.equal(pb.birthEraYear(y,m,d),expected)
+console.log('PASS birth years and era transitions')
