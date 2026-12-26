@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { code128Bars } from '@/lib/code128'
 import { formatYen } from '@/lib/pos-buyback'
-import { LABEL_SIZE_PRESETS, labelBarcodeLayout, labelConditionText, labelFontSizes, labelNameText, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
+import { LABEL_SIZE_PRESETS, NAME_LINE_HEIGHT, labelBarcodeLayout, labelConditionText, labelFontSizes, labelNameText, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
 
 export interface LabelItem {
   id: string
@@ -163,10 +163,10 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
         <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', letterSpacing: '0.05em' }}>{item.barcode}</span>
         {condition ? <span style={{ fontWeight: 700 }}>{condition}</span> : null}
       </div>
-      <div style={{ marginTop: '0.4mm', fontSize: `${font.name}mm`, lineHeight: 1.15, fontWeight: 700, maxHeight: `${font.name * 1.15 * layout.nameLines}mm`, overflow: 'hidden', overflowWrap: 'anywhere' }}>{labelNameText(item, font.showDetail)}</div>
+      <div style={{ marginTop: '0.4mm', fontSize: `${font.name}mm`, lineHeight: NAME_LINE_HEIGHT, fontWeight: 700, maxHeight: `${font.name * NAME_LINE_HEIGHT * layout.nameLines}mm`, overflow: 'hidden', overflowWrap: 'anywhere' }}>{labelNameText(item, font.showDetail)}</div>
       {withPrice ? (
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: 'auto', paddingTop: '0.6mm', whiteSpace: 'nowrap' }}>
-          <span style={{ fontSize: `${font.name}mm`, fontWeight: 700 }}>税込</span>
+          <span style={{ fontSize: `${font.name}mm`, fontWeight: 700, lineHeight: 1 }}>税込</span>
           <span style={{ fontSize: `${font.price}mm`, fontWeight: 800, lineHeight: 1 }}>{formatYen(item.sale_price!)}</span>
         </div>
       ) : null}

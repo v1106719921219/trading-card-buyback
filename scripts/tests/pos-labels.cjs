@@ -57,13 +57,13 @@ assert.equal(l.labelFontSizes({ width: 42, height: 29 }).barcodeInset, 1.5);
 assert.equal(l.labelFontSizes({ width: 20, height: 29 }).barcodeInset, 3.5);
 assert.equal(l.labelFontSizes({ width: 62, height: 20 }).showDetail, false);
 assert.equal(l.labelFontSizes({ width: 62, height: 29 }).nameLines, 2);
-// バーコードの高さ: 縦いっぱいのときの 1/3（下限 3mm）。空いた分は商品名の行数へ。全部足してもラベルの高さを超えない
+// バーコードの高さ: ラベルの高さの 1/8（下限 3mm）。空いた分は商品名の行数へ。全部足してもラベルの高さを超えない
 for (const p of l.LABEL_SIZE_PRESETS) for (const withPrice of [true, false]) {
   const f = l.labelFontSizes(p.size), b = l.labelBarcodeLayout(p.size, withPrice);
   assert.ok(b.barcodeHeight >= l.BARCODE_MIN_HEIGHT, p.key);
   assert.ok(b.nameLines >= f.nameLines, p.key);
   assert.ok(b.foldGap >= 0 && b.foldGap <= l.BARCODE_FOLD_GAP, p.key);
-  const used = f.padding * 2 + b.barcodeHeight + b.foldGap + (0.4 + f.detail * 1.2 + 0.3 + 0.2) + 0.4 + f.name * 1.15 * b.nameLines + (withPrice ? 0.6 + f.price : 0);
+  const used = f.padding * 2 + b.barcodeHeight + b.foldGap + (0.4 + f.detail * 1.2 + 0.3 + 0.2) + 0.4 + f.name * l.NAME_LINE_HEIGHT * b.nameLines + (withPrice ? 0.6 + f.price : 0);
   assert.ok(used <= p.size.height + 1e-6, p.key + ' ' + used);
 }
 same(l.labelBarcodeLayout({ width: 42, height: 29 }, true), { barcodeHeight: 3.6, foldGap: 3, nameLines: 3 });

@@ -56,7 +56,8 @@ export function labelFontSizes(size: LabelSize): { padding: number; paddingX: nu
     padding,
     paddingX,
     barcodeInset: firstBar >= paddingX ? padding : paddingX,
-    name: tall ? 3.4 : small ? 2.4 : 2.8,
+    // 2026-12-26 に商品名を 1 割ほど大きくした（2.8 → 3.1 など）
+    name: tall ? 3.8 : small ? 2.7 : 3.1,
     nameLines: small ? 1 : 2,
     detail: tall ? 2.4 : 2,
     price: tall ? 5.5 : small ? 3.6 : 4.4,
@@ -64,8 +65,15 @@ export function labelFontSizes(size: LabelSize): { padding: number; paddingX: nu
   }
 }
 
-/** バーコードの高さを、縦いっぱいに伸ばしていたときの何分の 1 にするか（2026-12-26 に 1/3 へ。幅は読み取りのため変えない） */
-export const BARCODE_HEIGHT_RATIO = 1 / 3
+/** 商品名の行の高さ（文字の大きさに対する倍率）。文字を大きくしても行数を保てるよう、少し詰めている */
+export const NAME_LINE_HEIGHT = 1.1
+
+/**
+ * バーコードの高さの、ラベルの高さに対する割合。42 × 29 mm で 3.6mm。
+ * 2026-12-26 に、縦いっぱいに伸ばしていたとき（約 11mm）の約 1/3 にした。幅は読み取りのため変えない。
+ * 文字の大きさを変えてもバーコードの高さが変わらないよう、ラベルの高さだけから決める。
+ */
+export const BARCODE_HEIGHT_RATIO = 1 / 8
 /** バーコードの高さの下限（mm）。これより低いとスキャナの線を当てにくい */
 export const BARCODE_MIN_HEIGHT = 3
 /** バーコードの下にあける幅（mm）。ここで折り返して貼るので、折り目が棒や文字にかからないようにする（2026-12-26） */
@@ -78,13 +86,14 @@ export const BARCODE_FOLD_GAP = 3
  */
 export function labelBarcodeLayout(size: LabelSize, withPrice: boolean): { barcodeHeight: number; foldGap: number; nameLines: number } {
   const f = labelFontSizes(size)
-  const lineHeight = f.name * 1.15
+  const lineHeight = f.name * NAME_LINE_HEIGHT
   // 番号と状態の行（上の余白 0.4 + 文字 + 下の余白 0.3 + 線 0.2）、売価の行（上の余白 0.6 + 文字）、商品名の上の余白 0.4
   const fixed = f.padding * 2 + (0.4 + f.detail * 1.2 + 0.3 + 0.2) + 0.4 + (withPrice ? 0.6 + f.price : 0)
-  const full = Math.max(0, size.height - fixed - lineHeight * f.nameLines)
-  const barcodeHeight = Math.round(Math.min(full, Math.max(BARCODE_MIN_HEIGHT, full * BARCODE_HEIGHT_RATIO)) * 10) / 10
+  const room = Math.max(0, size.height - fixed - lineHeight * f.nameLines)
+  const barcodeHeight = Math.round(Math.min(room, Math.max(BARCODE_MIN_HEIGHT, size.height * BARCODE_HEIGHT_RATIO)) * 10) / 10
   const foldGap = Math.round(Math.min(BARCODE_FOLD_GAP, Math.max(0, size.height - fixed - barcodeHeight - lineHeight * f.nameLines)) * 10) / 10
-  const nameLines = Math.max(f.nameLines, Math.floor((size.height - fixed - barcodeHeight - foldGap + 1e-9) / lineHeight))
+  // 行を増やすのは 0.3mm の余裕があるときだけ（ぎりぎりだと、最後の行が売価の行に押されて半分欠ける）
+  const nameLines = Math.max(f.nameLines, Math.floor((size.height - fixed - barcodeHeight - foldGap - 0.3) / lineHeight))
   return { barcodeHeight, foldGap, nameLines }
 }
 
