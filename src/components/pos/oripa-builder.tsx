@@ -1,5 +1,6 @@
 'use client'
 
+import { saleRoundingLabel, enteredSale, type StorePricing } from '@/lib/pos-prices'
 import { useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -40,7 +41,7 @@ const toInt = (s: string) => (s.trim() === '' ? NaN : Number(s))
  * 候補は外す・足す・点数を変えることができ、すべての等級が本数ちょうどになったら確定できる。
  * 確定するまで在庫は動かない（候補は画面の中だけ。画面を閉じると消える）。
  */
-export function OripaBuilder() {
+export function OripaBuilder({ pricing }: { pricing: StorePricing }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [name, setName] = useState('')
@@ -67,8 +68,8 @@ export function OripaBuilder() {
     const parsed = tiers.map((t) => ({ name: t.name, count: toInt(t.count), unitValue: t.unitValue.trim() === '' ? null : Number(t.unitValue) }))
     // 最後の等級（通常枠）の本数は、口数からほかの本数を引いた残り
     if (parsed.length > 0) parsed[parsed.length - 1] = { ...parsed[parsed.length - 1], count: normalTierCount(s, parsed), unitValue: null }
-    return { slots: s, unitPrice: toInt(unitPrice), ratePercent: rate.trim() === '' ? NaN : Number(rate), tiers: parsed }
-  }, [slots, unitPrice, rate, tiers])
+    return { slots: s, unitPrice: enteredSale(toInt(unitPrice), pricing), ratePercent: rate.trim() === '' ? NaN : Number(rate), tiers: parsed }
+  }, [slots, unitPrice, rate, tiers, pricing])
   const planError = validateOripaPlan(plan)
   const summary = summarizeOripa(plan, lines)
   const targets = planError ? [] : oripaTierTargets(plan)
@@ -179,6 +180,10 @@ export function OripaBuilder() {
             <label className="block text-sm">
               <span className="text-muted-foreground">1 口の値段（税込・円）</span>
               <Input value={unitPrice} onChange={(e) => setUnitPrice(digits(e.target.value))} inputMode="numeric" className="mt-1 h-11 text-right tabular-nums" />
+              {pricing.enforceSaleUnit && <span className="text-xs text-muted-foreground">
+                {saleRoundingLabel}
+                {Number.isFinite(plan.unitPrice) && <b> 1口 {formatYen(plan.unitPrice)}</b>}
+              </span>}
             </label>
             <label className="block text-sm">
               <span className="text-muted-foreground">還元率（%）</span>

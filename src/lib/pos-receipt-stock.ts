@@ -4,6 +4,7 @@ import { formatDateTimeJst, intakeNumberFromOrderNumber } from './pos-buyback'
 export type StockItem = InventoryItem & {
   receipt?: { order_number: string; created_at: string } | null
   lineTime?: string
+  retailPrice?: number | null
 }
 
 export function receiptDigits(value: string) {

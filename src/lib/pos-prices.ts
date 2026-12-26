@@ -18,6 +18,7 @@ export interface StorePricing {
   /** 売価の上乗せ率（1.10 = 仕入単価の +10%） */
   saleMarkupRate: number
   saleRoundUnit: number
+  enforceSaleUnit?: boolean
 }
 
 export const DEFAULT_STORE_PRICING: StorePricing = { buyRate: 0.95, buyRoundUnit: 10, saleMarkupRate: 1.1, saleRoundUnit: 10 }
@@ -34,6 +35,7 @@ const unit = (v: unknown, fallback: number): number => {
 
 /** テナントの設定から価格の決め方を読む。移行前（列が無い）でも既定値で動く */
 export function pricingFromTenant(tenant: {
+  slug?: string
   store_price_rate?: number | string | null
   store_buy_round_unit?: number | null
   store_sale_markup_rate?: number | string | null
@@ -45,6 +47,7 @@ export function pricingFromTenant(tenant: {
     buyRate: buyRate !== null && buyRate > 0 && buyRate <= 2 ? buyRate : 1,
     buyRoundUnit: unit(tenant?.store_buy_round_unit, DEFAULT_STORE_PRICING.buyRoundUnit),
     saleMarkupRate: markup !== null && markup >= 1 && markup <= 5 ? markup : DEFAULT_STORE_PRICING.saleMarkupRate,
+    ...(tenant?.slug === 'yamaguchi-cardshop' ? { enforceSaleUnit: true } : {}),
     saleRoundUnit: unit(tenant?.store_sale_round_unit, DEFAULT_STORE_PRICING.saleRoundUnit),
   }
 }
@@ -60,12 +63,29 @@ export function storeBuyPrice(onlinePrice: number | null | undefined, pricing: S
   return Math.floor((Math.trunc(price) * basisPoints(pricing.buyRate)) / (10000 * u)) * u
 }
 
+/** 税込の単価を切り上げた後、確認できた通販販売価格を上限にする。 */
+export function roundedSale(price: number, step: number, retail?: number | null): number {
+  const rounded = Math.ceil(price / step) * step
+  return retail != null && Number.isSafeInteger(retail) && retail > 0 ? Math.min(rounded, retail) : rounded
+}
+
+export const saleRoundingLabel = '1,000円未満は10円単位、1,000円以上は100円単位で切り上げ'
+
+export function yamaguchiSale(price: number, retail?: number | null) {
+  return roundedSale(price, price < 1000 ? 10 : 100, retail)
+}
+
+export function enteredSale(price: number, pricing: StorePricing, retail?: number | null): number {
+  if (!pricing.enforceSaleUnit || !Number.isSafeInteger(price) || price < 0 || price > 100_000_000) return price
+  return yamaguchiSale(price, retail)
+}
+
 /** 仕入単価から売価の初期値（切り上げ）。仕入単価が 0 以下なら null（手で入れる） */
 export function storeSalePrice(cost: number | null | undefined, pricing: StorePricing): number | null {
   const c = num(cost)
   if (c === null || c <= 0) return null
-  const u = pricing.saleRoundUnit
-  return Math.ceil((Math.trunc(c) * basisPoints(pricing.saleMarkupRate)) / (10000 * u)) * u
+  const raw = Math.trunc(c) * basisPoints(pricing.saleMarkupRate) / 10000
+  return pricing.enforceSaleUnit ? yamaguchiSale(raw) : roundedSale(raw, pricing.saleRoundUnit)
 }
 
 export interface ResolvedBuyPrice {
@@ -156,5 +176,5 @@ export function searchTerms(query: string | null | undefined): string[] {
 /** 価格の決め方を 1 行で説明する（価格表・設定の見出し用） */
 export function describePricing(pricing: StorePricing): string {
   const pct = (n: number) => `${Math.round(n * 10000) / 100}%`
-  return `買取 = 通販の ${pct(pricing.buyRate)}（${pricing.buyRoundUnit} 円単位で切り捨て）／売価 = 仕入単価の +${pct(pricing.saleMarkupRate - 1)}（${pricing.saleRoundUnit} 円単位で切り上げ）`
+  return `買取 = 通販の ${pct(pricing.buyRate)}（${pricing.buyRoundUnit} 円単位で切り捨て）／売価 = 仕入単価の +${pct(pricing.saleMarkupRate - 1)}（${pricing.enforceSaleUnit ? saleRoundingLabel : pricing.saleRoundUnit + ' 円単位で切り上げ'}）`
 }

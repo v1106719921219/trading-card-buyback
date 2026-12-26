@@ -16,6 +16,7 @@ import { revalidatePath } from 'next/cache'
 import { sanitizeError } from '@/lib/security'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { enteredSale, pricingFromTenant } from '@/lib/pos-prices'
 import { requirePosUser } from '@/lib/pos-auth'
 import { signAdminLinkToken } from '@/lib/line-store'
 import { hashKioskKey, newKioskKey } from '@/lib/pos-kiosk'
@@ -298,7 +299,7 @@ const bandInputSchema = z.object({
 })
 
 export async function savePriceBands(inputs: PriceBandInput[]): Promise<ActionResult<{ bands: PriceBand[]; deactivated: string[] }>> {
-  const { user, error } = await requirePosUser(['admin'])
+  const { user, tenant, error } = await requirePosUser(['admin'])
   if (error || !user) return { error }
   const parsed = z.array(bandInputSchema).max(30).safeParse(inputs)
   if (!parsed.success) return { error: '価格帯の入力を確認してください' }
@@ -307,11 +308,16 @@ export async function savePriceBands(inputs: PriceBandInput[]): Promise<ActionRe
   const values = check.value
 
   const db = await createClient()
-const { data: existing, error: loadErr } = await db.from('price_bands').select('id, label, stock_quantity').eq('tenant_id', user.tenant_id)
+  const { data: existing, error: loadErr } = await db.from('price_bands').select('id, label, stock_quantity, sell_price').eq('tenant_id', user.tenant_id)
   if (loadErr) return { error: sanitizeError(loadErr) }
   const existingIds = new Set((existing ?? []).map((b) => b.id))
   for (const v of values) if (v.id && !existingIds.has(v.id)) return { error: '価格帯が他で変更されています。再読み込みしてください' }
 
+  const pricing = pricingFromTenant(tenant)
+  for (const v of values) {
+    if (v.sell_price == null || existing?.find(b => b.id === v.id)?.sell_price === v.sell_price) continue
+    if (enteredSale(v.sell_price, pricing) !== v.sell_price) return { error: '売価の端数設定が変わりました。再読み込みしてください' }
+  }
   const keptIds = new Set(values.map((v) => v.id).filter((id): id is string => !!id))
   const removed = (existing ?? []).filter((b) => !keptIds.has(b.id))
   const deactivated: string[] = []

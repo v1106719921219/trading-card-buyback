@@ -1,3 +1,5 @@
+import { yamaguchiSale } from '@/lib/pos-prices'
+
 export const arRates = { A: 95, B: 85, C: 75, D: 50 } as const
 export type ArGrade = keyof typeof arRates
 export type ArUnit = { lot: string; day: string; line: number; cost: number }
@@ -14,7 +16,7 @@ export type ArDisplay = Omit<ArCard, 'units'> & {
 }
 
 export function arPrice(base: number, grade: ArGrade) {
-  return Math.floor(base * arRates[grade] / 100)
+  return yamaguchiSale(base * arRates[grade] / 100, base)
 }
 
 export function arMatch(card: ArDisplay, query: string) {

@@ -1,3 +1,5 @@
+import { getTenant } from '@/lib/tenant'
+import { pricingFromTenant } from '@/lib/pos-prices'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/actions/auth'
 import { canSeePosFigures } from '@/lib/store-mode'
@@ -9,5 +11,5 @@ export const dynamic = 'force-dynamic'
 export default async function PosOripaNewPage() {
   const me = await getCurrentUser()
   if (!canSeePosFigures(me?.role)) redirect('/pos')
-  return <OripaBuilder />
+  return <OripaBuilder pricing={pricingFromTenant(await getTenant())} />
 }
