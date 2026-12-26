@@ -34,6 +34,15 @@ for (const bg of [255,0]) {
 for (const [w,h,width,height] of [[192,192,192,192],[192,140,0,0],[192,140,162,120],[137,192,137,192]]) {
   assert.equal(lib.cardTransform(fixture(w,h,0,0,width,height),w,h),'')
 }
+// 上段の拡大見本が独立しているM2aの箔押しエラー品。カードの端まで残す。
+const sample = fixture(192,140,65,41,62,88)
+const cardOnly = lib.cardTransform(sample,192,140)
+assert.match(cardOnly, /scale\(2\.82/)
+for (let y=11; y<=36; y++) sample.fill(70, (y*192+32)*4, (y*192+160)*4)
+assert.equal(lib.cardTransform(sample,192,140),cardOnly)
+// 帯がカードとつながっていれば勝手に分割しない。
+for (let y=37; y<=40; y++) sample.fill(70, (y*192+65)*4, (y*192+127)*4)
+assert.equal(lib.cardTransform(sample,192,140),'')
 // M6 RR の実際の画像サイズで、正方形限定の処理に戻らないことを確認する。
 const canvas = {getContext:()=>({
   drawImage:()=>{},
