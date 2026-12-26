@@ -8,6 +8,7 @@ import {
   BookOpen,
   ClipboardList,
   Gift,
+  Gamepad2,
   History,
   Home,
   Landmark,
@@ -46,6 +47,7 @@ const RAIL_ITEMS: RailItem[] = [
   { href: '/pos/standby', label: '待機', icon: LayoutGrid },
   { href: '/pos/buy', label: '買取', icon: ClipboardList },
   { href: '/pos/sell', label: '販売', icon: ShoppingCart },
+  { href: '/pos/play', label: 'プレイ席', icon: Gamepad2 },
   { href: '/pos/stock', label: '在庫', icon: Package },
   { href: '/pos/prices', label: '価格表', icon: Tags },
   // 作る・終了するのは admin / manager（仕入れ値と粗利が出る）。スタッフは販売画面のボタンから売る
@@ -80,6 +82,7 @@ export function PosShell({
   profile,
   tenantName,
   transfersEnabled = false,
+  playEnabled = false,
   operatorName,
   badges,
   children,
@@ -87,6 +90,7 @@ export function PosShell({
   profile: Profile
   tenantName: string
   transfersEnabled?: boolean
+  playEnabled?: boolean
   operatorName?: string | null
   /** メニューに出す件数（href ごと）。0 は出さない。例: 在庫 = 名前確認待ち */
   badges?: Record<string, number>
@@ -149,7 +153,7 @@ export function PosShell({
         {/* 店舗のロゴ（通販の管理画面と見分けがつくように）。細い左メニューに収まる幅で出す */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/store/logo-stacked.png" alt={tenantName} width={64} height={29} className="mx-auto mb-2 mt-1 hidden h-auto w-16 md:block" />
-        {visibleRailItems(RAIL_ITEMS.filter(item => transfersEnabled || item.href !== '/pos/transfers'), profile.role).map((item) => {
+        {visibleRailItems(RAIL_ITEMS.filter(item => (transfersEnabled || item.href !== '/pos/transfers') && (playEnabled || item.href !== '/pos/play')), profile.role).map((item) => {
           const on = isActive(pathname, item)
           const Icon = item.icon
           const badge = liveBadges[item.href] ?? 0

@@ -74,6 +74,7 @@ export default async function PosLayout({ children }: { children: React.ReactNod
   return (
     <PosShell
       profile={profile as Profile}
+      playEnabled={tenant.slug === 'yamaguchi-cardshop'}
       transfersEnabled={tenant.slug === 'yamaguchi-cardshop'}
       tenantName={resolveReceiptHeader(tenant).store_name}
       operatorName={operatorName}
