@@ -35,11 +35,12 @@ import {
   ResponsiveContainer,
   LabelList,
 } from 'recharts'
-import { jstDate, pricesAtJstDate, normalizeSearchText } from '@/lib/price-history-view'
+import { jstDate, pricesAtJstDate, normalizeSearchText, indexHistoryProduct, historySearch, shorterCardQuery } from '@/lib/price-history-view'
 import type { Category, Subcategory, Product } from '@/types/database'
 
 type HistoryWithRelations = { id: string; product_id: string; old_price: number; new_price: number; changed_at: string }
-type CatalogProduct = Pick<Product, 'id' | 'name' | 'price' | 'category_id' | 'subcategory_id'>
+type ProductRow = Pick<Product, 'id' | 'name' | 'model_number' | 'set_number' | 'price' | 'category_id' | 'subcategory_id'>
+type CatalogProduct = ReturnType<typeof indexHistoryProduct<ProductRow>>
 type ProductWithRelations = CatalogProduct & { category: Category; subcategory: Subcategory | null }
 
 type BuybackRecord = {
@@ -61,6 +62,8 @@ export default function PriceHistoryPage() {
   const [categories, setCategories] = useState<Category[]>([])
   const [subcategories, setSubcategories] = useState<Subcategory[]>([])
   const [selectedBuybackProduct, setSelectedBuybackProduct] = useState<string>('')
+  const [match, setMatch] = useState<CatalogProduct | null>(null)
+  const [suggestionLimit, setSuggestionLimit] = useState(10)
   const [buybackRecords, setBuybackRecords] = useState<BuybackRecord[]>([])
   const [buybackLoading, setBuybackLoading] = useState(false)
   const buybackRequest = useRef(0)
@@ -96,12 +99,13 @@ export default function PriceHistoryPage() {
         setCategories(cats.data ?? [])
         setSubcategories(subs.data ?? [])
         const buffered: CatalogProduct[] = []
-        const result = await fetchAllUuidRows<CatalogProduct>((after, size, lower, upper) => {
-          let q = supabase.from('products').select('id,name,price,category_id,subcategory_id')
+        const result = await fetchAllUuidRows<CatalogProduct>(async (after, size, lower, upper) => {
+          let q = supabase.from('products').select('id,name,model_number,set_number,price,category_id,subcategory_id')
             .eq('is_active', true).order('id').gte('id', lower).limit(size)
           if (upper) q = q.lt('id', upper)
           if (after) q = q.gt('id', after)
-          return q
+          const { data, error } = await q
+          return { data: data?.map(indexHistoryProduct) ?? null, error }
         }, { shouldContinue: () => !cancelled, onBatch: batch => {
           if (cancelled) return
           buffered.push(...batch)
@@ -156,22 +160,24 @@ export default function PriceHistoryPage() {
   }, [products, categories, subcategories])
   const pricesReady = isToday || historyReady
   // 商品選択時にその商品の買取データを取得
-  async function fetchBuybackData(productName: string) {
+  async function fetchBuybackData(product: CatalogProduct) {
     const request = ++buybackRequest.current
-    setSelectedBuybackProduct(productName)
+    setMatch(product)
+    setSelectedBuybackProduct(product.name)
     setBuybackRecords([])
     setBuybackLoading(true)
     try {
       // 全件取得（1000件ずつ）
       const PAGE_SIZE = 1000
-      let all: { psa_cert_numbers: string[] | null; unit_price: number; quantity: number; inspected_quantity: number | null; order: unknown }[] = []
+      let all: { product_id: string | null; psa_cert_numbers: string[] | null; unit_price: number; quantity: number; inspected_quantity: number | null; order: unknown }[] = []
       let offset = 0
       let hasMore = true
       while (hasMore) {
         const res = await supabase
           .from('order_items')
-          .select('psa_cert_numbers, unit_price, quantity, inspected_quantity, order:orders(order_number, created_at, status)')
-          .eq('product_name', productName)
+          .select('product_id, psa_cert_numbers, unit_price, quantity, inspected_quantity, order:orders(order_number, created_at, status)')
+          .eq('product_name', product.name)
+          .order('id')
           .range(offset, offset + PAGE_SIZE - 1)
         if (request !== buybackRequest.current) return
         if (res.error) throw res.error
@@ -182,6 +188,8 @@ export default function PriceHistoryPage() {
 
       const records: BuybackRecord[] = []
       for (const item of all) {
+        // 同名の別型番の実績は混ぜない。商品ID未登録の旧明細は従来どおり名称で扱う。
+        if (item.product_id && item.product_id !== product.id) continue
         const order = item.order as { order_number: string; created_at: string; status: string } | null
         if (!order) continue
         if (!['検品完了', '振込済', '振込確認済'].includes(order.status)) continue
@@ -228,13 +236,33 @@ export default function PriceHistoryPage() {
 
   // フィルタ済み全商品
   const filteredProducts = useMemo(() => {
+    const matches = historySearch(search)
     return displayProducts.filter((p) => {
       if (filterCategory !== 'all' && p.category_id !== filterCategory) return false
       if (filterSubcategory !== 'all' && p.subcategory_id !== filterSubcategory) return false
-      if (search && !normalizeSearchText(p.name).includes(normalizeSearchText(search))) return false
-      return true
+      return matches(p)
     })
   }, [displayProducts, filterCategory, filterSubcategory, search])
+
+  const shorterSearch = catalogReady && !filteredProducts.length ? shorterCardQuery(search) : ''
+  const graphSearch = normalizeSearchText(selectedBuybackProduct)
+  const suggestions = useMemo(() => graphSearch && !match
+    ? products.filter(historySearch(graphSearch)) : [], [products, graphSearch, match])
+  const shorterGraphSearch = catalogReady && !match && !suggestions.length ? shorterCardQuery(graphSearch) : ''
+
+  function changeGraphSearch(value: string) {
+    setSuggestionLimit(10)
+    const exact = catalogReady && value ? products.filter(p => p.name === value) : []
+    if (exact.length === 1) {
+      void fetchBuybackData(exact[0])
+      return
+    }
+    buybackRequest.current++
+    setMatch(null)
+    setBuybackLoading(false)
+    setSelectedBuybackProduct(value)
+    setBuybackRecords([])
+  }
 
   // カテゴリ別にグルーピング
   const groupedProducts = useMemo(() => {
@@ -330,7 +358,8 @@ export default function PriceHistoryPage() {
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="商品名で検索..."
+            aria-label="価格一覧を検索"
+            placeholder="商品名・型番・セット番号"
             value={search}
             onChange={(e) => { setVisibleCount(100); setSearch(e.target.value) }}
             className="pl-9"
@@ -340,13 +369,8 @@ export default function PriceHistoryPage() {
 
       {/* 買取実績グラフ */}
       {(() => {
-        const buybackSearch = normalizeSearchText(selectedBuybackProduct)
-        const suggestions = buybackSearch.length >= 1
-          ? products.filter((p) => normalizeSearchText(p.name).includes(buybackSearch)).slice(0, 10)
-          : []
-        const match = products.find((p) => p.name === selectedBuybackProduct)
         const subcategory = subcategories.find(s => s.id === match?.subcategory_id)
-        const showCerts = /psa/.test(buybackSearch) || /psa/i.test(subcategory?.name ?? '') ||
+        const showCerts = /psa/.test(graphSearch) || /psa/i.test(subcategory?.name ?? '') ||
           buybackRecords.some(r => r.certs.length > 0)
 
         const chartData: ChartRecord[] = buybackRecords.map((r) => ({
@@ -388,33 +412,39 @@ export default function PriceHistoryPage() {
               <div className="relative w-full sm:w-[400px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="商品名を入力して検索..."
+                  aria-label="買取実績を検索"
+                  placeholder="商品名・型番・セット番号（例 110/110）"
                   value={selectedBuybackProduct}
-                  onChange={(e) => {
-                    const value = e.target.value
-                    if (products.some(p => p.name === value)) {
-                      void fetchBuybackData(value)
-                      return
-                    }
-                    buybackRequest.current++
-                    setBuybackLoading(false)
-                    setSelectedBuybackProduct(value)
-                    setBuybackRecords([])
-                  }}
+                  onChange={e => changeGraphSearch(e.target.value)}
                   className="pl-9"
                 />
+                {match?.codeLabel && <p className="mt-1 text-sm text-muted-foreground">{match.codeLabel}</p>}
                 {/* サジェスト */}
                 {suggestions.length > 0 && !match && (
                   <div className="absolute z-10 mt-1 w-full bg-background border rounded-md shadow-lg max-h-60 overflow-y-auto">
-                    {suggestions.map((p) => (
+                    {suggestions.slice(0, suggestionLimit).map((p) => (
                       <button
                         key={p.id}
                         className="w-full text-left px-3 py-2 hover:bg-muted text-sm"
-                        onClick={() => fetchBuybackData(p.name)}
+                        onClick={() => fetchBuybackData(p)}
                       >
                         {p.name}
+                        {p.codeLabel && <span className="ml-2 text-muted-foreground">{p.codeLabel}</span>}
                       </button>
                     ))}
+                    {suggestions.length > suggestionLimit && (
+                      <Button variant="ghost" className="w-full" onClick={() => setSuggestionLimit(n => n + 20)}>
+                        さらに表示（全{suggestions.length}件）
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {graphSearch && !match && !suggestions.length && !loadError && (
+                  <div role="status" className="mt-2 text-sm text-muted-foreground">
+                    {catalogReady ? '一致する商品がありません。' : '商品を検索中…'}
+                    {shorterGraphSearch && <Button variant="link" onClick={() => changeGraphSearch(shorterGraphSearch)}>
+                      「{shorterGraphSearch}」で再検索
+                    </Button>}
                   </div>
                 )}
               </div>
@@ -573,9 +603,12 @@ export default function PriceHistoryPage() {
         </CardHeader>
         <CardContent>
           {filteredProducts.length === 0 ? (
-            <p className="text-center text-muted-foreground py-8">
-              商品がありません
-            </p>
+            <div role="status" className="text-center text-muted-foreground py-8">
+              {loadError ? '読み込みが完了していません。' : catalogReady ? '一致する商品がありません。' : '商品を検索中…'}
+              {shorterSearch && <Button variant="link" onClick={() => { setSearch(shorterSearch); setVisibleCount(100) }}>
+                「{shorterSearch}」で再検索
+              </Button>}
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -599,7 +632,10 @@ export default function PriceHistoryPage() {
                       </TableRow>
                       {group.items.map((p) => (
                         <TableRow key={p.id}>
-                          <TableCell className="font-medium">{p.name}</TableCell>
+                          <TableCell className="font-medium">
+                            {p.name}
+                            {p.codeLabel && <span className="ml-2 text-muted-foreground">{p.codeLabel}</span>}
+                          </TableCell>
                           <TableCell>
                             {p.subcategory && (
                               <Badge variant="secondary">{p.subcategory.name}</Badge>

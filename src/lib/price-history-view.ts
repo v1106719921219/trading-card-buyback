@@ -1,8 +1,32 @@
 export type PriceHistoryPoint = { product_id: string; old_price: number; new_price: number; changed_at: string }
-/** 全角英数字を半角に正規化してから小文字化する（検索の全角/半角ゆれ対策） */
+/** 商品名・型番の全角文字とスラッシュ前後の空白を揃える。 */
 export function normalizeSearchText(s: string) {
-  return s.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).toLowerCase()
+  return s.normalize('NFKC').toLowerCase().replace(/[⁄∕]/g, '/')
+    .replace(/\s*\/\s*/g, '/').replace(/[\u200B\uFEFF]/g, '').trim()
 }
+
+export function indexHistoryProduct<T extends { name: string; model_number: string | null; set_number: string | null }>(p: T) {
+  const name = normalizeSearchText(p.name)
+  const set = normalizeSearchText(p.set_number ?? '')
+  const model = normalizeSearchText(p.model_number ?? '')
+  const codes = [set, model].filter(Boolean)
+  const codeLabel = codes.filter((code, i) => !name.includes(code) &&
+    !codes.some((other, j) => i !== j && other.includes(code) && (other !== code || j < i)))
+    .map(code => code === set ? p.set_number : p.model_number).join(' ')
+  return { ...p, codeLabel, searchKey: [name, set, model].join(' ') }
+}
+
+export function historySearch(query: string) {
+  const terms = normalizeSearchText(query).split(/\s+/).filter(Boolean)
+  return (product: { searchKey: string }) => terms.every(term => product.searchKey.includes(term))
+}
+
+// 別の型番の価格を混ぜない。該当なしの場合だけ、再検索用の候補を返す。
+export function shorterCardQuery(query: string) {
+  const text = normalizeSearchText(query)
+  return /^\d{1,4}\/\d{2,4}$/.test(text) ? text.slice(0, -1) : ''
+}
+
 export function jstDate(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 }
