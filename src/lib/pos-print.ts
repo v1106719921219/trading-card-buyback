@@ -153,15 +153,19 @@ export type WaitingTicket = {
 
 export type WaitingTicketPair = WaitingTicket & { customerName: string; orderId?: string; orderNumber?: string }
 
-function waitingHeader(ticket: WaitingTicket, copy: 'customer' | 'store'): PrintCommand[] {
-  const stamp = new Intl.DateTimeFormat('ja-JP', {
+function ticketTime(ticket: WaitingTicket) {
+  return new Intl.DateTimeFormat('ja-JP', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(ticket.createdAt))
+}
+
+export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[] {
+  const stamp = ticketTime(ticket)
   const commands: PrintCommand[] = [
     { type: 'align', value: 'center' },
     { type: 'size', width: 2, height: 2 },
-    { type: 'text', value: copy === 'store' ? '【店舗保管用】\n' : '【お客様用】\n' },
+    { type: 'text', value: '【お客様用】\n' },
     { type: 'size', width: 1, height: 1 },
     { type: 'text', value: ticket.storeName + '\n' },
     { type: 'text', value: '買取お待ち番号\n' },
@@ -173,11 +177,6 @@ function waitingHeader(ticket: WaitingTicket, copy: 'customer' | 'store'): Print
     { type: 'text', value: stamp + ' 受付\n' },
   ]
   if (ticket.reprint) commands.push({ type: 'text', value: '（再発行）\n' })
-  return commands
-}
-
-export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[] {
-  const commands = waitingHeader(ticket, 'customer')
   commands.push(
     { type: 'feed' },
     { type: 'text', value: 'この券をお持ちください。\n' },
@@ -190,41 +189,20 @@ export function buildWaitingTicketCommands(ticket: WaitingTicket): PrintCommand[
 }
 
 function buildStoreCopy(ticket: WaitingTicketPair): PrintCommand[] {
-  // 12文字のCODE128-Bなら、左右の余白を含めて58mm紙の384ドットにも収まる。
-  const parts = /^ST-(\d{8})-(\d{3})$/.exec(ticket.orderNumber ?? '')
-  const barcode = ticket.orderId && parts ? 'Y' + parts[1] + parts[2] :
-    !ticket.orderId && ticket.intakeNumber === '000' ? 'Y00000000000' : null
   // お客様の入力から改行・制御文字を取り除き、氏名欄の外に印字させない。
   const name = ticket.customerName.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
   return [
-    ...waitingHeader(ticket, 'store'),
-    { type: 'text', value: '商品と一緒に保管してください\n' },
-    { type: 'feed' },
-    { type: 'align', value: 'left' },
-    { type: 'text', value: 'お客様氏名\n' },
-    { type: 'text', value: name ? name + ' 様\n' : '________________________ 様\n' },
-    { type: 'feed', lines: 2 },
-    { type: 'text', value: '商品点数  ______________ 点\n' },
-    { type: 'feed' },
-    { type: 'text', value: '備考\n' },
-    { type: 'feed', lines: 2 },
-    { type: 'text', value: '____________________________\n' },
-    { type: 'feed', lines: 2 },
-    { type: 'text', value: '____________________________\n' },
-    { type: 'feed' },
     { type: 'align', value: 'center' },
-    { type: 'text', value: ticket.orderId ? '受付を開く（スタッフ専用）\n' : 'テスト：買取受付を開く\n' },
+    { type: 'size', width: 1, height: 1 },
+    { type: 'text', value: '【店舗保管用】' + (ticket.reprint ? '（再発行）' : '') + '\n' },
+    { type: 'size', width: 4, height: 4 },
+    { type: 'text', value: ticket.intakeNumber + '\n' },
+    { type: 'size', width: 1, height: 1 },
+    ...(name ? [{ type: 'text' as const, value: name + ' 様\n' }] : []),
+    { type: 'text', value: ticketTime(ticket) + ' 受付\n' },
     { type: 'feed' },
     { type: 'qr', value: tenantOrigin('yamaguchi-cardshop') + '/pos/buy' + (ticket.orderId ? '/' + ticket.orderId : '') },
     { type: 'feed' },
-    ...(barcode ? [
-      { type: 'text', value: 'スキャナーで査定開始\n' },
-      { type: 'feed' },
-      { type: 'barcode', value: barcode },
-      { type: 'feed' },
-    ] as PrintCommand[] : []),
-    { type: 'text', value: '【店舗保管用】お渡し禁止\n' },
-    { type: 'feed', lines: 2 },
     { type: 'cut' },
   ]
 }

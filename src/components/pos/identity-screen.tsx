@@ -29,6 +29,7 @@ import {
   birthEraYear,
   calcAge,
   guardianRelationLabel,
+  formatYen,
   identityDocumentLabel,
   intakeNumberFromOrderNumber,
   isMinor,
@@ -102,6 +103,15 @@ export function IdentityScreen({
   const [guardianRelation, setGuardianRelation] = useState(existing?.guardian_relation ?? '')
   const [guardianDocType, setGuardianDocType] = useState<string>(existing?.guardian_document_type ?? '')
   const [guardianSignature, setGuardianSignature] = useState<string | null>(null)
+  const [witnessed, setWitnessed] = useState(false)
+  // 署名後に対象者や金額が変わった場合、前の署名を使い回さない。
+  const consentKey = JSON.stringify([order.id, order.updated_at, name, birth, guardianName, guardianRelation])
+  const [signedFor, setSignedFor] = useState(consentKey)
+  if (signedFor !== consentKey) {
+    setSignedFor(consentKey)
+    setGuardianSignature(null)
+    setWitnessed(false)
+  }
 
   // 18歳未満も保護者同意で買取できるため、年の範囲は18歳未満を含めて広めに取る
   const currentYear = new Date().getFullYear()
@@ -125,7 +135,8 @@ export function IdentityScreen({
   const guardianCheck = age === null ? { ok: false as const, error: '' } : validateGuardianConsent(age, { guardian_name: guardianName, guardian_relation: guardianRelation, guardian_signature: guardianSignature })
   const baseFilled = !!name && !!address && !!birth && !!occupation
   const confirmed = method === 'handwritten' ? !!handImage : visuallyConfirmed
-  const canSubmit = baseFilled && confirmed && age !== null && (!minor || guardianCheck.ok)
+  const blocked = minor && (!guardianCheck.ok || (yamaguchi && !witnessed))
+  const canSubmit = baseFilled && confirmed && age !== null && !blocked
 
   function reuse() {
     if (!customer) return
@@ -167,6 +178,7 @@ export function IdentityScreen({
         guardian_relation: minor ? guardianRelation : null,
         guardian_document_type: minor && guardianDocType ? guardianDocType : null,
         guardian_image: null,
+        guardian_witnessed: minor && yamaguchi && witnessed,
         guardian_signature: minor ? guardianSignature : null,
       })
       if (res.error) {
@@ -178,6 +190,7 @@ export function IdentityScreen({
   }
 
   function refuse() {
+    if (yamaguchi && !window.confirm('保護者の同意がないため、商品をすべて返却してこの受付を終了しますか？')) return
     startTransition(async () => {
       const res = await walkAwayAppraisal(order.id, '18 歳未満のためお断り（保護者同意なし）')
       if (res.error) {
@@ -341,10 +354,9 @@ export function IdentityScreen({
               <div className="flex items-start gap-2">
                 <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
                 <div className="text-sm">
-                  <h2 className="font-bold text-amber-900">18 歳未満のため保護者の同意が必要です</h2>
-                  <p className="mt-1 text-muted-foreground">
-                    山口県青少年健全育成条例により、保護者（親権者）の同席と同意がなければ買い取れません。保護者がその場にいれば、氏名・続柄を記録し、保護者本人に同意の署名をしてもらってください。
-                    保護者が来ていない場合はお断りしてください（電話での同意は不可）。
+                  <h2 className="text-lg font-bold text-amber-950">保護者の電子同意書</h2>
+                  <p className="mt-1 text-sm">
+                    保護者（親権者・未成年後見人）が店頭で署名する場合のみ、お取引できます。電話や紙の同意書だけではお受けできません。
                   </p>
                 </div>
               </div>
@@ -376,14 +388,20 @@ export function IdentityScreen({
 
               <div className="mt-4">
                 <h3 className="font-bold">保護者の同意署名</h3>
+                {yamaguchi && <p className="mt-1 break-words font-semibold">受付 {intakeNumberFromOrderNumber(order.order_number)}　{name} 様（{age}歳）　{zero ? '0円引取' : '買取合計 ' + formatYen(order.inspected_total_amount ?? order.total_amount)}</p>}
                 <p className="mb-2 mt-1 text-xs text-muted-foreground">{zero ? agreementText(false,true,true).guardian_consent : AGREEMENT_TEMPLATE.guardian_consent}　iPad を保護者に向けて署名してもらってください。この署名は申込書 PDF に残ります。</p>
-                <SignaturePad onChange={setGuardianSignature} disabled={pending} />
+                <SignaturePad key={consentKey} onChange={value => { setGuardianSignature(value); setWitnessed(false) }} disabled={pending} />
+                {yamaguchi && <label className="mt-3 flex min-h-12 items-center gap-3 rounded-lg border bg-white px-3 py-2 text-sm font-bold">
+                  <input type="checkbox" className="size-5 shrink-0" checked={witnessed} disabled={pending || !guardianCheck.ok}
+                    onChange={e => setWitnessed(e.target.checked)} />
+                  スタッフ確認　店頭で保護者ご本人が署名したことを確認しました
+                </label>}
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-amber-200 pt-3">
-                <span className="text-xs text-muted-foreground">{guardianCheck.ok ? '保護者同意の記録がそろいました。' : guardianCheck.error || ''}</span>
+                <span className="text-xs text-muted-foreground">{!guardianCheck.ok ? guardianCheck.error : blocked ? '署名後にスタッフ確認を行ってください。' : '保護者同意の記録がそろいました。'}</span>
                 <Button type="button" variant="destructive" size="sm" onClick={refuse} disabled={pending}>
-                  保護者不在のためお断りとして記録し受付を終了
+                  保護者の同意なし・商品を返却して受付終了
                 </Button>
               </div>
             </section>
@@ -402,8 +420,11 @@ export function IdentityScreen({
             提示に戻る
           </Link>
         </Button>
+        {yamaguchi && minor && (blocked
+          ? <strong role="alert" className="rounded-lg bg-red-700 px-3 py-2 text-center text-sm text-white">18歳未満（{age}歳）・買取不可<br />保護者の店頭署名とスタッフ確認が必要です</strong>
+          : <strong role="status" className="text-emerald-800">18歳未満・保護者署名確認済み</strong>)}
         <Button type="button" onClick={submit} disabled={pending || !canSubmit} className="h-12 px-6 text-base">
-          {minor ? '保護者同意を記録して署名へ' : '確認して署名へ'}
+          {yamaguchi && blocked ? '保護者同意待ち' : minor ? '保護者同意を記録して署名へ' : '確認して署名へ'}
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>

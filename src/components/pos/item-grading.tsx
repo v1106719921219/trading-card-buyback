@@ -4,7 +4,7 @@ import { useEffect, useOptimistic, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, ArrowRight, Check, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { returnGradingItem, updateAppraisalItem } from '@/actions/pos-buyback'
+import { splitGradingItem, returnGradingItem, updateAppraisalItem } from '@/actions/pos-buyback'
 import { BatchReturn } from './batch-return'
 import { BuySteps } from '@/components/pos/buy-steps'
 import {
@@ -42,6 +42,9 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
   )
   const [draft, setDraft] = useState<OrderItem | null>(null)
   const [returning, setReturning] = useState<{ item: OrderItem; updatedAt: string; quantity: string } | null>(null)
+  const [split, setSplit] = useState<{item: OrderItem; updatedAt: string; value: string} | null>(null)
+  const splitCount = Number(split?.value)
+  const validSplit = split && /^\d+$/.test(split.value) && splitCount >= 1 && splitCount < split.item.quantity
   const busy = saving || confirming
   const originals = new Map(savedItems.map(row => [row.id, row]))
   const singles = items.filter(i => !i.price_band_id)
@@ -51,6 +54,26 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
   const qty = Number(returning?.quantity)
   const valid = !!returning && /^\d+$/.test(returning.quantity) && Number.isSafeInteger(qty) && qty > 0 && qty <= returning.item.quantity
   const finish = valid && qty === count
+
+  function divide(quantity: number | 'each') {
+    if (!split || busy) return
+    const {item, updatedAt} = split
+    startSave(async () => {
+      try {
+        const result = await splitGradingItem({
+          orderId: order.id, itemId: item.id, updatedAt, original: item.quantity,
+          unitPrice: item.unit_price, rank: item.condition_rank ?? null, quantity,
+        })
+        if (result.error) toast.error(result.error)
+        else toast.success('明細を分けました。各行で状態ランクを選んでください')
+      } catch {
+        toast.error('保存結果を確認できません。再操作の前に枚数をご確認ください')
+      } finally {
+        setSplit(null)
+        router.refresh()
+      }
+    })
+  }
 
   function submitReturn() {
     if (!returning || !valid || busy) return
@@ -129,7 +152,7 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">一部を返すときは「返却」で枚数を指定してください。選んだランクは残りの全枚数に適用されます。</p>
+          <p className="text-xs text-muted-foreground">同じ行のカードには同じランクが付きます。状態が違う場合は「ランクを分ける」、一部を返す場合は「返却」を押してください。</p>
           {singles.length > 1 && <BatchReturn stage="grading" order={order} items={items} disabled={busy} />}
         </div>
         {!ranks.length && <p role="alert" className="text-destructive">状態ランクを読み込めません。「設定」で有効なランクをご確認ください。</p>}
@@ -147,6 +170,8 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
                     {item.deduction_reason && ' ・ ' + item.deduction_reason}
                   </p>
                 </div>
+                {item.quantity > 1 && <Button type="button" className="h-11 border-blue-400 text-blue-900" variant="outline" disabled={busy}
+                  onClick={() => setSplit({item, updatedAt: order.updated_at, value: '1'})}>ランクを分ける</Button>}
                 {!ungraded && <Button type="button" className="h-11" variant="outline" disabled={pending || confirming}
                   onClick={() => setDraft(item)}>状態以外の調整</Button>}
                 {ungraded ? <span className="rounded-md bg-amber-100 px-3 py-1 text-sm text-amber-900">未設定</span> :
@@ -209,6 +234,28 @@ export function ItemGrading({ initialId, order, items: savedItems, ranks, custom
           <Button type="button" className="h-12 px-5 text-base" disabled={busy || !items.length} onClick={onConfirm}>査定結果を提示<ArrowRight /></Button>
         </div>}
       </div>
+      {split && <AlertDialog open onOpenChange={open => { if (!open && !busy) setSplit(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>ランクを分ける</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">{split.item.product_name}　計{split.item.quantity}枚。分けた後、行ごとにランクを選べます。{split.item.condition_rank && '変更するまでは現在のランクと調整額を引き継ぎます。'}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {split.item.quantity <= 50 && <Button type="button" disabled={busy} className="h-12 text-base" onClick={() => divide('each')}>
+            1枚ずつに分ける（{split.item.quantity}行）
+          </Button>}
+          {split.item.quantity > 2 && <div className="space-y-3 border-t pt-4">
+            <label className="flex items-center gap-3">別のランクにする枚数
+              <Input className="h-12 w-24 text-center text-lg" inputMode="numeric" value={split.value} disabled={busy}
+                onFocus={e => e.target.select()} onChange={e => setSplit({...split, value: e.target.value})} />枚
+            </label>
+            <Button type="button" className="h-12 w-full" variant={split.item.quantity > 50 ? 'default' : 'outline'}
+              disabled={busy || !validSplit} onClick={() => divide(splitCount)}>
+              {validSplit ? splitCount + '枚と' + (split.item.quantity - splitCount) + '枚に分ける' : '1〜' + (split.item.quantity - 1) + '枚で入力してください'}
+            </Button>
+          </div>}
+          <AlertDialogFooter><AlertDialogCancel disabled={busy}>キャンセル</AlertDialogCancel></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>}
       {returning && <AlertDialog open onOpenChange={open => { if (!open && !busy) setReturning(null) }}>
         <AlertDialogContent>
           <AlertDialogHeader>

@@ -22,9 +22,8 @@ const id = '144320dc-bde5-4436-a0c4-83973fa77101'
 const ticket = {orderId:id, orderNumber:'ST-20261224-003', storeName:'山口', intakeNumber:'003', customerName:'テスト', createdAt:'2026-12-24T01:00:00Z'}
 const store=buildWaitingPrintJob(ticket,'store')
 const qr=store.find(c=>c.type==='qr').value
-const barcode=store.find(c=>c.type==='barcode').value
-assert.equal(barcode,'Y20261224003')
-assert.ok(commandsToEposBody(store).includes('>{BY20261224003</barcode>'))
+const barcode='Y20261224003' // 旧店舗控えは継続して読める
+assert.ok(!commandsToEposBody(store).includes('<barcode'))
 assert.equal(buildWaitingPrintJob(ticket,'customer').some(c=>['qr','barcode'].includes(c.type)),false)
 assert.equal(scannedTicket(barcode+'\r'),ticket.orderNumber)
 assert.equal(scannedTicket('ｙ２０２６１２２４００３'),ticket.orderNumber)
@@ -35,7 +34,8 @@ assert.equal(scannedTicket('https://pos.torecalobby.com.example.com/pos/buy/'+id
 assert.equal(scannedTicket(qr.toUpperCase().replace(':','+')),id)
 for(const x of ['003','1234567890123',id,qr+'?more',qr+'a',qr.replace('yamaguchi','other'),qr.replace('https','http'),qr.replace('/buy/','/sell/')]) assert.equal(scannedTicket(x),null)
 const test=buildWaitingPrintJob({...ticket,orderId:undefined,intakeNumber:'000'},'store')
-for(const type of ['qr','barcode']) assert.equal(scannedTicket(test.find(c=>c.type===type).value),'test')
+assert.equal(scannedTicket(test.find(c=>c.type==='qr').value),'test')
+assert.equal(scannedTicket('Y00000000000'),'test')
 const tenant={slug:'yamaguchi-cardshop',id:'shop'}
 const row={tenant_id:'shop',id,channel:'store',order_number:ticket.orderNumber,status:'申込'}
 const db={from(name){
@@ -60,5 +60,5 @@ const {checkAppraisalTicket:check}=load('src/actions/pos-ticket-scan.ts',{
   }
   user=null
   assert.ok((await check(id)).error)
-  console.log('PASS printed QR, Code128, test slip, field validation, same-number different date, tenant, staff, channel, status')
+  console.log('PASS printed QR, legacy Code128, test slip, field validation, same-number different date, tenant, staff, channel, status')
 })().catch(e=>{console.error(e);process.exitCode=1})

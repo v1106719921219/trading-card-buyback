@@ -453,6 +453,7 @@ export function resolveReceiptHeader(tenant: {
 export interface AgreementSnapshot {
   payment_method?: 'cash' | 'bank_transfer' | 'no_payment'
   zero_revision?: string
+  guardian_identity_id?: string
   template_version: string
   title: string
   order_number: string

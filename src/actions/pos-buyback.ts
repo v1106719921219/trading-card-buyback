@@ -10,6 +10,8 @@
  */
 
 import { z } from 'zod'
+import { randomUUID } from 'node:crypto'
+import { handoffAction, handoffRevision, waitingOrderIds } from '@/lib/pos-handoff'
 import { revalidatePath } from 'next/cache'
 import { sanitizeError } from '@/lib/security'
 import { createClient } from '@/lib/supabase/server'
@@ -387,6 +389,13 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
     item.product_name = request.value.name
   }
 
+  // 価格表への申請をしない自由入力でも、次の担当者が型番を見られるようにする。
+  const model = item.model_number?.trim()
+  if (tenant.slug === 'yamaguchi-cardshop' && !item.price_band_id && !catalogProductId && !storeProductId &&
+      model && !item.product_name.includes(model)) {
+    item.product_name = item.product_name.trim() + ' [' + model + ']'
+    if (item.product_name.length > 200) return { error: '商品名と型番を合わせて200文字以内にしてください' }
+  }
   const { data, error: insertError } = await db
     .from('order_items')
     .insert({
@@ -414,6 +423,75 @@ export async function addAppraisalItem(orderId: string, input: AppraisalItemInpu
   }
   for (const p of posPaths(order.id)) revalidatePath(p)
   return { itemId: data.id }
+}
+
+// 受付担当が明示的に渡した明細だけを、別端末でも「査定待ち」にする。
+export async function handOffAppraisal(orderId: string, expected: {id: string; quantity: number}[]): Promise<ActionResult> {
+  const { user, tenant } = await requirePosUser()
+  if (!user || tenant.slug !== 'yamaguchi-cardshop' || tenant.id !== user.tenant_id) return { error: '店舗スタッフ専用です' }
+  const rows = z.array(z.object({ id: uuid, quantity: z.number().int().positive() })).min(1).safeParse(expected)
+  if (!rows.success) return { error: '引き継ぐ商品と枚数を確認してください' }
+  const db = await createClient()
+  const { order, error } = await loadOpenOrder(db, tenant.id, orderId, ['申込'])
+  if (!order) return { error: error ?? '受付が見つかりません' }
+  const { data, error: readError } = await db.from('order_items')
+    .select('id, quantity, unit_price, condition_rank, price_band_id')
+    .eq('tenant_id', tenant.id).eq('order_id', order.id)
+  const requested = new Map(rows.data.map(r => [r.id, r.quantity]))
+  if (readError || data.length !== rows.data.length || data.some(i => i.quantity !== requested.get(i.id))) {
+    return { error: '明細が変わりました。商品と枚数を確認してください' }
+  }
+  if (!data.some(needsItemRank)) return { error: '未査定の商品がありません。ランクを確認してください' }
+  const logged = await createAdminClient().from('security_audit_events').insert({
+    tenant_id: tenant.id, actor_id: user.id, action: handoffAction, record_id: order.id,
+    details: { revision: handoffRevision(data) },
+  })
+  if (logged.error) return { error: '査定待ちにできませんでした。明細は保存済みです' }
+  for (const path of posPaths(order.id)) revalidatePath(path)
+  return {}
+}
+
+const splitSchema = z.object({
+  orderId: uuid, itemId: uuid, updatedAt: z.string().min(1),
+  original: z.number().int().min(2).max(100000),
+  quantity: z.union([z.literal('each'), z.number().int().positive()]),
+  rank: z.string().nullable(), unitPrice: z.number().int().nonnegative(),
+})
+
+export async function splitGradingItem(input: z.input<typeof splitSchema>): Promise<ActionResult> {
+  const { user, tenant } = await requirePosUser()
+  if (!user || tenant.slug !== 'yamaguchi-cardshop' || tenant.id !== user.tenant_id) return { error: '店舗スタッフ専用です' }
+  const parsed = splitSchema.safeParse(input)
+  if (!parsed.success) return { error: '分ける枚数を確認してください' }
+  const v = parsed.data
+  if (v.quantity === 'each' ? v.original > 50 : v.quantity >= v.original) return { error: '分ける枚数を確認してください' }
+  const db = await createClient()
+  const stale = { error: '受付が変更されています。再読み込みして枚数を確認してください' }
+  const { order } = await loadOpenOrder(db, tenant.id, v.orderId, ['申込'])
+  if (!order || order.updated_at !== v.updatedAt) return stale
+  // 同じ受付の二重分割・返却と競合した場合は先着だけを受け付ける。
+  const claimed = await db.from('orders').update({ status: '申込' })
+    .eq('tenant_id', tenant.id).eq('id', order.id).eq('channel', 'store').eq('status', '申込')
+    .eq('paid_amount', 0).is('high_value_approval_status', null).eq('updated_at', v.updatedAt).select('id').maybeSingle()
+  if (claimed.error || !claimed.data) return stale
+  const { data: row, error } = await db.from('order_items')
+    .select('id, product_id, catalog_product_id, store_product_id, product_name, quantity, unit_price, list_price, pos_pricing, condition_rank, price_band_id, deduction_reason, added_at, created_at')
+    .eq('tenant_id', tenant.id).eq('order_id', order.id).eq('id', v.itemId).single()
+  if (error || !row || row.price_band_id || row.quantity !== v.original || row.unit_price !== v.unitPrice ||
+      (row.condition_rank ?? null) !== v.rank) return stale
+  const counts: number[] = v.quantity === 'each' ? Array(v.original).fill(1) : [v.quantity, v.original - v.quantity]
+  // 1回のUPSERTで元行の枚数変更と新しい明細の追加を一括処理。単価や商品IDはサーバー側の値のみ使用。
+  const parts = counts.map((quantity, i) => ({
+    tenant_id: tenant.id, order_id: order.id, id: i === 0 ? row.id : randomUUID(),
+    product_id: row.product_id, catalog_product_id: row.catalog_product_id, store_product_id: row.store_product_id,
+    product_name: row.product_name, quantity, unit_price: row.unit_price, list_price: row.list_price,
+    pos_pricing: row.pos_pricing, condition_rank: row.condition_rank, deduction_reason: row.deduction_reason,
+    price_band_id: null, inspected_quantity: null, added_at: row.added_at, created_at: i === 0 ? row.created_at : new Date(Date.parse(row.created_at) + i).toISOString(),
+  }))
+  const saved = await db.from('order_items').upsert(parts, { onConflict: 'id' }).select('id')
+  if (saved.error) return { error: sanitizeError(saved.error) }
+  for (const path of posPaths(order.id)) revalidatePath(path)
+  return {}
 }
 
 const updateItemSchema = z.object({
@@ -818,6 +896,8 @@ export interface OpenIntake {
   total_amount: number
   created_at: string
   item_count: number
+  appraisalWaiting?: boolean
+  gradingStarted?: boolean
   /** LINEのチェックインから作られた受付か（受付票がまだ印刷されていない可能性が高い） */
   transferPending?: boolean
   line_checkin: boolean
@@ -837,7 +917,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
   // 過去日の未終了分と査定確定済みを除く。一覧の件数上限とは独立して集計する。
   const [{ data, error: dbError }, waiting] = await Promise.all([
     db.from('orders')
-    .select('id, order_number, status, customer_name, intake_count, intake_kind, total_amount, created_at, line_push_user_id, checkin_source, ticket_printed_at, order_items(quantity)')
+    .select('id, order_number, status, customer_name, intake_count, intake_kind, total_amount, created_at, line_push_user_id, checkin_source, ticket_printed_at, order_items(id, quantity, unit_price, condition_rank, price_band_id)')
     .eq('tenant_id', user.tenant_id)
     .eq('channel', 'store')
     .in('status', ['申込', '検品完了'])
@@ -852,6 +932,7 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
     .eq('tenant_id',user.tenant_id).in('order_id',ids).is('voided_at',null).eq('content_snapshot->>payment_method','bank_transfer') : null
   if (transfers?.error) return { error: '振込待ちの確認に失敗しました。再読み込みしてください' }
   const pending = new Set(transfers?.data.map(a => a.order_id))
+  const handoffs = yamaguchi ? await waitingOrderIds(tenant.id, data) : new Set<string>()
   const intakes = (data ?? [])
     .filter((o) => isOpenBuybackStatus(o.status))
     .map((o) => ({
@@ -864,6 +945,8 @@ export async function listOpenIntakes(): Promise<ActionResult<{ intakes: OpenInt
       total_amount: o.total_amount,
       created_at: o.created_at,
       item_count: ((o.order_items ?? []) as { quantity: number }[]).reduce((s, i) => s + i.quantity, 0),
+      appraisalWaiting: handoffs.has(o.id),
+      gradingStarted: yamaguchi && o.status === '申込' && !!o.order_items?.some(i => i.condition_rank),
       transferPending: pending.has(o.id),
       line_checkin: !!o.line_push_user_id,
       kiosk_checkin: o.checkin_source === 'kiosk',

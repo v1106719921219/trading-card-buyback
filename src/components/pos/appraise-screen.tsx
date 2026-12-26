@@ -16,6 +16,7 @@ import { ItemGrading } from '@/components/pos/item-grading'
 import { SummaryPane } from '@/components/pos/summary-pane'
 import {
   addAppraisalItem,
+  handOffAppraisal,
   confirmAppraisal,
   removeAppraisalItem,
   reopenAppraisal,
@@ -23,7 +24,7 @@ import {
   updateAppraisalItem,
   type StoreProductHit,
 } from '@/actions/pos-buyback'
-import { applyConditionRate, formatYen, intakeNumberFromOrderNumber } from '@/lib/pos-buyback'
+import { needsItemRank, applyConditionRate, formatYen, intakeNumberFromOrderNumber } from '@/lib/pos-buyback'
 import { splitProductCode } from '@/lib/product-display'
 import type { ConditionRank, Order, OrderItem, PriceBand, PosPricing } from '@/types/database'
 
@@ -38,11 +39,13 @@ export function AppraiseScreen({
   order,
   items: initialItems,
   perItem = false,
+  startGrading = false,
   ranks,
   bands,
 }: {
   order: Order
   perItem?: boolean
+  startGrading?: boolean
   items: OrderItem[]
   ranks: ConditionRank[]
   bands: PriceBand[]
@@ -56,7 +59,8 @@ export function AppraiseScreen({
   const [mode, setMode] = useState<Mode>('search')
   const [priceItem, setPriceItem] = useState<OrderItem | null>(null)
   const [editingExtra, setEditingExtra] = useState(false)
-  const [grading, setGrading] = useState<string | null>(null)
+  const [grading, setGrading] = useState<string | null>(startGrading ? '' : null)
+  const [unaddedQuery, setUnaddedQuery] = useState(false)
   function openGrading(id = '') {
     if (pending) return
     setGrading(id)
@@ -132,6 +136,7 @@ export function AppraiseScreen({
       }
       if (perItem) {
         toast.success(p.name + '　' + quantity + '枚を追加しました')
+        setUnaddedQuery(false)
         setQuantities(current => ({ ...current, [p.id]: '1' }))
         if (searchField.current?.value === query) searchField.current.select()
       } else {
@@ -310,6 +315,29 @@ export function AppraiseScreen({
     })
   }
 
+  function handoff() {
+    if (pending || locked) return
+    if ((unaddedQuery && query.trim()) || draft?.name.trim() || draft?.model.trim() || bandQty.trim()) {
+      toast.error('追加前の商品があります。明細に追加するか入力欄を空にしてください')
+      return
+    }
+    startTransition(async () => {
+      try {
+        const result = await handOffAppraisal(order.id, items.map(({id, quantity}) => ({id, quantity})))
+        if (result.error) {
+          toast.error(result.error)
+          router.refresh()
+          return
+        }
+        toast.success('受付 ' + intakeNumberFromOrderNumber(order.order_number) + ' を査定待ちにしました')
+        router.replace('/pos/buy')
+      } catch {
+        toast.error('保存結果を確認できません。受付一覧をご確認ください')
+        router.refresh()
+      }
+    })
+  }
+
   function next(wait = false) {
     startTransition(async () => {
       const res = await confirmAppraisal(order.id)
@@ -402,6 +430,7 @@ export function AppraiseScreen({
           </section>}
 
           <section className="min-w-0 rounded-2xl border bg-card p-4">
+            {perItem && !locked && <p className="mb-2 text-sm text-blue-900">別のスタッフが査定するときは、商品と枚数を追加して「査定待ちで保存」。査定完了のLINEは送りません。</p>}
             <h2 className="mb-2 font-bold">{perItem ? '① 商品と枚数を登録' : '② 商品を探して明細に追加'}</h2>
             {perItem && !locked && <CardScan key={order.id} orderId={order.id} number={intakeNumberFromOrderNumber(order.order_number)} disabled={pending}/>}
             {perItem && <p className="mb-3 text-sm text-muted-foreground">追加後「単価変更」で受付単価を変更できます。次の画面でランクを選ぶと自動計算します。同じ商品で状態が違う場合は、枚数を分けて追加してください。</p>}
@@ -425,6 +454,7 @@ export function AppraiseScreen({
                   ref={searchField}
                   value={query}
                   onChange={(e) => {
+                    setUnaddedQuery(!!e.target.value.trim())
                     setQuery(e.target.value)
                     setSearching(!!e.target.value.trim())
                     setResults([])
@@ -670,6 +700,10 @@ export function AppraiseScreen({
             受付に戻る
           </Link>
         </Button>
+        {needsGradingStep && items.some(needsItemRank) && <Button type="button" variant="outline" disabled={pending}
+          className="ml-auto h-12 border-blue-500 bg-blue-50 text-base font-bold text-blue-900" onClick={handoff}>
+          査定待ちで保存
+        </Button>}
         {perItem && !locked && !needsGradingStep && items.length > 0 && (
           <Button type="button" variant="outline" className="ml-auto h-12" disabled={pending} onClick={() => next(true)}>
             {order.line_push_user_id ? '査定完了・LINEで呼び出して受付へ' : '査定完了・受付に戻る'}
