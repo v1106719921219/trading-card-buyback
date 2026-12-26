@@ -10,26 +10,43 @@ function load(file, deps = {}) {
 }
 const play = load('lib/pos-play')
 const ads = load('lib/pos-play-ads')
-const tenant = {id:'yamaguchi', slug:'yamaguchi-cardshop'}
-let user = {tenant_id:tenant.id,role:'staff'}
+const tenant = {id:'yamaguchi', slug:'yamaguchi-cardshop',mode:'store',line_liff_id:'liff',line_channel_id:'channel',line_login_channel_id:'login'}
+let user = {id:'staff',tenant_id:tenant.id,role:'staff'}
 const rows = new Map()
 let version = 0
 const db = { from(table) {
-  assert.equal(table,'app_settings')
+  assert.ok(['app_settings','store_customers'].includes(table))
   const where = {}
-  let insert,update
+  let insert,update,remove
   return {
     select() {return this},
     eq(k,v){where[k]=v; return this},
     insert(data){insert=data; return this},
     update(data){update=data;return this},
+    like(k,prefix){assert.equal(prefix,'pos-play-invite:yamaguchi:%');return this},
+    lt(k){assert.equal(k,'updated_at');return this},
+    delete(){remove=true;return this},
+    then(resolve){resolve(this.maybeSingle())},
     maybeSingle(){
+      if (table==='store_customers') {
+        assert.equal(insert?.tenant_id ?? where.tenant_id,tenant.id)
+        const current = [...customers.values()].find(c=>Object.keys(where).every(k=>c[k]===where[k]))
+        if(insert) {
+          const row={...insert,id:crypto.randomUUID(),updated_at:String(++version)}
+          customers.set(row.id,row)
+          return {data:row}
+        }
+        if(update && current) Object.assign(current,update,{updated_at:String(++version)})
+        return {data:current??null}
+      }
       const key = insert?.key ?? where.key
+      if (remove && !key) return {}
       assert.equal(insert?.tenant_id ?? where.tenant_id,tenant.id)
-      assert.ok(['pos-play-v1:yamaguchi','pos-play-ads-v1:yamaguchi'].includes(key))
+      assert.ok(key.startsWith('pos-play-invite:yamaguchi:') || ['pos-play-v1:yamaguchi','pos-play-ads-v1:yamaguchi'].includes(key))
       const current = rows.get(key)
       if (insert && current) return {error:{code:'23505'}}
-      if (update && (!where.updated_at || where.updated_at !== current?.updated_at)) return {data:null}
+      if ((update || remove) && (!where.updated_at || where.updated_at !== current?.updated_at)) return {data:null}
+      if(remove) {rows.delete(key);return {data:current}}
       if (insert || update) rows.set(key,{...current,...insert,...update,updated_at:String(++version)})
       return {data:rows.get(key) ?? null}
     }
@@ -40,12 +57,31 @@ const deps = {
   '@/lib/pos-auth':{requirePosUser:async roles => (!user || (roles && !roles.includes(user.role))) ? {} : {tenant,user}},
   '@/lib/supabase/admin':{createAdminClient:()=>db},
 }
+const customers=new Map()
+deps['@/lib/pos-play-invite']=load('lib/pos-play-invite',deps)
+const entry=load('actions/pos-play-checkin',{
+  ...deps,'@/lib/tenant':{getTenant:async()=>tenant},'@/lib/store-mode':load('lib/store-mode'),
+  '@/lib/line-store':{verifyLiffIdToken:async(t,c)=>t.startsWith('good') && c==='login'?{userId:t}:null},
+  '@/lib/pos-line-friendship':{storeFriendship:async(c,id,a)=>a==='friend'?'friend':'missing'},
+})
+async function checkIn(no) {
+  const {id,url}=await entry.issuePlayInvite({size:2,no})
+  assert.equal(url,'https://liff.line.me/liff?play='+id)
+  assert.equal((await entry.playInviteStatus(id)).name,null)
+  const data={id,idToken:'good'+customers.size,accessToken:'friend',name:'代表 テスト',address:'テスト住所'}
+  assert.equal((await entry.playProfile(data)).size,2)
+  assert.ok((await entry.checkInForPlay(data)).ok)
+  assert.ok((await entry.checkInForPlay(data)).error)
+  assert.equal((await entry.playInviteStatus(id)).name,data.name)
+  return id
+}
 const api = load('actions/pos-play',deps)
 const pub = load('lib/pos-play-ads-server',deps)
 const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pub})
 ;(async()=>{
   const staff = user
   for (user of [null,{tenant_id:'other',role:'admin'}]) {
+    assert.ok((await entry.issuePlayInvite({size:2})).error)
     assert.ok((await api.readPlayBoard()).error)
     assert.ok((await api.changePlayBoard(null,{kind:'wait',size:1})).error)
     assert.ok((await edit.savePlayAds(null,ads.defaultAds)).error)
@@ -58,11 +94,31 @@ const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pu
   const ok = async cmd => { const {board,error} = await run(cmd); assert.ok(board,error); return board }
   for (const seats of [[],[1,1],[0],[13],[1.5]]) assert.ok((await run({kind:'start',seats})).error)
   for (const size of [-1,0,1.5,13]) assert.ok((await run({kind:'wait',size})).error)
+  assert.deepEqual(play.desks.map(d=>d.pairs),[[[1,2],[3,4]],[[5,6],[7,8]],[[9,10],[11,12]]])
+  assert.deepEqual(play.suggestSeats({active:[{seats:[1,2]}]},4),[5,6,7,8])
+  assert.deepEqual(play.suggestSeats({active:[{seats:[1,2]}]},2),[3,4])
+  assert.ok((await run({kind:'start',seats:[1,2]})).error)
+  const first=await entry.issuePlayInvite({size:2})
+  const {id}=await entry.issuePlayInvite({size:2},first.id)
+  assert.ok((await entry.playInviteStatus(first.id)).error)
+  assert.ok((await run({kind:'start',seats:[1,2],invite:id})).error)
+  const data={id,idToken:'good0',accessToken:'friend',name:'代表 テスト',address:'テスト住所'}
+  for (const patch of [{idToken:'bad'},{accessToken:'missing'},{name:'  '},{address:'　'}])
+    assert.ok((await entry.checkInForPlay({...data,...patch})).error)
+  const old=rows.get('pos-play-invite:yamaguchi:'+id)
+  old.value=JSON.stringify({...JSON.parse(old.value),expires:1})
+  assert.ok((await entry.checkInForPlay(data)).error)
+  assert.equal(customers.size,0)
   for (let i=0;i<6;i++) {
     const b = await read()
     const seats = play.suggestSeats(b,2)
     assert.deepEqual(seats,[2*i+1,2*i+2])
-    const results = await Promise.all([1,2].map(()=>api.changePlayBoard(b.version,{kind:'start',seats})))
+    const invite=await checkIn()
+    assert.ok((await run({kind:'start',seats:[seats[0]],invite})).error)
+    const results = await Promise.all([1,2].map(()=>api.changePlayBoard(b.version,{kind:'start',seats,invite})))
+    assert.ok((await entry.playInviteStatus(invite)).error)
+    assert.ok((await read()).active.at(-1).representative)
+    assert.ok(!JSON.stringify(await read()).includes('テスト住所'))
     assert.equal(results.filter(r=>r.board).length,1)
     assert.ok((await api.changePlayBoard(b.version,{kind:'wait',size:1})).error)
   }
@@ -77,7 +133,15 @@ const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pu
   assert.ok((await run({kind:'leave',no:1,seat:3})).error)
   assert.ok((await run({kind:'start',no:7,seats:[1]})).error)
   await ok({kind:'leave',no:1})
-  const seated = await ok({kind:'start',no:7,seats:[2,1]})
+  const invite=await checkIn(7)
+  assert.ok((await run({kind:'start',seats:[2,1],invite})).error)
+  const seated = await ok({kind:'start',no:7,seats:[2,1],invite})
+  const nextId=(await entry.issuePlayInvite({size:2})).id
+  assert.equal((await entry.playProfile({...data,id:nextId})).address,data.address)
+  assert.ok((await entry.checkInForPlay({...data,id:nextId,address:'新しい住所'})).ok)
+  assert.equal(customers.size,7)
+  assert.equal([...customers.values()][0].address,'新しい住所')
+  console.log('PASS 3 desks, facing pairs, LINE check-in, friend, address, returning visitor, queue binding, expiry and replay')
   assert.equal(seated.active.at(-1).no,7)
   assert.equal(seated.waiting[0].no,8)
   await ok({kind:'cancel',no:8})

@@ -2,10 +2,12 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
+import { issuePlayInvite, playInviteStatus } from '@/actions/pos-play-checkin'
 import { RefreshCw, Monitor } from 'lucide-react'
 import { toast } from 'sonner'
 import { readPlayBoard, changePlayBoard } from '@/actions/pos-play'
-import { capacity, seatLabel, suggestSeats, tables, ticket, type Command, type Snapshot } from '@/lib/pos-play'
+import { capacity, seatLabel, suggestSeats, desks, ticket, type Command, type Snapshot } from '@/lib/pos-play'
 
 const btn = 'min-h-11 rounded-xl border bg-card px-4 font-semibold disabled:opacity-45'
 const primary = 'min-h-12 rounded-xl bg-primary px-5 font-bold text-primary-foreground disabled:opacity-40'
@@ -17,6 +19,7 @@ export function PlayScreen({ initial }: { initial: Snapshot | null }) {
   const [board, setBoard] = useState(initial)
   const [error, setError] = useState(initial ? '' : '席の状態を取得できません。更新してください。')
   const [saving, setSaving] = useState(false)
+  const [reset, setReset] = useState(0)
   const serial = useRef(0)
   const locked = useRef(false)
   const refresh = useCallback(async () => {
@@ -50,6 +53,7 @@ export function PlayScreen({ initial }: { initial: Snapshot | null }) {
       const result = await changePlayBoard(board.version, c)
       if (!result.board) return setError(result.error)
       setBoard(result.board)
+      setReset(i => i + 1)
       const label = ticket(('no' in c && c.no) || board.next)
       toast.success(label + '　' + (c.kind === 'start' ? format(c.seats) + ' で利用開始' :
         c.kind === 'wait' ? '順番待ちで受付しました' : c.kind === 'cancel' ? '待ちを取り消しました' : '退席しました'))
@@ -69,7 +73,7 @@ export function PlayScreen({ initial }: { initial: Snapshot | null }) {
       </header>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 font-bold text-red-800">{error}</p>}
       {board && <fieldset className="min-w-0 disabled:opacity-60" disabled={saving || !!error}>
-        <Desk key={board.version ?? 'new'} board={board} submit={submit} />
+        <Desk key={reset} board={board} submit={submit} />
       </fieldset>}
     </div>
   )
@@ -81,7 +85,8 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
   const [manual, setManual] = useState<number[] | null>(null)
   const { active, waiting, now } = board
   const used = new Map(active.flatMap(p => p.seats.map(n => [n, p] as const)))
-  const selected = manual ?? suggestSeats(board, size)
+  const selected = manual?.filter(n => !used.has(n)) ?? suggestSeats(board, size)
+  const stillWaiting = no === undefined || waiting.some(w => w.no === no && w.size === size)
   const shared = selected.some(n => used.has(n % 2 ? n + 1 : n - 1))
   function choose(value: number, id?: number) {
     setSize(value)
@@ -92,41 +97,49 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
     if (selected.includes(n)) setManual(selected.filter(s => s !== n))
     else setManual(selected.length >= size ? [n] : [...selected, n])
   }
-  function start() {
+  function start(invite: string) {
     if (shared && !confirm('相席です。双方のお客様の了承を得ましたか？')) return
     if (waiting.length && no !== waiting[0].no && !confirm('先にお待ちの方がいます。この組を先に案内しますか？')) return
-    submit({ kind: 'start', seats: selected, no })
+    submit({ kind: 'start', seats: selected, no, invite })
   }
   return <div className="space-y-4">
     <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 font-bold">
-      <span className="text-xl text-primary">{used.size === capacity ? '満席' : '空き ' + (capacity - used.size) + ' / 12席'}</span>
+      <span className="text-xl text-primary">{used.size === capacity ? '満席' : '空き ' + (capacity - used.size) + ' / ' + capacity + '席'}</span>
       <span>利用中 {active.length}組・{used.size}人</span>
       <span className={waiting.length ? 'text-amber-700' : ''}>待ち {waiting.length}組</span>
       <span className="ml-auto text-sm font-normal text-muted-foreground">{clock.format(now)} 更新</span>
     </div>
-    <div className="grid gap-4 lg:grid-cols-[1fr_19rem]">
+    <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_17rem] lg:grid-cols-[minmax(0,1fr)_19rem]">
       <div className="space-y-3">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {tables.map(([a,b], i) => <section key={a} className="rounded-xl border bg-card p-2">
-            <h2 className="mb-2 text-center font-bold">{String(i+1).padStart(2,'0')} 卓</h2>
-            <div className="grid grid-cols-2 gap-1">
-              {[a,b].map(n => {
-                const p = used.get(n)
-                const on = selected.includes(n)
-                return <button key={n} type="button" aria-label={seatLabel(n) + (p ? ' ' + ticket(p.no) + ' 退席' : ' 選択')}
-                  aria-pressed={p ? undefined : on}
-                  className={'min-h-20 rounded-lg border py-2 text-sm font-bold ' + (p ? 'border-slate-300 bg-slate-100 text-slate-800' : on ? 'border-primary bg-primary text-primary-foreground' : 'border-emerald-300 bg-emerald-50 text-emerald-900')}
-                  onClick={() => {
-                    if (!p) return toggle(n)
-                    if (confirm(ticket(p.no) + ' の ' + seatLabel(n) + '（1席）を退席にしますか？'))
-                      submit({ kind: 'leave', no: p.no, seat: n })
-                  }}>
-                  <span className="block">{n === a ? 'A' : 'B'}</span>
-                  {p ? <>{ticket(p.no)}<span className="block text-xs">{duration(now, p.started)}</span></> : on ? '選択中' : '空席'}
-                </button>
-              })}
-            </div>
-          </section>)}
+        <div aria-label="プレイ席の配置" className="grid grid-cols-[1.5rem_minmax(0,1fr)_2rem] items-stretch gap-2 sm:grid-cols-[2rem_minmax(0,1fr)_3rem]">
+          <div className="grid place-items-center border-l-4 border-slate-400 bg-slate-100 text-sm font-semibold tracking-widest text-slate-600 [writing-mode:vertical-rl]">壁側</div>
+          <div className="space-y-3">
+            {[...desks].reverse().map(({ label, pairs }) => (
+              <section key={label} aria-label={label + 'の卓'} className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-2xl border bg-stone-100 p-2">
+                {[1, 0].map(side => <div key={side} className="contents">
+                  {side === 0 && <h2 className="col-span-2 text-center text-xs font-bold tracking-widest text-stone-600">{label}の卓</h2>}
+                  {pairs.map(pair => {
+                    const n = pair[side]
+                    const p = used.get(n)
+                    const on = selected.includes(n)
+                    return <button key={n} type="button" aria-label={seatLabel(n) + (p ? ' ' + ticket(p.no) + ' 退席' : ' 選択')}
+                      aria-pressed={p ? undefined : on}
+                      className={'flex min-h-12 flex-wrap items-center justify-center gap-x-2 rounded-lg border px-1 py-1 text-sm font-bold tabular-nums ' +
+                        (p ? 'border-slate-600 bg-slate-700 text-white' : on ? 'border-primary bg-primary text-primary-foreground' : 'border-emerald-300 bg-emerald-50 text-emerald-900')}
+                      onClick={() => {
+                        if (!p) return toggle(n)
+                        if (confirm(ticket(p.no) + ' の ' + seatLabel(n) + '（1席）を退席にしますか？'))
+                          submit({ kind: 'leave', no: p.no, seat: n })
+                      }}>
+                      <span className="text-base">{seatLabel(n)}</span>
+                      {p ? <span className="text-xs">{ticket(p.no)}　{duration(now, p.started)}</span> : on ? '選択中' : '空席'}
+                    </button>
+                  })}
+                </div>)}
+              </section>
+            ))}
+          </div>
+          <div className="grid place-items-center border-x border-dashed border-slate-300 text-sm font-semibold tracking-widest text-slate-500 [writing-mode:vertical-rl]">通路</div>
         </div>
         <p className="text-sm text-muted-foreground">空席を押して席を変更。利用中の席を押すと1人ずつ退席できます。</p>
       </div>
@@ -151,7 +164,8 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
         </div>
         <p className="font-semibold">{selected.length ? format(selected) : '空席を選択するか、順番待ちへ'}</p>
         {shared && <p className="text-sm text-amber-700">相席になります。双方の了承を確認してください。</p>}
-        <button className={primary + ' mt-auto'} disabled={selected.length !== size} onClick={start}>{size}人で利用開始</button>
+        {!stillWaiting && <p role="alert">待ち状況が変更されました。新規に戻ってください。</p>}
+        <PlayEntry key={String(no) + '-' + size} size={size} no={no} seatsReady={stillWaiting && selected.length === size} start={start} />
         {!no && <button className={btn} disabled={waiting.length >= 60} onClick={() => submit({ kind: 'wait', size })}>順番待ちで受付</button>}
       </section>
     </div>
@@ -172,5 +186,74 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
         <button className={btn} onClick={() => {if (confirm(ticket(p.no) + ' の全員（' + p.size + '人）を退席にしますか？')) submit({kind:'leave', no:p.no})}}>全員退席</button>
       </div>)}
     </section>
+  </div>
+}
+
+function PlayEntry({ size, no, seatsReady, start }: {
+  size: number; no?: number; seatsReady: boolean; start: (id: string) => void
+}) {
+  const [invite, setInvite] = useState<{ id: string; url: string }>()
+  const [issuing, setIssuing] = useState(false)
+  const [name, setName] = useState('')
+  const [remaining, setRemaining] = useState(0)
+  const [error, setError] = useState('')
+
+  async function issue() {
+    if (issuing) return
+    setIssuing(true)
+    setName('')
+    setError('')
+    setInvite(undefined)
+    try {
+      const result = await issuePlayInvite({ size, no }, invite?.id)
+      if (result.id && result.url) setInvite({ id: result.id, url: result.url })
+      else setError(result.error ?? 'QRを発行できません。')
+    } catch { setError('通信できません。もう一度お試しください。') }
+    finally { setIssuing(false) }
+  }
+
+  useEffect(() => {
+    if (!invite || error || name) return
+    let stopped = false
+    let timer: number
+    async function poll(id: string) {
+      try {
+        const result = await playInviteStatus(id)
+        if (stopped) return
+        if (result.error) return setError(result.error)
+        if (result.name) {
+          setRemaining(result.remainingMs)
+          return setName(result.name)
+        }
+      } catch { /* 一時的な通信エラーは再試行する */ }
+      if (!stopped) timer = window.setTimeout(() => poll(id), 3000)
+    }
+    void poll(invite.id)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [invite, error, name])
+
+  useEffect(() => {
+    if (!name) return
+    const timer = window.setTimeout(() => {
+      setName('')
+      setError('QRの期限が切れました。再発行してください。')
+    }, remaining)
+    return () => clearTimeout(timer)
+  }, [name, remaining])
+
+  return <div className="space-y-2 border-t pt-3 text-sm">
+    <p className="font-bold">代表者1名のLINEチェックイン</p>
+    {error ? <p role="alert" className="text-destructive">{error}</p> : name ?
+      <p role="status" className="break-words rounded-lg bg-emerald-50 p-3 font-semibold text-emerald-900">受付済み　{name} 様</p> :
+      invite ? <div className="space-y-1 rounded-xl bg-white p-2 text-center text-stone-800">
+        <QRCodeSVG value={invite.url} size={186} marginSize={4} className="mx-auto h-auto max-w-full" />
+        <p className="text-xs">LINEで読み取り・10分間有効</p>
+      </div> : null}
+    <button type="button" className={invite && !error ? 'min-h-10 w-full underline' : btn + ' w-full'}
+      disabled={issuing || !seatsReady} onClick={issue}>
+      {issuing ? '発行中…' : invite ? 'QRを再発行' : '専用QRを表示'}
+    </button>
+    <button type="button" className={primary + ' w-full'} disabled={!seatsReady || !invite || !name || issuing}
+      onClick={() => { if (invite && name) start(invite.id) }}>{size}人で利用開始</button>
   </div>
 }

@@ -1,7 +1,10 @@
 import { z } from 'zod'
 
-export const tables = Array.from({ length: 6 }, (_, i) => [2 * i + 1, 2 * i + 2])
-export const capacity = tables.length * 2
+// 既存の席IDは維持。左（壁側）と右（通路側）の各列で、AとBが向かい合う。
+export const desks = ['手前', '中央', '奥'].map((label, i) => ({
+  label, pairs: [[4*i + 1, 4*i + 2], [4*i + 3, 4*i + 4]],
+}))
+export const capacity = desks.length * 4
 export const seatLabel = (n: number) => String(Math.ceil(n / 2)).padStart(2, '0') + (n % 2 ? 'A' : 'B')
 export const ticket = (n: number) => 'P' + String(n).padStart(3, '0')
 
@@ -12,7 +15,7 @@ const party = z.object({ no: positive, size: count, at: positive })
 export const boardSchema = z.object({
   next: positive,
   waiting: z.array(party).max(60),
-  active: z.array(party.extend({ seats, started: positive })).max(capacity),
+  active: z.array(party.extend({ seats, started: positive, representative: z.uuid().optional() })).max(capacity),
 }).refine(b => {
   const ids = [...b.active, ...b.waiting].map(p => p.no)
   const used = b.active.flatMap(p => p.seats)
@@ -25,16 +28,18 @@ export const emptyBoard = (): Board => ({ next: 1, active: [], waiting: [] })
 
 export const command = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('wait'), size: count }),
-  z.object({ kind: z.literal('start'), seats, no: positive.optional() }),
+  z.object({ kind: z.literal('start'), seats, invite: z.uuid(), no: positive.optional() }),
   z.object({ kind: z.literal('cancel'), no: positive }),
   z.object({ kind: z.literal('leave'), no: positive, seat: count.optional() }),
 ])
 export type Command = z.infer<typeof command>
 
-// 自動案内は２席とも空いている卓のみ。相席はスタッフが双方に確認して手動で選択。
+// 対面の2席が両方空いた組を案内。3人以上は4席とも空いた卓を優先する。
 export function suggestSeats(board: Board, size: number) {
   const occupied = new Set(board.active.flatMap(p => p.seats))
-  const free = tables.filter(pair => pair.every(n => !occupied.has(n))).flat()
+  const groups = desks.map(d => d.pairs.filter(pair => pair.every(n => !occupied.has(n))))
+  if (size >= 3) groups.sort((a, b) => b.length - a.length)
+  const free = groups.flat(2)
   return free.length >= size ? free.slice(0, size) : []
 }
 
