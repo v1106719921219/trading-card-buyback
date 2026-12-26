@@ -392,6 +392,58 @@ async function testPaperAndIntake() {
   console.log('PASS: single quote on confirmation, reprint guards, signed zero intake, duplicate/stale rejection, stock call without payment')
 }
 
+async function batchReturns(){
+  const other='2dd437ba-a2b2-4135-b473-96965dfbe760'
+  const order={tenant_id:tenant.id,id,channel:'store',status:'検品完了',updated_at:'v1',paid_amount:0,high_value_approval_status:null,
+    inspected_total_amount:15500,line_push_user_id:'no-second-message',notes:''}
+  const a={...item,tenant_id:tenant.id,order_id:id,id:itemId,condition_rank:'A',inspected_quantity:3}
+  const b={...a,id:other,product_name:'B',unit_price:1000,quantity:2,condition_rank:'B',inspected_quantity:2}
+  const z={...b,id,product_name:'0円引取',quantity:1,unit_price:0,inspected_quantity:1}
+  const setup=()=>Object.assign(tables,{orders:[{...order}],order_items:[{...a},{...b},{...z}],store_agreements:[],order_payments:[],store_identity_checks:[],security_audit_events:[],store_products:[]})
+  setup()
+  const line=(row,n)=>({itemId:row.id,unitPrice:row.unit_price,rank:row.condition_rank,quantity:n,original:row.quantity})
+  const lines=[line(a,2),line(b,2)]
+  const run=patch=>buy.returnAppraisalItems({stage:'present',orderId:id,updatedAt:'v1',total:15500,count:6,lines,finish:false,...patch})
+  for(const patch of [{lines:[]},{lines:[lines[0],lines[0]]},{lines:[lines[0],line(b,3)]},
+    {lines:[lines[0],{...lines[1],rank:'A'}]},{count:5},{updatedAt:'old'},{stage:'grading'},{finish:true},
+    {lines:[line(a,3),line(b,2),line(z,1)]}]) assert.ok((await run(patch)).error)
+  for(const table of ['store_agreements','order_payments','store_identity_checks']){
+    tables[table].push({tenant_id:tenant.id,order_id:id,voided_at:null,revoked_at:null})
+    assert.ok((await run()).error)
+    tables[table].pop()
+  }
+  assert.deepEqual(tables.order_items,[a,b,z])
+  assert.equal(tables.security_audit_events.length,0)
+  const done=await run()
+  assert.equal(done.total,4500)
+  assert.equal(done.printRevision,'v1')
+  assert.equal(done.notified,undefined)
+  assert.deepEqual(tables.order_items,[{...a,quantity:1,inspected_quantity:1},z])
+  assert.equal(tables.orders[0].inspected_total_amount,4500)
+  assert.equal(tables.security_audit_events.length,2)
+  assert.ok((await run()).error)
+  setup()
+  assert.equal((await run({lines:[line(a,3),line(b,2)]})).total,0)
+  assert.deepEqual(tables.order_items,[z])
+  assert.equal(tables.orders[0].status,'検品完了')
+  setup()
+  tables.orders[0].status='申込'
+  tables.order_items[0].condition_rank=null
+  const pending=[{...lines[0],rank:null},line(b,1)]
+  const partial=await run({stage:'grading',lines:pending})
+  assert.equal(partial.total,5500)
+  assert.equal(partial.printRevision,undefined)
+  assert.deepEqual(tables.order_items.map(r=>r.quantity),[1,1,1])
+  assert.equal(tables.orders[0].status,'申込')
+  assert.ok((await buy.confirmAppraisal(id)).error)
+  const all={stage:'grading',lines:tables.order_items.map(r=>line(r,1)),count:3,total:5500}
+  assert.ok((await run(all)).error)
+  assert.equal((await run({...all,finish:true})).total,0)
+  assert.equal(tables.orders[0].status,'キャンセル')
+  assert.equal(tables.order_payments.length,0)
+  console.log('PASS multi-row returns: partial, full, zero intake, stale and duplicate guards, single revision without LINE')
+}
+
 async function gradingReturns(){
   const order={tenant_id:tenant.id, id, channel:'store', status:'申込', updated_at:'v1', paid_amount:0, high_value_approval_status:null, notes:'受付メモ'}
   const target={...item, tenant_id:tenant.id, order_id:id, id:itemId, condition_rank:null, inspected_quantity:null}
@@ -452,6 +504,7 @@ async function run(){
   await pricingTest()
   await grading()
   await gradingReturns()
+  await batchReturns()
   const base = { tenant_id:tenant.id, channel:'store', line_user_id:'owner', line_push_user_id:'notify', created_at:new Date().toISOString() }
   tables.orders = [{...base, id, status:'検品完了', updated_at:'v1', inspected_total_amount:13500, paid_amount:0, high_value_approval_status:null}]
   tables.order_items = [{ ...item, tenant_id:tenant.id, order_id:id, id:itemId, inspected_quantity:3 }]
