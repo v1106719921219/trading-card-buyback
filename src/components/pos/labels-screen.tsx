@@ -162,7 +162,7 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
       {/* 商品名の右どなりに状態。名前が 2 行以上でも、状態は 1 行目の高さに置く */}
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1mm', marginTop: `${0.4 + layout.foldGap}mm` }}>
         <div style={{ flex: '1 1 0', minWidth: 0, fontSize: `${font.name}mm`, lineHeight: NAME_LINE_HEIGHT, fontWeight: 700, maxHeight: `${font.name * NAME_LINE_HEIGHT * layout.nameLines}mm`, overflow: 'hidden', overflowWrap: 'anywhere' }}>{labelNameText(item, font.showDetail)}</div>
-        {condition ? <span style={{ flex: '0 0 auto', fontSize: `${font.detail + 0.4}mm`, lineHeight: `${font.name * NAME_LINE_HEIGHT}mm`, fontWeight: 700, whiteSpace: 'nowrap' }}>{condition}</span> : null}
+        {condition ? <span style={{ flex: '0 0 auto', fontSize: `${font.name}mm`, lineHeight: `${font.name * NAME_LINE_HEIGHT}mm`, fontWeight: 700, whiteSpace: 'nowrap' }}>{condition}</span> : null}
       </div>
       {/* 在庫の番号（バーコードと同じ内容。読み取れないときに手で打つ）は商品名の下 */}
       <div style={{ marginTop: '0.3mm', fontSize: `${font.detail}mm`, lineHeight: 1.2, whiteSpace: 'nowrap', fontFamily: 'ui-monospace, Menlo, monospace', letterSpacing: '0.05em' }}>{item.barcode}</div>
