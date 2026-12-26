@@ -10,6 +10,7 @@ import { filterCards, rrAndAbove, seriesLabel, sheets, type ShowcaseCard } from 
 import { SINGLE_CARD_RARITIES } from '@/lib/single-card-rarity'
 import { normalizeSearchText } from '@/lib/product-display'
 import type { PostGame } from '@/lib/pos-x-post'
+import { printImageTransform } from '@/lib/pos-showcase-image'
 import './showcase.css'
 
 const field = 'block mt-1 h-11 w-full rounded-lg border bg-background px-3 text-base font-normal'
@@ -175,7 +176,7 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
           </div>
         </>}
     </fieldset>
-    {preview && createPortal(<Preview cards={preview} close={() => setPreview(null)} />, document.body)}
+    {preview && createPortal(<Preview fitCard={type.includes('シングル') || type.includes('プロモ')} cards={preview} close={() => setPreview(null)} />, document.body)}
   </div>
 }
 
@@ -186,7 +187,7 @@ function Thumbnail({ card }: { card: ShowcaseCard }) {
   return <img src={card.image} alt="" className="h-32 w-full object-contain" loading="lazy" referrerPolicy="no-referrer" onError={() => fail(true)} />
 }
 
-function Preview({ cards, close }: { cards: ShowcaseCard[]; close: () => void }) {
+function Preview({ cards, close, fitCard }: { cards: ShowcaseCard[]; close: () => void; fitCard: boolean }) {
   const [loaded, setLoaded] = useState(() => new Map(cards.filter(c => !c.image).map(c => [c.id, false])))
   const missing = cards.filter(c => loaded.get(c.id) === false)
   const ready = loaded.size === cards.length
@@ -206,21 +207,21 @@ function Preview({ cards, close }: { cards: ShowcaseCard[]; close: () => void })
       <Button disabled={!ready} className="h-11" onClick={print}><Printer />{ready ? '印刷する（' + pages.length + '枚）' : '写真を確認中 ' + loaded.size + ' / ' + cards.length}</Button>
       {!!missing.length && <p className="w-full text-center font-bold text-red-700">写真なし {missing.length}点（文字札）　{missing.slice(0, 3).map(c => c.name + ' ' + c.code).join('、')}{missing.length > 3 && ' ほか'}</p>}
     </div>
-    {pages.map((page, i) => <PrintSheet key={i} page={page} index={i} total={pages.length}
+    {pages.map((page, i) => <PrintSheet key={i} fitCard={fitCard} page={page} index={i} total={pages.length}
       failed={page.map(c => loaded.get(c.id) === false ? '1' : '0').join('')} finish={finish} />)}
   </div>
 }
 
 // 大量印刷で写真が1枚届くたびに全ページの画像と文字を描き直さない。
-const PrintSheet = memo(function PrintSheet({ page, index, total, failed, finish }: {
+const PrintSheet = memo(function PrintSheet({ page, index, total, failed, finish, fitCard }: {
+  fitCard: boolean
   page: ShowcaseCard[]; index: number; total: number; failed: string; finish: (id: string, ok: boolean) => void
 }) {
   return <div className="showcase-sheet">
       <header><strong>買取強化中　｜　ショーケース差し込み札</strong><span>{index + 1} / {total}</span></header>
       <div className="showcase-grid">{page.map((c, slot) => <div key={c.id} className="showcase-slot">
         {c.image && failed[slot] === '0' ?
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={c.image} referrerPolicy="no-referrer" alt="" onLoad={() => finish(c.id, true)} onError={() => finish(c.id, false)} /> :
+          <PrintPhoto src={c.image} fitCard={fitCard} onFinish={ok => finish(c.id, ok)} /> :
           <div className="showcase-text">{c.name}<br />{c.code}</div>}
         <svg viewBox="0 0 630 880" aria-label="買取強化中">
           <text transform="rotate(-26 315 430)" x="315" y="467" fontSize="118" fill="#db0012" stroke="white" strokeWidth="20"
@@ -231,3 +232,21 @@ const PrintSheet = memo(function PrintSheet({ page, index, total, failed, finish
       <footer>A4・実際のサイズ（100%）で印刷　｜　仕上がり 63 × 88 mm　｜　薄い線に沿ってカット</footer>
   </div>
 })
+
+function PrintPhoto({ src, fitCard, onFinish }: { src: string; fitCard: boolean; onFinish: (ok: boolean) => void }) {
+  const [retry, setRetry] = useState(false)
+  const [transform, setTransform] = useState('')
+  const anonymous = fitCard && !retry && src.startsWith('https://')
+  return <div className="showcase-photo">
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img key={String(retry)} alt="" referrerPolicy="no-referrer" crossOrigin={anonymous ? 'anonymous' : undefined}
+      src={src} style={{ transform }} onLoad={e => {
+        if (fitCard && !retry) setTransform(printImageTransform(e.currentTarget))
+        onFinish(true)
+      }} onError={() => {
+        // 外部画像が画素の読み取りを許可しない場合も、従来どおり印刷できるようにする。
+        if (anonymous) setRetry(true)
+        else onFinish(false)
+      }} />
+  </div>
+}
