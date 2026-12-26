@@ -12,7 +12,7 @@ import { searchStoreProducts, type StoreProductHit } from '@/actions/pos-buyback
 import { receiptDigits, receiptGroups, MAX_RECEIPT_BATCH, MAX_RECEIPT_LINES, type ReceiptGroup, type StockItem } from '@/lib/pos-receipt-stock'
 import { formatYen } from '@/lib/pos-buyback'
 import { INVENTORY_SOURCE_LABELS, daysSince } from '@/lib/pos-sales'
-import { storeSalePrice, type StorePricing } from '@/lib/pos-prices'
+import { saleRoundingLabel, enteredSale, storeSalePrice, type StorePricing } from '@/lib/pos-prices'
 import { reviewStoreProduct } from '@/actions/pos-product-requests'
 import { validateStoreProduct } from '@/lib/pos-product-requests'
 import type { HeldRequest } from '@/lib/pos-catalog'
@@ -40,6 +40,20 @@ function toInt(v: string): number {
  * 店頭在庫: 売価の変更、数量の調整、手入力での入庫。
  * 価格帯: 帯ごとの枚数（理論値）を実数に合わせる。
  */
+function SaleNote({ value, pricing, retail, unchanged = false }: {
+  value: string; pricing: StorePricing; retail?: number | null; unchanged?: boolean
+}) {
+  if (!pricing.enforceSaleUnit) return null
+  const price = toInt(value.normalize('NFKC'))
+  const final = enteredSale(price, pricing, retail)
+  const changed = !unchanged && Number.isFinite(price) && final !== price
+  if (!retail && !changed) return null
+  return <div className="text-xs text-muted-foreground">
+    {retail ? <span>今回のAR通販上限 {formatYen(retail)}</span> : null}
+    {changed && <strong className="block text-foreground">登録額 {formatYen(final)}</strong>}
+  </div>
+}
+
 export function StockScreen({
   arEnabled,
   tab, receipt, page, more,
@@ -144,7 +158,10 @@ export function StockScreen({
         </Button>
       </div>
 
-      {adding === 'manual' ? <ManualForm ranks={ranks} onDone={() => { setAdding(null); router.refresh() }} /> : null}
+      {pricing.enforceSaleUnit && tab !== 'bands' && <p className="text-sm text-muted-foreground">
+        税込売価の端数は、{saleRoundingLabel}ます。
+      </p>}
+      {adding === 'manual' ? <ManualForm pricing={pricing} ranks={ranks} onDone={() => { setAdding(null); router.refresh() }} /> : null}
       {adding === 'transfer' ? <TransferInForm ranks={ranks} pricing={pricing} onDone={() => router.refresh()} /> : null}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -204,7 +221,7 @@ export function StockScreen({
           {/* 数量・売価が変わったら入力欄を作り直す */}
           {items.map((item) => {
             const key = `${item.id}:${item.quantity}:${item.sale_price ?? ''}`
-            return <StoreRow key={key} item={item} picked={picked.has(item.id)} pickDisabled={pickFull && !picked.has(item.id)} onTogglePicked={() => togglePicked(item.id)} />
+            return <StoreRow pricing={pricing} key={key} item={item} picked={picked.has(item.id)} pickDisabled={pickFull && !picked.has(item.id)} onTogglePicked={() => togglePicked(item.id)} />
           })}
         </ul>
         </>
@@ -272,13 +289,14 @@ function PendingGroup({ group, bands, pricing, heldRequests, canReview }: GroupP
     if (!amount.trim() || !Number.isFinite(n) || n < 0 || (mode === 'rate' ? n > 400 : !Number.isInteger(n) || n > 100000000)) {
       return toast.error(mode === 'rate' ? '上乗せ率は0〜400%で入力してください' : '売価は0〜1億円の整数で入力してください')
     }
-    change(selected, i => ({ price: mode === 'fixed' ? String(n) : String(storeSalePrice(i.cost, { ...pricing, saleMarkupRate: 1 + n / 100 }) ?? '') }))
+    change(selected, i => ({ price: mode === 'fixed' ? String(enteredSale(n, pricing)) : String(storeSalePrice(i.cost, { ...pricing, saleMarkupRate: 1 + n / 100 }) ?? '') }))
   }
   function submit(target: 'store' | 'transfer', print = false) {
     if (!selected.length || pending) return
     const lines = selected.map(i => ({
       itemId: i.id, cost: i.cost, available: i.quantity,
-      quantity: toInt(draft(i).qty), salePrice: target === 'store' ? toInt(draft(i).price) : null,
+      quantity: toInt(draft(i).qty),
+      salePrice: target === 'store' ? enteredSale(toInt(draft(i).price), pricing) : null,
     }))
     const bad = lines.findIndex(l => !(l.quantity >= 1 && l.quantity <= l.available) ||
       (l.salePrice !== null && !(l.salePrice >= 0 && l.salePrice <= 100000000)))
@@ -349,7 +367,7 @@ function PendingGroup({ group, bands, pricing, heldRequests, canReview }: GroupP
         </div>
       )}
       <ul className="divide-y">
-        {group.rows.map(item => <PendingRow key={item.id} item={item} bands={bands} held={heldRequests[item.id]} canReview={canReview}
+        {group.rows.map(item => <PendingRow pricing={pricing} key={item.id} item={item} bands={bands} held={heldRequests[item.id]} canReview={canReview}
           draft={draft(item)} update={patch => {
             if (patch.selected && selected.length >= MAX_RECEIPT_LINES) return toast.error('一度に選べるのは200件までです')
             change([item], () => patch)
@@ -359,8 +377,8 @@ function PendingGroup({ group, bands, pricing, heldRequests, canReview }: GroupP
   )
 }
 
-function PendingRow({ item, bands, held, canReview, draft, update }: {
-  item: InventoryItem; bands: PriceBand[]; held?: HeldRequest; canReview: boolean
+function PendingRow({ pricing, item, bands, held, canReview, draft, update }: {
+  pricing: StorePricing; item: StockItem; bands: PriceBand[]; held?: HeldRequest; canReview: boolean
   draft: Draft; update: (patch: Partial<Draft>) => void
 }) {
   const router = useRouter()
@@ -371,7 +389,7 @@ function PendingRow({ item, bands, held, canReview, draft, update }: {
   function run(target: 'store' | 'band' | 'transfer') {
     const quantity = toInt(qty)
     if (!Number.isFinite(quantity) || quantity < 1 || quantity > item.quantity) return toast.error(`枚数は 1〜${item.quantity} で入力してください`)
-    const salePrice = toInt(price)
+    const salePrice = enteredSale(toInt(price), pricing, item.retailPrice)
     if (target === 'store' && (!Number.isFinite(salePrice) || salePrice < 0)) return toast.error('売価を入力してください')
     if (target === 'band' && !bandId) return toast.error('価格帯を選んでください')
     if (target === 'store' && salePrice < item.cost && !window.confirm(`売価 ${formatYen(salePrice)} は仕入単価 ${formatYen(item.cost)} を下回ります。このまま登録しますか？`)) return
@@ -420,6 +438,7 @@ function PendingRow({ item, bands, held, canReview, draft, update }: {
           売価（税込）
           <Input value={price} onChange={(e) => update({ price: e.target.value.normalize('NFKC').replace(/[^\d]/g, '') })} inputMode="numeric" placeholder="例: 1500" className="mt-1 h-10 w-28 text-right" />
         </label>
+        <SaleNote value={price} pricing={pricing} retail={item.retailPrice} />
         <Button type="button" onClick={() => run('store')} disabled={pending} className="h-10">
           店頭販売へ
         </Button>
@@ -446,7 +465,7 @@ function PendingRow({ item, bands, held, canReview, draft, update }: {
   )
 }
 
-function StoreRow({ item, picked, pickDisabled, onTogglePicked }: { item: InventoryItem; picked: boolean; pickDisabled: boolean; onTogglePicked: () => void }) {
+function StoreRow({ pricing, item, picked, pickDisabled, onTogglePicked }: { pricing: StorePricing; item: StockItem; picked: boolean; pickDisabled: boolean; onTogglePicked: () => void }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [price, setPrice] = useState(item.sale_price === null ? '' : String(item.sale_price))
@@ -456,7 +475,7 @@ function StoreRow({ item, picked, pickDisabled, onTogglePicked }: { item: Invent
   const dirty = price !== (item.sale_price === null ? '' : String(item.sale_price))
 
   function savePrice() {
-    const n = toInt(price)
+    const n = enteredSale(toInt(price), pricing, item.retailPrice)
     if (!Number.isFinite(n) || n < 0) return toast.error('売価を入力してください')
     startTransition(async () => {
       const res = await setInventorySalePrice(item.id, n)
@@ -464,6 +483,7 @@ function StoreRow({ item, picked, pickDisabled, onTogglePicked }: { item: Invent
         toast.error(res.error)
         return
       }
+      setPrice(String(n))
       if (res.belowCost) toast.warning(`売価を ${formatYen(n)} にしました（仕入単価 ${formatYen(item.cost)} を下回っています）`)
       else toast.success(`売価を ${formatYen(n)} にしました`)
       router.refresh()
@@ -524,6 +544,7 @@ function StoreRow({ item, picked, pickDisabled, onTogglePicked }: { item: Invent
             </Button>
           </div>
         </label>
+        <SaleNote value={price} pricing={pricing} retail={item.retailPrice} unchanged={!dirty} />
         <Button type="button" variant="ghost" size="sm" onClick={() => setAdjusting((v) => !v)} className="self-end">
           数量を直す
         </Button>
@@ -634,7 +655,7 @@ function Cell({ label, value, strong, warn }: { label: string; value: string; st
   )
 }
 
-function ManualForm({ ranks, onDone }: { ranks: ConditionRank[]; onDone: () => void }) {
+function ManualForm({ pricing, ranks, onDone }: { pricing: StorePricing; ranks: ConditionRank[]; onDone: () => void }) {
   const [pending, startTransition] = useTransition()
   const [name, setName] = useState('')
   const [model, setModel] = useState('')
@@ -648,7 +669,7 @@ function ManualForm({ ranks, onDone }: { ranks: ConditionRank[]; onDone: () => v
     if (!name.trim()) return toast.error('商品名を入力してください')
     const c = cost.trim() === '' ? 0 : toInt(cost)
     const q = toInt(qty)
-    const p = price.trim() === '' ? null : toInt(price)
+    const p = price.trim() === '' ? null : enteredSale(toInt(price), pricing)
     if (!Number.isFinite(c) || c < 0) return toast.error('仕入単価を確認してください')
     if (!Number.isFinite(q) || q < 1) return toast.error('数量を 1 以上で入力してください')
     if (p !== null && (!Number.isFinite(p) || p < 0)) return toast.error('売価を確認してください')
@@ -699,6 +720,7 @@ function ManualForm({ ranks, onDone }: { ranks: ConditionRank[]; onDone: () => v
           数量
           <Input value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" className="mt-1 h-10 w-20 text-right" />
         </label>
+        <SaleNote value={price} pricing={pricing} />
         <Button type="button" onClick={submit} disabled={pending} className="h-10">
           入庫する
         </Button>
@@ -779,7 +801,7 @@ function TransferInForm({ ranks, pricing, onDone }: { ranks: ConditionRank[]; pr
     if (!quote) return
     const c = cost.trim() === '' ? 0 : toInt(cost)
     const q = toInt(qty)
-    const p = price.trim() === '' ? null : toInt(price)
+    const p = price.trim() === '' ? null : enteredSale(toInt(price), pricing)
     if (!Number.isFinite(c) || c < 0) return toast.error('仕入単価を確認してください')
     if (!Number.isFinite(q) || q < 1) return toast.error('数量を 1 以上で入力してください')
     if (p !== null && (!Number.isFinite(p) || p < 0)) return toast.error('売価を確認してください')
@@ -859,6 +881,7 @@ function TransferInForm({ ranks, pricing, onDone }: { ranks: ConditionRank[]; pr
               数量
               <Input value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" className="mt-1 h-10 w-20 text-right" />
             </label>
+            <SaleNote value={price} pricing={pricing} />
             <Button type="button" onClick={submit} disabled={pending} className="h-10">
               入庫する
             </Button>

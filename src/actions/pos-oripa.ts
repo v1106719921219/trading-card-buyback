@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { sanitizeError } from '@/lib/security'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { enteredSale, pricingFromTenant } from '@/lib/pos-prices'
 import { requirePosUser } from '@/lib/pos-auth'
 import { resolveOperatorName } from '@/lib/pos-operator'
 import {
@@ -102,10 +103,11 @@ async function loadOripaStock(tenantId: string): Promise<{ stock: OripaStockUnit
 
 /** 条件（口数・1 口の値段・還元率・等級）に合う中身の候補を、店頭の在庫から出す。在庫は動かさない */
 export async function suggestOripa(input: OripaPlan): Promise<ActionResult<{ lines: OripaLine[]; shortages: number[]; bands: OripaStockUnit[]; truncated: boolean }>> {
-  const { user, error } = await requirePosUser([...ORIPA_ROLES])
+  const { user, tenant, error } = await requirePosUser([...ORIPA_ROLES])
   if (error || !user) return { error }
   const parsed = planSchema.safeParse(input)
   if (!parsed.success) return { error: '入力内容を確認してください' }
+  parsed.data.unitPrice = enteredSale(parsed.data.unitPrice, pricingFromTenant(tenant))
   const planError = validateOripaPlan(parsed.data)
   if (planError) return { error: planError }
   const loaded = await loadOripaStock(user.tenant_id)
@@ -157,11 +159,13 @@ const createSchema = z.object({
  * oripaId は画面側で作った UUID で、通信の再送があっても二重に作らない。売価は DB の現在値で確かめる。
  */
 export async function createOripa(input: z.input<typeof createSchema>): Promise<ActionResult<{ oripaId: string }>> {
-  const { user, error } = await requirePosUser([...ORIPA_ROLES])
+  const { user, tenant, error } = await requirePosUser([...ORIPA_ROLES])
   if (error || !user) return { error }
   const parsed = createSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? '入力内容を確認してください' }
   const v = parsed.data
+  if (enteredSale(v.plan.unitPrice, pricingFromTenant(tenant)) !== v.plan.unitPrice)
+    return { error: '売価の端数設定が変わりました。再読み込みしてください' }
   const planError = validateOripaPlan(v.plan)
   if (planError) return { error: planError }
   const admin = createAdminClient()

@@ -37,6 +37,8 @@ export async function saveArGrades(input: z.input<typeof selections>): Promise<{
   if (picks.size !== result.data.length) return { error: '同じ在庫番号が重複しています。' }
   const cards = await arManifest(tenant.id)
   if (!cards) return { error: '仕入れ明細を先に取り込んでください。' }
+  if (cards.some(card => (!Number.isSafeInteger(card.base) || card.base <= 0) &&
+    card.units.some(unit => picks.has(arId(tenant.id, unit))))) return { error: '通販販売価格を確認してから登録してください。' }
   const rows = cards.flatMap(card => card.units.flatMap(unit => {
     const id = arId(tenant.id, unit)
     const grade = picks.get(id)

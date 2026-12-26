@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { saleRoundingLabel } from '@/lib/pos-prices'
 import { arCanPrint, arMatch, arPrice, arRates, type ArDisplay, type ArGrade, type ArStock } from '@/lib/pos-ar'
 import { formatYen } from '@/lib/pos-buyback'
 import { importArBatch, saveArGrades } from '@/actions/pos-ar'
@@ -98,7 +99,7 @@ export function ArIntake({ cards }: { cards: ArDisplay[] }) {
     <>
       <section className="space-y-2 rounded-xl border bg-card p-4">
         <p className="font-bold">{cards.length} 型番・{entries.length.toLocaleString()} 枚　未確定 {remaining.toLocaleString()} 枚</p>
-        <p className="text-sm">12/25 カードラッシュ通常価格から A 5％引・B 15％引・C 25％引・D 50％引（税込）</p>
+        <p className="text-sm">12/25 カードラッシュ通常価格から A 5％引・B 15％引・C 25％引・D 50％引（税込）。{saleRoundingLabel}。今回のARのみ、通販販売価格が上限です。</p>
         <p className="text-sm text-muted-foreground">購入日と取引番号の末尾で現物を照合。各取引の原価は通販価格の比率で配分しています。A-・未着・要相談は選択せず保留してください。</p>
         <div className="flex flex-wrap gap-2">
           <Input className="h-11 min-w-44 flex-1" type="search" placeholder="型番・カード名・バーコード" aria-label="型番検索" value={q} onChange={e => {setQ(e.target.value); setPage(0)}} />

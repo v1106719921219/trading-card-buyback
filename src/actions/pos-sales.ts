@@ -19,7 +19,8 @@ import { looksLikeBarcode, validateSalePrice } from '@/lib/pos-sales'
 import { MAX_RECEIPT_BATCH } from '@/lib/pos-receipt-stock'
 import { heldInventoryRequests, heldInventoryIds, loadCatalogProduct, transferInCost, type TransferInCost } from '@/lib/pos-catalog'
 import { NAME_CHECK_HOLD_MESSAGE } from '@/lib/pos-product-requests'
-import { pricingFromTenant, storeSalePrice } from '@/lib/pos-prices'
+import { retailCaps } from '@/lib/pos-retail'
+import { enteredSale, pricingFromTenant, storeSalePrice } from '@/lib/pos-prices'
 import type { InventoryItem } from '@/types/database'
 
 type ActionResult<T = { ok?: true }> = ({ error: string } & Partial<T>) | ({ error?: undefined } & T)
@@ -60,7 +61,7 @@ const allocateSchema = z.object({
 
 /** 振分待ちの在庫を、店頭販売（売価を付ける）・価格帯・本部へ移動のどれかに回す */
 export async function allocateInventory(input: z.input<typeof allocateSchema>): Promise<ActionResult<{ itemId: string }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const parsed = allocateSchema.safeParse(input)
   if (!parsed.success) return { error: '入力内容を確認してください' }
@@ -70,7 +71,10 @@ export async function allocateInventory(input: z.input<typeof allocateSchema>): 
   const admin = createAdminClient()
   // 追加申請中の商品から入った在庫は、管理者が名前を確かめるまで棚にも価格帯にも本部にも回さない
   const { data: target } = await admin.from('inventory_items').select('id, source_order_item_id').eq('tenant_id', user.tenant_id).eq('id', v.itemId).maybeSingle()
-  if (target && (await heldInventoryIds(user.tenant_id, [target])).length > 0) return { error: NAME_CHECK_HOLD_MESSAGE }
+  if (!target) return { error: '対象の在庫を確認できませんでした' }
+  if (v.target === 'store' && v.salePrice != null && enteredSale(v.salePrice, pricingFromTenant(tenant)) !== v.salePrice)
+    return { error: '売価の端数を確認し、再読み込みしてください' }
+  if ((await heldInventoryIds(user.tenant_id, [target])).length > 0) return { error: NAME_CHECK_HOLD_MESSAGE }
   const { data, error: rpcErr } = await admin.rpc('store_allocate_inventory', {
     p_tenant: user.tenant_id,
     p_item: v.itemId,
@@ -97,7 +101,7 @@ const receiptSchema = z.object({
 
 /** 受付単位の振り分け。1明細ずつ既存のロック付き処理を使い、分割後の在庫番号を明細順に返す。 */
 export async function allocateReceipt(input: z.input<typeof receiptSchema>): Promise<{ ids: string[]; error?: string }> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (!user) return { ids: [], error }
   const parsed = receiptSchema.safeParse(input)
   if (!parsed.success) return { ids: [], error: '数量・売価を確認してください' }
@@ -110,13 +114,18 @@ export async function allocateReceipt(input: z.input<typeof receiptSchema>): Pro
   }
   const admin = createAdminClient()
   const { data, error: readError } = await admin.from('inventory_items')
-    .select('id,source_order_id,source_order_item_id,quantity,cost')
+    .select('id,source_order_id,source_order_item_id,quantity,cost,product_id,notes,psa_cert_number')
     .eq('tenant_id', user.tenant_id).eq('status', 'in_stock').eq('allocation', 'pending').in('id', keys)
   if (readError || !data || lines.some(line => {
     const item = data.find(row => row.id === line.itemId)
     return !item || item.source_order_id !== orderId || item.quantity !== line.available || item.cost !== line.cost
   })) return { ids, error: '在庫が変わったか、取得できませんでした。最新の在庫を確認してください' }
   try {
+    if (target === 'store' && tenant?.slug === 'yamaguchi-cardshop') {
+      const pricing = pricingFromTenant(tenant)
+      if (lines.some(l => l.salePrice != null && enteredSale(l.salePrice, pricing) !== l.salePrice))
+        return { ids, error: '売価の端数を確認し、再読み込みしてください' }
+    }
     const held = await heldInventoryRequests(user.tenant_id, data, true)
     if (Object.keys(held).length) return { ids, error: NAME_CHECK_HOLD_MESSAGE }
     const name = await resolveOperatorName(user.tenant_id, user.display_name)
@@ -136,15 +145,15 @@ export async function allocateReceipt(input: z.input<typeof receiptSchema>): Pro
   }
 }
 
-/** 店頭在庫の売価を変える（ラベルに価格は印字しないので、貼り替えは要らない） */
+/** 店頭在庫の売価を変える（印刷済みの値札は再印刷が必要） */
 export async function setInventorySalePrice(itemId: string, salePrice: number): Promise<ActionResult<{ belowCost: boolean }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   if (!uuid.safeParse(itemId).success) return { error: '不正なリクエストです' }
   const admin = createAdminClient()
   const { data: item } = await admin
     .from('inventory_items')
-    .select('id, cost, sale_price, status, allocation')
+    .select('id, cost, sale_price, status, allocation, notes')
     .eq('tenant_id', user.tenant_id)
     .eq('id', itemId)
     .maybeSingle()
@@ -152,6 +161,13 @@ export async function setInventorySalePrice(itemId: string, salePrice: number): 
   if (item.status !== 'in_stock' || item.allocation !== 'store') return { error: '店頭販売の在庫だけ売価を変えられます' }
   const check = validateSalePrice(salePrice, item.cost)
   if (!check.ok) return { error: check.error }
+  if (tenant.slug === 'yamaguchi-cardshop') {
+    try {
+      const caps = await retailCaps(tenant, [item])
+      if (enteredSale(salePrice, pricingFromTenant(tenant), caps[item.id]) !== salePrice)
+        return { error: '売価の端数または通販上限が変わりました。再読み込みして確認してください' }
+    } catch { return { error: '通販販売価格を照合できませんでした' } }
+  }
   const { error: updErr } = await admin
     .from('inventory_items')
     .update({ sale_price: salePrice })
@@ -261,6 +277,8 @@ export async function addTransferInInventory(input: z.input<typeof transferInSch
   const v = parsed.data
   const product = await loadCatalogProduct(tenant, v.productId)
   if (!product) return { error: '商品が見つかりません' }
+  if (v.salePrice != null && enteredSale(v.salePrice, pricingFromTenant(tenant)) !== v.salePrice)
+    return { error: '売価の端数を確認して、商品を選び直してください' }
   const suggested = await transferInCost(tenant, product)
   const basisNote =
     v.cost !== suggested.cost
@@ -314,11 +332,13 @@ const manualSchema = z.object({
 
 /** 手入力で入庫する（買取以外の仕入れ、棚卸しで見つかった物）。売価を入れれば店頭販売、空なら振分待ち */
 export async function addManualInventory(input: z.input<typeof manualSchema>): Promise<ActionResult<{ itemId: string; barcode: string }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const parsed = manualSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? '入力内容を確認してください' }
   const v = parsed.data
+  if (v.salePrice != null && enteredSale(v.salePrice, pricingFromTenant(tenant)) !== v.salePrice)
+    return { error: '端数設定を確認し、再読み込みしてください' }
   const admin = createAdminClient()
   const { data: item, error: insErr } = await admin
     .from('inventory_items')

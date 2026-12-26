@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { createAdminLinkCode, issueKioskLink, revokeKiosk, saveConditionRanks, saveLineChannel, savePriceBands, saveStoreInfo, unlinkAdminLine } from '@/actions/pos-settings'
 import { saveStorePricing } from '@/actions/pos-prices'
-import { ROUND_UNITS, pricingToInput, storeBuyPrice, storeSalePrice, validateStorePricing, type StorePricing } from '@/lib/pos-prices'
+import { saleRoundingLabel, enteredSale, ROUND_UNITS, pricingToInput, storeBuyPrice, storeSalePrice, validateStorePricing, type StorePricing } from '@/lib/pos-prices'
 import { formatYen, type ReceiptHeader } from '@/lib/pos-buyback'
 import {
   CUSTOMER_PRICE_DISPLAYS,
@@ -73,7 +73,7 @@ export function SettingsScreen({
       <KioskSection canEdit={canEdit} configured={kioskConfigured} />
       <PricingSection canEdit={canEdit} initial={pricing} sourceName={priceSourceName} />
       <RanksSection canEdit={canEdit} initial={ranks} />
-      <BandsSection canEdit={canEdit} initial={bands} />
+      <BandsSection pricing={pricing} canEdit={canEdit} initial={bands} />
       <p className="text-xs text-muted-foreground">
         申込書の文面の編集は、機材が決まってから足します。
       </p>
@@ -435,7 +435,7 @@ function PricingSection({ canEdit, initial, sourceName }: { canEdit: boolean; in
   // 入力中の設定での計算例（通販 16,000 円の商品を A ランクで買い取り、そのまま売る場合）
   const exampleOnline = 16000
   const exampleBuy = check.ok ? storeBuyPrice(exampleOnline, check.value) : null
-  const exampleSale = check.ok && exampleBuy !== null ? storeSalePrice(exampleBuy, check.value) : null
+  const exampleSale = check.ok && exampleBuy !== null ? storeSalePrice(exampleBuy, { ...check.value, enforceSaleUnit: initial.enforceSaleUnit }) : null
 
   function save() {
     if (!check.ok) return toast.error(check.error)
@@ -474,7 +474,9 @@ function PricingSection({ canEdit, initial, sourceName }: { canEdit: boolean; in
         <Field label="売価の上乗せ（仕入単価の +何 %）">
           <Input value={form.sale_markup_percent} onChange={set('sale_markup_percent')} inputMode="decimal" placeholder="10" disabled={!canEdit} className="h-11 text-right" />
         </Field>
-        <Field label="売価の端数">{unitSelect('sale_round_unit', '切り上げ')}</Field>
+        {initial.enforceSaleUnit
+          ? <div className="text-sm">売価の端数<p className="mt-1 font-medium">{saleRoundingLabel}</p></div>
+          : <Field label="売価の端数">{unitSelect('sale_round_unit', '切り上げ')}</Field>}
       </div>
       <p className="mt-3 rounded-xl bg-muted/50 p-3 text-sm">
         {check.ok && exampleBuy !== null ? (
@@ -647,9 +649,10 @@ function toBandInput(b: PriceBand): PriceBandInput {
   return { id: b.id, label: b.label, buy_price: String(b.buy_price), sell_price: b.sell_price === null ? '' : String(b.sell_price), sleeve_color: b.sleeve_color ?? '', is_active: b.is_active }
 }
 
-function BandsSection({ canEdit, initial }: { canEdit: boolean; initial: PriceBand[] }) {
+function BandsSection({ pricing, canEdit, initial }: { pricing: StorePricing; canEdit: boolean; initial: PriceBand[] }) {
   const [pending, startTransition] = useTransition()
   const [rows, setRows] = useState<PriceBandInput[]>(initial.map(toBandInput))
+  const [saved, setSaved] = useState(initial)
   const [dirty, setDirty] = useState(false)
 
   function update(i: number, patch: Partial<PriceBandInput>) {
@@ -677,12 +680,22 @@ function BandsSection({ canEdit, initial }: { canEdit: boolean; initial: PriceBa
   function save() {
     const check = safeValidatePriceBands(rows)
     if (!check.ok) return toast.error(check.error)
+    const changes: string[] = []
+    const normalized = rows.map((row, i) => {
+      const n = check.value[i].sell_price
+      if (n == null || saved.find(b => b.id === row.id)?.sell_price === n) return row
+      const final = enteredSale(n, pricing)
+      if (final !== n) changes.push(check.value[i].label + '　' + formatYen(n) + ' → ' + formatYen(final))
+      return { ...row, sell_price: String(final) }
+    })
+    if (changes.length && !window.confirm('価格帯の売価を切り上げます。\n' + changes.join('\n'))) return
     startTransition(async () => {
-      const res = await savePriceBands(rows)
+      const res = await savePriceBands(normalized)
       if (res.error) {
         toast.error(res.error)
         return
       }
+      setSaved(res.bands ?? [])
       setRows((res.bands ?? []).map(toBandInput))
       setDirty(false)
       toast.success(res.deactivated?.length ? `保存しました。${res.deactivated.join('・')} は査定で使われているため削除せず無効にしました` : '価格帯を保存しました')

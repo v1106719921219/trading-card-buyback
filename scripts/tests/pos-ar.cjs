@@ -8,8 +8,9 @@ function load(path, imports = {}) {
   new Function('exports', 'require', src)(exports, k => k === 'server-only' ? {} : imports[k] || require(k))
   return exports
 }
-const ar = load('lib/pos-ar')
-const tenant = { id: 'local-tenant', slug: 'yamaguchi-cardshop' }
+const prices = load('lib/pos-prices')
+const ar = load('lib/pos-ar', { '@/lib/pos-prices': prices })
+const tenant = { id: 'local-tenant', slug: 'yamaguchi-cardshop', store_sale_round_unit: 10 }
 const user = { id: 'staff', tenant_id: tenant.id }
 let context = { user, tenant }, raw, movementFailure = false
 const inventory = new Map(), movements = new Map()
@@ -37,14 +38,18 @@ const db = { from(name) {
   }
 }}
 const deps = {
-  '@/lib/supabase/admin':{ createAdminClient:()=>db }, '@/lib/pos-ar':ar,
+  '@/lib/supabase/admin':{ createAdminClient:()=>db }, '@/lib/pos-ar':ar, '@/lib/pos-prices':prices,
   '@/lib/pos-operator':{resolveOperatorName:async()=> '担当者'},
   '@/lib/pos-auth': {requirePosUser:async()=>context}, 'next/cache':{revalidatePath:()=>{}},
 }
 const server = load('lib/pos-ar-server',deps)
 const actions = load('actions/pos-ar',{...deps,'@/lib/pos-ar-server':server})
 ;(async()=>{
-  assert.deepEqual(['A','B','C','D'].map(g=>ar.arPrice(1380,g)),[1311,1173,1035,690])
+  assert.deepEqual(['A','B','C','D'].map(g=>ar.arPrice(1380,g)),[1380,1200,1100,690])
+  assert.equal(ar.arPrice(380,'A'),370)
+  assert.equal(ar.arPrice(1080,'A'),1080)
+  assert.equal(ar.arPrice(2000,'A'),1900)
+  assert.equal(ar.arPrice(2001,'A'),2000)
   assert.equal(server.parseArFile('[]'),null)
   assert.ok((await actions.importArBatch('[]')).error)
   const u={lot:'mock1',day:'12/18',line:1,cost:200}
@@ -62,6 +67,13 @@ const actions = load('actions/pos-ar',{...deps,'@/lib/pos-ar-server':server})
     assert.ok(copies.every(x=>Number.isSafeInteger(x.cost)&&x.cost>=0))
     assert.ok((await actions.importArBatch(file.replace('M7','M8'))).error)
   }else server.arManifest=async()=>sample
+  for (const card of cards) {
+    for (const [grade,rate] of Object.entries(ar.arRates)) {
+      const step=card.base*rate < 100000 ? 10 : 100
+      const price=ar.arPrice(card.base,grade)
+      assert.equal(price,Math.min(card.base,Math.ceil(card.base*rate/(100*step))*step))
+    }
+  }
   const models=await server.arDisplay(tenant.id,cards)
   const c=models.find(c=>ar.arMatch(c,'ｍ７ ０８１/０７８'))
   assert.ok(c && ar.arMatch(c,'カメックス'))
@@ -74,12 +86,12 @@ const actions = load('actions/pos-ar',{...deps,'@/lib/pos-ar-server':server})
     assert.ok((await actions.saveArGrades(bad)).error)
   }
   assert.equal(inventory.size,0)
-  assert.equal((await actions.saveArGrades(first)).rows[0].sale_price,1311)
+  assert.equal((await actions.saveArGrades(first)).rows[0].sale_price,1380)
   assert.ok(!inventory.has(b.id)&&!inventory.has(d.id))
   movementFailure=true
   assert.ok((await actions.saveArGrades(second)).error)
   movementFailure=false
-  assert.equal((await actions.saveArGrades(second)).rows[0].sale_price,1173)
+  assert.equal((await actions.saveArGrades(second)).rows[0].sale_price,1200)
   assert.equal(inventory.size,2);assert.equal(movements.size,2)
   assert.notEqual(inventory.get(a.id).barcode,inventory.get(b.id).barcode)
   assert.equal(inventory.get(b.id).cost,b.cost)

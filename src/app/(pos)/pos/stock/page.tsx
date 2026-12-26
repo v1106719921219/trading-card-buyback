@@ -1,3 +1,4 @@
+import { retailCaps } from '@/lib/pos-retail'
 import { syncBuybackIntake } from '@/actions/pos-sales'
 import { createClient } from '@/lib/supabase/server'
 import { getTenant, requireTenantId } from '@/lib/tenant'
@@ -51,6 +52,14 @@ export default async function PosStockPage({ searchParams }: { searchParams: Pro
   ])
   if (items.error) return <p className="p-5 text-red-700">在庫を読み込めませんでした。再読み込みしてください。</p>
   const list = (items.data ?? []).slice(0, 300) as unknown as StockItem[]
+  if (tenant && tab === 'store' && list.length) {
+    try {
+      const caps = await retailCaps(tenant, list)
+      for (const item of list) item.retailPrice = caps[item.id] ?? null
+    } catch {
+      return <p role="alert" className="p-5 text-red-700">今回のARの通販販売価格を照合できませんでした。再読み込みしてください。</p>
+    }
+  }
   // source_order_item_id は外部キーではない。買取明細の作成日時をまとめて取得する。
   const chunks = tab === 'pending' ? Array.from({ length: Math.ceil(list.length / 60) }, (_, i) => list.slice(i * 60, i * 60 + 60)) : []
   const [holds, user, lines] = await Promise.all([
