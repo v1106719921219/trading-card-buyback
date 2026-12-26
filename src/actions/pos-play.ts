@@ -1,5 +1,6 @@
 'use server'
 
+import { consumeInvite } from '@/lib/pos-play-invite'
 import { requirePosUser } from '@/lib/pos-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { applyPlay, boardSchema, command, emptyBoard, type Command, type Snapshot } from '@/lib/pos-play'
@@ -30,9 +31,15 @@ async function access(input?: { version: string | null; action: Command }): Prom
   if (!input) return { board: { ...board, version, now } }
   if (version !== input.version) return { error: conflict }
   const c = command.safeParse(input.action)
-  const next = c.success && applyPlay(board, c.data, now)
+  if (!c.success) return { error: '人数・席と代表者のLINEチェックインをご確認ください。' }
+  const next = applyPlay(board, c.data, now)
   if (!next) return { error: '受付番号・人数・空席を確認してください。' }
 
+  if (c.data.kind === 'start') {
+    const representative = await consumeInvite(tenant.id, user.id, c.data.invite, c.data.seats.length, c.data.no)
+    if (!representative) return { error: '代表者のLINEチェックインをやり直してください。' }
+    next.active[next.active.length - 1].representative = representative
+  }
   const value = JSON.stringify(next)
   const save = data
     ? db.from('app_settings').update({ value }).eq('tenant_id', tenant.id).eq('key', key).eq('updated_at', version)
