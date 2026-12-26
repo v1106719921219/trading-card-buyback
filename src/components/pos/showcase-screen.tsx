@@ -1,38 +1,53 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { memo, useCallback, useMemo, useState, useTransition } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Check, Printer } from 'lucide-react'
+import { Check, ChevronDown, Printer, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { filterCards, seriesLabel, sheets, type ShowcaseCard } from '@/lib/pos-showcase'
 import { SINGLE_CARD_RARITIES } from '@/lib/single-card-rarity'
+import { normalizeSearchText } from '@/lib/product-display'
 import type { PostGame } from '@/lib/pos-x-post'
 import './showcase.css'
 
 const field = 'block mt-1 h-11 w-full rounded-lg border bg-background px-3 text-base font-normal'
 const perPage = 36
+const chip = 'inline-flex min-h-11 items-center gap-1 rounded-lg border bg-background px-3 aria-pressed:border-orange-600 aria-pressed:bg-orange-50 aria-pressed:text-orange-950'
 
 export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
   games: PostGame[]; game: PostGame; type: string; pokemon: boolean; cards: ShowcaseCard[]
 }) {
   const router = useRouter()
   const [busy, navigate] = useTransition()
-  const [rarity, setRarity] = useState('')
-  const [series, setSeries] = useState('')
+  const [ranks, setRanks] = useState<string[]>([])
+  const [boxes, setBoxes] = useState<string[]>([])
+  const [boxSearch, setBoxSearch] = useState('')
+  const [expand, setExpand] = useState(false)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [ids, setIds] = useState(new Set<string>())
   const [only, setOnly] = useState(false)
-  const [preview, setPreview] = useState(false)
+  const [preview, setPreview] = useState<ShowcaseCard[] | null>(null)
   const rarities = useMemo(() => {
     const values = new Set(cards.map(c => c.rarity))
     return [...new Set<string>([...SINGLE_CARD_RARITIES, ...values])].filter(r => values.has(r))
   }, [cards])
-  const seriesList = useMemo(() => [...new Set(cards.filter(c => !rarity || c.rarity === rarity).map(c => c.series))], [cards, rarity])
+  const seriesList = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of cards) {
+      if (!ranks.length || ranks.includes(c.rarity)) counts.set(c.series, (counts.get(c.series) ?? 0) + 1)
+    }
+    return Array.from(counts, ([code, count]) => ({ code, count, label: seriesLabel(code, pokemon) }))
+  }, [cards, ranks, pokemon])
+  const matches = seriesList.filter(s => normalizeSearchText(s.label).includes(normalizeSearchText(boxSearch)))
+  function toggleFilter(list: string[], value: string, update: (next: string[]) => void) {
+    update(list.includes(value) ? list.filter(v => v !== value) : [...list, value])
+    setPage(0)
+  }
   const chosen = useMemo(() => cards.filter(c => ids.has(c.id)), [cards, ids])
-  const results = useMemo(() => filterCards(cards, rarity, series, query), [cards, rarity, series, query])
+  const results = useMemo(() => filterCards(cards, ranks, boxes, query), [cards, ranks, boxes, query])
   const shown = only ? chosen : results
   const pages = Math.ceil(shown.length / perPage)
   const current = Math.max(0, Math.min(pages - 1, page))
@@ -50,10 +65,10 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
     setIds(next)
     if (!next.size) setOnly(false)
   }
-  function openPreview() {
-    const stopped = chosen.filter(c => c.hidden)
+  function openPreview(target: ShowcaseCard[]) {
+    const stopped = target.filter(c => c.hidden)
     if (stopped.length && !window.confirm('通販で非掲載・受付停止中の商品が' + stopped.length + '点あります。店頭で買取可能なことを確認しましたか？')) return
-    setPreview(true)
+    setPreview(target)
   }
   return <div className="mx-auto w-full max-w-6xl space-y-4 p-4">
     <header className="flex flex-wrap items-center gap-3">
@@ -61,21 +76,57 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
       <h1 className="text-xl font-bold">買取強化中の札を印刷</h1>
       <p className="text-sm text-muted-foreground">A4縦・9面 ／ 63 × 88 mm ／ 価格表示なし</p>
     </header>
-    <fieldset disabled={busy || preview} className="space-y-4">
-      <div className="grid gap-3 rounded-xl border bg-muted/30 p-4 text-sm font-bold sm:grid-cols-2 lg:grid-cols-4">
+    <fieldset disabled={busy || !!preview} className="space-y-4">
+      <div className="grid gap-3 rounded-xl border bg-muted/30 p-4 text-sm font-bold sm:grid-cols-2">
         <label>ゲーム<select className={field} value={game.id} onChange={e => change(e.target.value, '')}>
           {games.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
         <label>商品種別<select className={field} value={type} onChange={e => change(game.id, e.target.value)}>
           {game.types.map(t => <option key={t}>{t}</option>)}</select></label>
-        <label>レアリティ<select className={field} disabled={only} value={rarity} onChange={e => { setRarity(e.target.value); setSeries(''); setPage(0) }}>
-          <option value="">すべて</option>{rarities.map(r => <option key={r}>{r}</option>)}</select></label>
-        <label>収録シリーズ<select className={field} disabled={only} value={series} onChange={e => { setSeries(e.target.value); setPage(0) }}>
-          <option value="">すべて</option>{seriesList.map(s => <option key={s} value={s}>{seriesLabel(s, pokemon)}</option>)}</select></label>
+        <fieldset className="col-span-full min-w-0 space-y-3" disabled={only}>
+          <legend className="mb-2">レアリティ <span className="font-normal text-muted-foreground">複数選択可</span></legend>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={chip} aria-pressed={!ranks.length} onClick={() => { setRanks([]); setPage(0) }}>全レアリティ</button>
+            {rarities.map(r => <button key={r} type="button" className={chip} aria-pressed={ranks.includes(r)}
+              onClick={() => toggleFilter(ranks, r, setRanks)}>{ranks.includes(r) && <Check size={16} />}{r}</button>)}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            <button type="button" className="flex min-h-11 items-center gap-2 rounded-lg border bg-background px-3"
+              aria-expanded={expand} onClick={() => setExpand(!expand)}>
+              BOX（収録シリーズ）を選択 <ChevronDown size={18} className={expand ? 'rotate-180' : ''} />
+            </button>
+            {!boxes.length ? <span className="font-normal">すべてのBOX</span> : <>
+              <span>{boxes.length}種を選択中</span>
+              <button type="button" className="min-h-11 px-2 underline" onClick={() => { setBoxes([]); setPage(0) }}>BOXを全解除</button>
+            </>}
+          </div>
+          {!!boxes.length && <div className="flex flex-wrap gap-2">
+            {boxes.map(code => <button key={code} type="button" className={chip} aria-pressed="true"
+              aria-label={seriesLabel(code, pokemon) + ' を外す'} onClick={() => toggleFilter(boxes, code, setBoxes)}>
+              {seriesLabel(code, pokemon)}<X size={16} /></button>)}
+          </div>}
+          {expand && <div className="rounded-lg border bg-background p-3">
+            <input type="search" className={field} placeholder="BOX名・収録記号で探す（例　M7）" aria-label="BOX名・収録記号"
+              value={boxSearch} onChange={e => setBoxSearch(e.target.value)} />
+            <div className="mt-2 grid max-h-60 gap-2 overflow-y-auto sm:grid-cols-2">
+              {matches.map(s => <label key={s.code} className="flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border px-3 py-1 font-normal">
+                <input type="checkbox" className="size-5 shrink-0 accent-orange-600" checked={boxes.includes(s.code)}
+                  onChange={() => toggleFilter(boxes, s.code, setBoxes)} />
+                {s.label}<span className="ml-auto shrink-0 text-xs">{s.count}点</span>
+              </label>)}
+              {!matches.length && <p className="font-normal">該当するBOXがありません。</p>}
+            </div>
+            <Button type="button" variant="outline" className="mt-3 h-11 w-full" onClick={() => { setExpand(false); setBoxSearch('') }}>選択を完了</Button>
+          </div>}
+          <p className="font-normal text-muted-foreground">BOXだけを選ぶと、そのBOXに収録された全レアリティが対象です。</p>
+        </fieldset>
         <label className="col-span-full">型番・カード名
           <input type="search" className={field} disabled={only} placeholder="例　M7 079/078、キュウコン" value={query}
             onChange={e => { setQuery(e.target.value); setPage(0) }} /></label>
       </div>
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-background py-2">
+        {!only && <Button className="h-11" disabled={!results.length} onClick={() => openPreview(results)}>
+          <Printer />検索結果だけを印刷（{results.length}点）
+        </Button>}
         <Button variant="outline" className="h-11" disabled={!shown.length} onClick={() => toggle(shown, all)}>
           {all ? '表示対象を解除' : '該当する全' + shown.length + '点を選択'}
         </Button>
@@ -83,9 +134,9 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
           {only ? '検索結果に戻る' : '選択中のみ'}
         </Button>
         <Button variant="ghost" className="h-11" disabled={!ids.size} onClick={() => toggle(chosen, true)}>全解除</Button>
-        <Button className="ml-auto h-11" disabled={!ids.size} onClick={openPreview}>
-          <Printer />印刷プレビュー（{ids.size}点・A4 {Math.ceil(ids.size / 9)}枚）
-        </Button>
+        {!!ids.size && <Button className="ml-auto h-11" onClick={() => openPreview(chosen)}>
+          <Printer />選択中を印刷（{ids.size}点・A4 {Math.ceil(ids.size / 9)}枚）
+        </Button>}
       </div>
       {busy ? <p role="status">商品を読み込んでいます…</p> : !shown.length ? <p>該当する商品がありません。検索条件を変更してください。</p> :
         <>
@@ -107,7 +158,7 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
           </div>
         </>}
     </fieldset>
-    {preview && createPortal(<Preview cards={chosen} close={() => setPreview(false)} />, document.body)}
+    {preview && createPortal(<Preview cards={preview} close={() => setPreview(null)} />, document.body)}
   </div>
 }
 
@@ -122,10 +173,10 @@ function Preview({ cards, close }: { cards: ShowcaseCard[]; close: () => void })
   const [loaded, setLoaded] = useState(() => new Map(cards.filter(c => !c.image).map(c => [c.id, false])))
   const missing = cards.filter(c => loaded.get(c.id) === false)
   const ready = loaded.size === cards.length
-  const pages = sheets(cards)
-  function finish(id: string, ok: boolean) {
+  const pages = useMemo(() => sheets(cards), [cards])
+  const finish = useCallback((id: string, ok: boolean) => {
     setLoaded(old => new Map(old).set(id, ok))
-  }
+  }, [])
   function print() {
     if (missing.length && !window.confirm('写真のない' + missing.length + '点は、文字だけの札になります。印刷しますか？')) return
     window.print()
@@ -138,10 +189,19 @@ function Preview({ cards, close }: { cards: ShowcaseCard[]; close: () => void })
       <Button disabled={!ready} className="h-11" onClick={print}><Printer />{ready ? '印刷する（' + pages.length + '枚）' : '写真を確認中 ' + loaded.size + ' / ' + cards.length}</Button>
       {!!missing.length && <p className="w-full text-center font-bold text-red-700">写真なし {missing.length}点（文字札）　{missing.slice(0, 3).map(c => c.name + ' ' + c.code).join('、')}{missing.length > 3 && ' ほか'}</p>}
     </div>
-    {pages.map((page, i) => <div key={i} className="showcase-sheet">
-      <header><strong>買取強化中　｜　ショーケース差し込み札</strong><span>{i + 1} / {pages.length}</span></header>
-      <div className="showcase-grid">{page.map(c => <div key={c.id} className="showcase-slot">
-        {c.image && loaded.get(c.id) !== false ?
+    {pages.map((page, i) => <PrintSheet key={i} page={page} index={i} total={pages.length}
+      failed={page.map(c => loaded.get(c.id) === false ? '1' : '0').join('')} finish={finish} />)}
+  </div>
+}
+
+// 大量印刷で写真が1枚届くたびに全ページの画像と文字を描き直さない。
+const PrintSheet = memo(function PrintSheet({ page, index, total, failed, finish }: {
+  page: ShowcaseCard[]; index: number; total: number; failed: string; finish: (id: string, ok: boolean) => void
+}) {
+  return <div className="showcase-sheet">
+      <header><strong>買取強化中　｜　ショーケース差し込み札</strong><span>{index + 1} / {total}</span></header>
+      <div className="showcase-grid">{page.map((c, slot) => <div key={c.id} className="showcase-slot">
+        {c.image && failed[slot] === '0' ?
           // eslint-disable-next-line @next/next/no-img-element
           <img src={c.image} referrerPolicy="no-referrer" alt="" onLoad={() => finish(c.id, true)} onError={() => finish(c.id, false)} /> :
           <div className="showcase-text">{c.name}<br />{c.code}</div>}
@@ -152,6 +212,5 @@ function Preview({ cards, close }: { cards: ShowcaseCard[]; close: () => void })
         </svg>
       </div>)}</div>
       <footer>A4・実際のサイズ（100%）で印刷　｜　仕上がり 63 × 88 mm　｜　薄い線に沿ってカット</footer>
-    </div>)}
   </div>
-}
+})

@@ -33,9 +33,11 @@ export function sortShowcase(cards: ShowcaseCard[], pokemon: boolean) {
     || compare(a.code,b.code) || compare(a.name,b.name) || compare(a.id,b.id))
 }
 
-export function filterCards(cards: ShowcaseCard[], rarity: string, series: string, query: string) {
+export function filterCards(cards: ShowcaseCard[], rarities: readonly string[], series: readonly string[], query: string) {
+  const ranks = new Set(rarities)
+  const boxes = new Set(series)
   const terms = query.normalize('NFKC').trim().split(/\s+/).filter(Boolean).map(normalizeSearchText)
-  return cards.filter(c => (!rarity || c.rarity === rarity) && (!series || c.series === series) &&
+  return cards.filter(c => (!ranks.size || ranks.has(c.rarity)) && (!boxes.size || boxes.has(c.series)) &&
     (!terms.length || terms.every(t => normalizeSearchText(c.code + ' ' + c.name).includes(t))))
 }
 
