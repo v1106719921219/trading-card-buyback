@@ -1,15 +1,41 @@
 // 札 63×88mm のうち、上下の余白と型番欄を除いた写真枠は幅98%、高さ93%。
 const photoAspect = (88 * 0.93) / (63 * 0.98)
 
+function hasInk(pixels: Uint8ClampedArray, i: number) {
+  return pixels[i + 3] >= 40 && Math.min(pixels[i], pixels[i+1], pixels[i+2]) < 243
+}
+
 export function cardTransform(pixels: Uint8ClampedArray, w: number, h: number) {
   if (Math.min(w, h) < 32 || pixels.length !== w * h * 4) return ''
+  // 箔押しエラー品などで、カードの上に独立した横長の拡大見本がある場合。
+  // 幅広い帯・白い間隔・縦長のカード本体が揃った場合だけ下段を採用する。
+  let start = 0
+  if (w > h) {
+    let first = -1, last = -1, widest = 0
+    for (let y = 0; y < h * 0.4; y++) {
+      let count = 0
+      for (let x = 0; x < w; x++) {
+        if (hasInk(pixels, (y * w + x) * 4)) count++
+      }
+      if (count < w * 0.04) continue
+      if (last !== -1 && y - last >= 3) {
+        const bandHeight = last - first + 1
+        if (bandHeight >= h * 0.08 && bandHeight <= h * 0.25 &&
+            widest > w * 0.55 && widest > 3 * bandHeight && count < widest * 0.7) start = y
+        break
+      }
+      if (first === -1) first = y
+      last = y
+      widest = Math.max(widest, count)
+    }
+  }
   let left = w, top = h, right = -1, bottom = -1
   const columns = new Uint16Array(w)
-  for (let y = 0; y < h; y++) {
+  for (let y = start; y < h; y++) {
     let count = 0
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4
-      if (pixels[i + 3] < 40 || Math.min(pixels[i], pixels[i+1], pixels[i+2]) >= 243) continue
+      if (!hasInk(pixels, i)) continue
       count++
       columns[x]++
     }
