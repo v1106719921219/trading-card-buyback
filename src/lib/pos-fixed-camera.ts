@@ -1,6 +1,28 @@
 // The same centered portrait area is shown in the finder and copied to the JPEG.
 export const gridWidth = 36
 export const gridHeight = 50
+export const sampleInterval = 80
+
+// 比較用の縮小画像だけを補正する。位置は最初のフレームから最大1マス。
+// 前フレームとだけ比べると、移動中でも少しずつずれて撮影されてしまう。
+function stable(frame: Uint8Array, anchor: Uint8Array, exposure: number) {
+  const shift = Math.max(-10, Math.min(10, exposure))
+  const limit = (gridWidth - 2) * (gridHeight - 2) * 9
+  for (const dy of [0, -1, 1]) {
+    for (const dx of [0, -1, 1]) {
+      const offset = dy * gridWidth + dx
+      let drift = 0
+      for (let y = 1; y < gridHeight - 1 && drift <= limit; y++) {
+        for (let x = 1; x < gridWidth - 1; x++) {
+          const i = y * gridWidth + x
+          drift += Math.abs(frame[i] - anchor[i + offset] - shift)
+        }
+      }
+      if (drift <= limit) return true
+    }
+  }
+  return false
+}
 
 export function cameraCrop(width: number, height: number, zoom: number) {
   const h = Math.floor(Math.min(height, width * 88 / 63) / zoom)
@@ -15,7 +37,10 @@ export type CapturePhase = 'setup' | 'empty' | 'align' | 'steady' | 'capture' | 
 export class CardDetector {
   private mat?: Uint8Array
   private anchor?: Uint8Array
+  private anchorMean = 0
+  private stillFrames = 0
   private stillSince = 0
+  private lastSample = 0
   private emptyFrames = 0
   private locked = false
 
@@ -34,7 +59,7 @@ export class CardDetector {
 
   sample(frame: Uint8Array, now: number, paused = false): CapturePhase {
     if (!this.mat) return 'setup'
-    let changed = 0, drift = 0, sum = 0, squares = 0
+    let changed = 0, sum = 0, squares = 0
     const quarters = [0,0,0,0]
     for (let i = 0; i < frame.length; i++) {
       const v = frame[i]
@@ -42,7 +67,6 @@ export class CardDetector {
         changed++
         quarters[(i >= frame.length / 2 ? 2 : 0) + (i % gridWidth >= gridWidth / 2 ? 1 : 0)]++
       }
-      if (this.anchor) drift += Math.abs(v - this.anchor[i])
       sum += v
       squares += v * v
     }
@@ -59,11 +83,15 @@ export class CardDetector {
       this.anchor = undefined
       return empty ? 'empty' : 'align'
     }
-    if (!this.anchor || drift / n > 6) {
+    const gap = now - this.lastSample
+    this.lastSample = now
+    if (!this.anchor || gap > sampleInterval * 3 || !stable(frame, this.anchor, sum / n - this.anchorMean)) {
       this.anchor = frame.slice()
+      this.anchorMean = sum / n
       this.stillSince = now
+      this.stillFrames = 0
     }
-    if (now - this.stillSince < 700) return 'steady'
+    if (++this.stillFrames < 4 || now - this.stillSince < 210) return 'steady'
     this.lock()
     return 'capture'
   }

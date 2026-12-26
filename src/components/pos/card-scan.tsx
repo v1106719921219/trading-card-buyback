@@ -156,7 +156,7 @@ export function CardScan({ orderId, number, disabled }: { orderId: string; numbe
   }
 
   return <div className="mb-3 flex flex-wrap gap-2">
-    <Button type="button" className="h-11" disabled={disabled || refreshing} onClick={() => setLive(true)}><ScanLine />固定カメラでスキャン</Button>
+    <Button type="button" className="h-11" disabled={disabled || refreshing} onClick={() => setLive(true)}><ScanLine />カメラで連続スキャン</Button>
     {live && <LiveCardScan orderId={orderId} number={number} onClose={() => {
       setLive(false)
       refresh(() => router.refresh())

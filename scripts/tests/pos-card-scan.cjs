@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 function load(path, deps = {}) {
   const exports = {}
   const { outputText } = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
-  vm.runInNewContext(outputText, { exports, require: k => deps[k], process: { env: { ANTHROPIC_API_KEY: 'mock' } }, Buffer })
+  vm.runInNewContext(outputText, { exports, require: k => deps[k], process: { env: { ANTHROPIC_API_KEY: 'mock' } }, Buffer, Response, URL })
   return exports
 }
 const lib = load('src/lib/pos-card-scan.ts')
@@ -78,6 +78,31 @@ const api = load('src/actions/pos-card-scan.ts', {
 })
 async function test() {
   const jpeg = (await require('sharp')({ create: { width: 200, height: 300, channels: 3, background: 'white' } }).jpeg().toBuffer()).toString('base64')
+  // Live recognition transports just the JPEG and order ID, never writes an item here.
+  let sent = 0
+  const route = load('src/app/api/pos/card-scan/route.ts', {
+    zod: require('zod'),
+    '@/actions/pos-card-scan': { readCard: async (orderId, image) => {
+      sent++
+      assert.equal(orderId, id)
+      assert.equal(image, jpeg)
+      return { reading, products: [product] }
+    } },
+  })
+  const origin = 'https://store.example'
+  const post = (headers = {}, body = Buffer.from(jpeg, 'base64')) => route.POST(new Request(origin+'/api/pos/card-scan', {
+    method: 'POST', headers: { origin, 'content-type': 'image/jpeg', 'x-pos-order': id, ...headers }, body,
+  }))
+  assert.equal((await post({origin:'https://other.example'})).status,403)
+  assert.equal((await post({'x-pos-order':'invalid'})).status,400)
+  assert.equal((await post({'content-type':'text/plain'})).status,400)
+  assert.equal((await post({},Buffer.alloc(1350001))).status,413)
+  assert.equal(sent,0)
+  const live = await post()
+  assert.equal(live.headers.get('cache-control'),'private, no-store')
+  assert.equal((await live.json()).reading.number,reading.number)
+  assert.equal(sent,1)
+  console.log('PASS live JPEG transport, origin, type, order and size checks')
   const a = { kind: 'catalog', id, price: 200, hash: 'b'.repeat(64) }
   const b = { ...a, hash: 'c'.repeat(64) }
   user.tenant_id = 'other'
