@@ -11,7 +11,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, Di
 import { UnitPriceDialog, PriceChange } from '@/components/pos/unit-price'
 import { ModelInput } from '@/components/pos/model-input'
 import { Input } from '@/components/ui/input'
-import { WaitingTicketPanel, useWaitingTickets } from '@/components/pos/waiting-tickets'
+import { ticketStatus, useWaitingTickets } from '@/components/pos/waiting-tickets'
 import { BuySteps } from '@/components/pos/buy-steps'
 import {
   addAppraisalItem,
@@ -58,6 +58,7 @@ export function IntakeScreen({
   const router = useRouter()
   const tickets = useWaitingTickets()
   const waitingEnabled = !!tickets
+  const printStatus = tickets && ticketStatus(tickets, printerAddress)
   const [pending, startTransition] = useTransition()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<StoreCustomerHit[] | null>(null)
@@ -415,7 +416,20 @@ export function IntakeScreen({
               <strong className="text-2xl tabular-nums">{queue.waiting == null ? '集計中' : queue.waiting + '人'}</strong>
               <span className="text-sm text-muted-foreground">査定中を含む</span>
             </p>}
-            <div className="ml-auto flex flex-wrap gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {printStatus && (
+                <Link
+                  href="/pos/settings#ticket-printing"
+                  title="番号札の自動印刷設定を開く"
+                  className={`inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold hover:underline ${printStatus.tone}`}
+                  onClick={e => {
+                    if (dirty && !window.confirm('入力中の受付内容を破棄して、印刷設定を開きますか？')) e.preventDefault()
+                  }}
+                >
+                  <Printer className="size-4" aria-hidden />
+                  <span aria-live="polite">{printStatus.label}</span>
+                </Link>
+              )}
               <Button type="button" variant="outline" disabled={pending} className="h-12 text-base" onClick={() => {
                 const field = scanner.current?.querySelector('input')
                 field?.focus({ preventScroll: true })
@@ -431,12 +445,11 @@ export function IntakeScreen({
               </Button>
             </div>
           </header>
-          {tickets?.warning && <p className="font-semibold text-amber-800">{tickets.warning}</p>}
+          {tickets?.warning && <p role="alert" className="font-semibold text-amber-800">{tickets.warning}</p>}
           {!queue ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">進行中の受付を取得できません。再読み込みしてください。</p>
             : openList || <p className="rounded-xl border bg-muted/30 p-4 text-center text-muted-foreground">進行中の受付はありません</p>}
           <div ref={scanner}><TicketScanner disabled={pending} dirty={dirty} /></div>
         </>}
-        <WaitingTicketPanel address={printerAddress} storeName={storeName} />
         <section className="rounded-2xl border bg-card p-4">
           <h2 className="mb-3 font-bold">お客様</h2>
           <div className="flex flex-col gap-2 sm:flex-row">

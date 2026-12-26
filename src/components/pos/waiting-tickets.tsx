@@ -40,6 +40,20 @@ type PrinterState = {
 const Printer = createContext<PrinterState | null>(null)
 export const useWaitingTickets = () => useContext(Printer)
 
+const connectionNotice = '印刷データは未送信です。プリンタへの接続を自動で再確認します。'
+
+// 自動印刷の設定と、実際に確認した接続エラーを区別する。表示用の通信は行わない。
+export function ticketStatus(printer: PrinterState, address: string | null) {
+  if (!address) return { label: 'プリンター未設定', tone: 'bg-amber-100 text-amber-900' }
+  if (printer.printing) return { label: '番号札を印刷中', tone: 'bg-sky-100 text-sky-900' }
+  if (!printer.enabled) return { label: '自動印刷オフ', tone: 'bg-muted text-muted-foreground' }
+  if (printer.warning) {
+    const label = printer.warning.startsWith(connectionNotice) ? 'プリンター接続エラー' : '番号札の発行を確認'
+    return { label, tone: 'bg-red-100 text-red-900' }
+  }
+  return { label: '自動印刷中', tone: 'bg-emerald-100 text-emerald-900' }
+}
+
 const copyLabels = { both: 'お客様用・店舗保管用の2枚', customer: 'お客様用のみ', store: '店舗保管用のみ' }
 
 // Treat an unanswered request as unknown. Never repeat a print based on a timeout.
@@ -133,7 +147,7 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
           if (stale() || document.visibilityState !== 'visible' || !readEnabled()) break
           if (!probe.ok) {
             retryAfter = Date.now() + 10000
-            setWarning('印刷データは未送信です。プリンタへの接続を自動で再確認します。' + probe.error)
+            setWarning(connectionNotice + probe.error)
             break
           }
           issuing.current = true
@@ -190,7 +204,9 @@ export function WaitingTickets({ children, address }: { children: React.ReactNod
       setPrinting(null)
     }
   }
-  return <Printer.Provider value={{ enabled, enable, allScreens, toggle, printing, issue, warning }}>{children}</Printer.Provider>
+  // 自動印刷を切った場合は再接続の案内だけを隠し、印刷結果の警告は残す。
+  const visibleWarning = !enabled && warning.startsWith(connectionNotice) ? '' : warning
+  return <Printer.Provider value={{ enabled, enable, allScreens, toggle, printing, issue, warning: visibleWarning }}>{children}</Printer.Provider>
 }
 
 export function WaitingTicketPanel({ address, storeName }: { address: string | null; storeName: string }) {
@@ -200,8 +216,8 @@ export function WaitingTicketPanel({ address, storeName }: { address: string | n
   const [diagnosis, setDiagnosis] = useState('')
   if (!printer) return null
   if (!address) return (
-    <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-      QR受付の番号札はプリンタ未設定です。「設定」でレシートプリンタの接続先を登録してください。
+    <p id="ticket-printing" className="scroll-mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      QR受付の番号札を自動印刷するには、管理者が下の「店舗情報・レシート文面」でプリンタの接続先を保存してください。
     </p>
   )
   async function check() {
@@ -231,19 +247,22 @@ export function WaitingTicketPanel({ address, storeName }: { address: string | n
     } finally { setTesting(false) }
   }
   return (
-    <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 text-sm">
+    <section id="ticket-printing" className="flex scroll-mt-4 flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4 text-sm">
       <div>
-        <h2 className="font-bold">QR受付の番号札 · 2枚自動発行</h2>
+        <h2 className="text-base font-bold">QR受付の番号札・自動印刷</h2>
         <p className="mt-1">1枚目はお客様へ。2枚目は氏名入りの店舗控えです。商品と一緒に保管してください。</p>
         <p className="my-1 text-xs text-muted-foreground">店頭のiPad 1台で有効にしてください。直近15分の新しい受付が対象です。</p>
         <label className="flex min-h-10 items-center gap-2 font-bold">
           <input type="checkbox" className="h-5 w-5" checked={printer.enabled} onChange={e => printer.enable(e.target.checked)} />
-          {printer.enabled ? 'この端末で自動発行中' : 'この端末で自動発行する（現在オフ）'}
+          この端末で自動発行する（{printer.enabled ? 'オン' : 'オフ'}）
         </label>
         <label className="flex items-center gap-2">
           <input type="checkbox" disabled={!printer.enabled} checked={printer.enabled && printer.allScreens} onChange={e => printer.toggle(e.target.checked)} />
           この端末では他のPOS画面でも自動発行する
         </label>
+        <p className="mt-2 text-xs text-muted-foreground">
+          この端末に自動保存されます。{printer.enabled && !printer.allScreens && '自動印刷するには「買取」の受付画面を開いてください。'}
+        </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="rounded-lg border px-3 py-3 font-medium" disabled={checking || testing || !!printer.printing} onClick={check}>
