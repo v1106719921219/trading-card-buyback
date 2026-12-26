@@ -15,6 +15,7 @@ import { ticketStatus, useWaitingTickets } from '@/components/pos/waiting-ticket
 import { BuySteps } from '@/components/pos/buy-steps'
 import {
   addAppraisalItem,
+  handOffAppraisal,
   createStoreIntake,
   markTicketPrinted,
   searchStoreCustomers,
@@ -215,7 +216,12 @@ export function IntakeScreen({
     else setNewName(query.trim())
   }
 
-  function submit() {
+  function submit(handoff = false) {
+    if (pending) return
+    if (handoff && (!draftItems.length || itemQuery.trim())) {
+      toast.error('入力中の型番を候補から選ぶか、自由入力で明細に追加してください')
+      return
+    }
     const intakeCount = draftItems.length > 0 ? draftItems.reduce((s, d) => s + d.quantity, 0) : null
     startTransition(async () => {
       const res = await createStoreIntake({
@@ -229,6 +235,7 @@ export function IntakeScreen({
         toast.error(res.error ?? '受付を作れませんでした')
         return
       }
+      const saved: { id: string; quantity: number }[] = []
       for (const d of draftItems) {
         const addRes = await addAppraisalItem(res.orderId, {
           product_id: d.kind === 'catalog' ? d.refId : null,
@@ -243,13 +250,14 @@ export function IntakeScreen({
           price_band_id: null,
           deduction_reason: d.reason ?? null,
           request_catalog: false,
-        })
-        if (addRes.error) toast.error(`「${d.name}」を明細に追加できませんでした: ${addRes.error}`)
+        }).catch(() => ({ itemId: undefined, error: '通信エラー。保存状況を確認してください' }))
+        if (addRes.itemId) saved.push({ id: addRes.itemId, quantity: d.quantity })
+        else toast.error(`「${d.name}」を明細に追加できませんでした: ${addRes.error}`)
       }
       const intakeNumber = intakeNumberFromOrderNumber(res.orderNumber ?? '')
-      toast.success(`受付 ${intakeNumber} を発行しました`)
+      if (!handoff) toast.success(`受付 ${intakeNumber} を発行しました`)
       if (printerAddress) {
-        const printRes = await sendIntakeTicket(printerAddress, {
+        const printing = sendIntakeTicket(printerAddress, {
           storeName,
           orderNumber: res.orderNumber ?? '',
           intakeNumber,
@@ -257,7 +265,33 @@ export function IntakeScreen({
           itemNames: draftItems.map((d) => d.name),
           createdAt: new Date(),
         })
-        if (!printRes.ok) toast.error(`受付票を印刷できませんでした: ${printRes.error}`)
+        const notify = printing.then(result => {
+          if (!result.ok) toast.error(`受付票を印刷できませんでした: ${result.error}`)
+        })
+        if (!handoff) await notify
+      }
+      if (handoff && saved.length === draftItems.length) {
+        const result = await handOffAppraisal(res.orderId, saved).catch(() => ({ error: '通信エラー。保存された明細を確認してください' }))
+        if (!result.error) {
+          setSelected(null)
+          setIsNew(false)
+          setQuery('')
+          setNewName('')
+          setNewPhone('')
+          setResults(null)
+          setKind('singles')
+          setDraftItems([])
+          setItemQuery('')
+          setItemResults([])
+          setPriceKey(null)
+          toast.success('受付 ' + intakeNumber + ' を査定待ちにしました')
+          router.refresh()
+          window.scrollTo(0, 0)
+          return
+        }
+        toast.error(result.error)
+      } else if (handoff) {
+        toast.error('査定待ちにせず受付を開きます。追加できなかった明細を確認してください')
       }
       router.push(`/pos/buy/${res.orderId}/appraise`)
     })
@@ -281,7 +315,7 @@ export function IntakeScreen({
         {intakes.map(o => {
           const confirmed = o.status === '検品完了'
           const href = o.transferPending ? 'pay' : confirmed ? 'present' : 'appraise'
-          const label = o.transferPending ? '振込手続きへ' : confirmed ? (numericFirst ? '査定結果を提示' : '提示へ') : '続ける'
+          const label = o.transferPending ? '振込手続きへ' : confirmed ? (numericFirst ? '査定結果を提示' : '提示へ') : o.appraisalWaiting ? '査定を始める' : o.gradingStarted ? '査定を再開' : '続ける'
           const actions = <>
             {printerAddress && tickets && o.line_checkin ? (
               <Dialog>
@@ -361,9 +395,9 @@ export function IntakeScreen({
               {actions}
             </li>
           )
-          const status = o.transferPending ? '振込待ち' : confirmed ? '査定確定' : '受付'
+          const status = o.transferPending ? '振込待ち' : confirmed ? '査定確定' : o.appraisalWaiting ? '査定待ち' : o.gradingStarted ? '査定中' : '受付'
           const tone = o.transferPending ? 'bg-violet-100 text-violet-900' : confirmed
-            ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-950'
+            ? 'bg-emerald-100 text-emerald-900' : o.appraisalWaiting ? 'bg-blue-700 text-white' : 'bg-amber-100 text-amber-950'
           return (
             <li key={o.id} className="flex min-w-0 flex-col gap-2 rounded-2xl border border-stone-300 bg-card p-4 shadow-sm">
               <div className="flex items-center gap-3">
@@ -391,7 +425,7 @@ export function IntakeScreen({
                     : <span>{o.ticket_printed_at ? '受付票 印刷済み' : '受付票 印刷中…'}</span>
                 )}
                 {o.intake_count != null && <span>持込 {o.intake_count}点</span>}
-                {o.item_count > 0 && <span className="font-semibold text-foreground">明細 {o.item_count}点　{formatYen(o.total_amount)}</span>}
+                {o.item_count > 0 && <span className="font-semibold text-foreground">明細 {o.item_count}点　{o.appraisalWaiting ? 'ランク入力へ' : formatYen(o.total_amount)}</span>}
               </div>
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">{actions}</div>
             </li>
@@ -630,21 +664,26 @@ export function IntakeScreen({
             )}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
+            {numericFirst && <strong className="mb-1 block text-sm text-blue-900">型番と枚数を追加し「査定待ちで保存」を押すと、別のスタッフに引き継げます。</strong>}
             受付番号は自動で振られます。
-            {printerAddress ? '「査定へ」を押すと受付票を自動で印刷します。' : '受付票の印刷は設定タブでプリンタの接続先を登録すると使えます。'}
+            {printerAddress ? '新規受付の登録時に受付票を自動で印刷します。' : '受付票の印刷は設定タブでプリンタの接続先を登録すると使えます。'}
           </p>
         </section>
 
         {!numericFirst && openList}
       </div>
 
-      <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t bg-card px-4 py-3">
+      <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-card px-4 py-3">
         <span className="text-sm text-muted-foreground">{customerLabel}</span>
         <div className="flex gap-2">
           <Button asChild variant="ghost">
             <Link href="/pos/standby">待機画面へ</Link>
           </Button>
-          <Button type="button" onClick={submit} disabled={pending} className="h-12 px-6 text-base">
+          {numericFirst && <Button type="button" variant="outline" onClick={() => submit(true)}
+            className="h-12 border-blue-500 bg-blue-50 text-base font-bold text-blue-900" disabled={pending || !draftItems.length}>
+            査定待ちで保存
+          </Button>}
+          <Button type="button" onClick={() => submit()} disabled={pending} className="h-12 px-6 text-base">
             査定へ
             <ArrowRight className="h-4 w-4" />
           </Button>

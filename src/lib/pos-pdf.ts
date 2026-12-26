@@ -196,6 +196,7 @@ export async function generateAgreementPdf(
       try {
         doc.addImage(`data:image/png;base64,${guardianSignaturePngBase64}`, 'PNG', left + 27, y - 1, 78, 26)
       } catch {
+        if (snapshot.guardian_identity_id) throw new Error('保護者署名の印字に失敗しました')
         doc.text('（署名画像を読み込めませんでした）', left + 30, y + 12)
       }
     } else {

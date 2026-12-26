@@ -95,7 +95,10 @@ for (const copy of [customer,store]) {
 }
 assert.ok(customer.includes('【お客様用】'));
 for (const value of ['山口 太郎','太郎','店舗保管用','商品点数','備考','氏名']) assert.ok(!customer.includes(value));
-for (const value of ['【店舗保管用】','お客様氏名','山口 太郎 &amp; &lt;客&gt; 様','商品点数','備考','商品と一緒に保管']) assert.ok(store.includes(value),value);
+for (const value of ['【店舗保管用】','山口 太郎 &amp; &lt;客&gt; 様','qrcode_model_2']) assert.ok(store.includes(value),value);
+for (const value of ['商品点数','備考','商品と一緒に保管','____','<barcode','スキャナー']) assert.ok(!store.includes(value),value);
+assert.equal((store.match(/<feed/g) || []).length,2);
+assert.ok(!p.commandsToEposBody(p.buildWaitingPrintJob({...pair,customerName:'  '}, 'store')).includes('様'));
 assert.ok(!store.includes('カウンター') && !store.includes('\x1b'));
 const again = p.commandsToEposBody(p.buildWaitingPrintJob({...pair, reprint:true}, 'both'));
 assert.equal(again.match(/再発行/g).length,2);

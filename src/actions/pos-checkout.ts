@@ -125,6 +125,7 @@ const identitySchema = z.object({
   guardian_relation: z.string().max(20).nullable().optional(),
   guardian_document_type: z.string().max(40).nullable().optional(),
   guardian_image: z.string().max(14_000_100).nullable().optional(),
+  guardian_witnessed: z.boolean().optional(),
   guardian_signature: z.string().max(1_000_000).nullable().optional(),
 })
 export type IdentityInput = z.input<typeof identitySchema>
@@ -138,6 +139,27 @@ function parseSignaturePng(dataUrl: string | null | undefined): string | null {
   return base64
 }
 
+// 透明なキャンバス・白紙・タップだけの画像を同意署名として保存しない。
+async function hasSignatureInk(base64: string) {
+  try {
+    const sharp = (await import('sharp')).default
+    const png = sharp(Buffer.from(base64, 'base64'), { limitInputPixels: 8_000_000 })
+    if ((await png.metadata()).format !== 'png') return false
+    const pixels = await png.flatten({ background: 'white' }).greyscale().raw().toBuffer()
+    let ink = 0
+    for (const value of pixels) if (value < 160 && ++ink >= 80) return true
+  } catch { return false }
+  return false
+}
+
+function consentProblem(identity: StoreIdentityCheck) {
+  const age = calcAge(identity.birth_date ?? '', identity.verified_at ? new Date(identity.verified_at) : new Date())
+  if (age === null || !Number.isInteger(age) || !Number.isInteger(identity.age_at_check) || isMinor(age) !== isMinor(identity.age_at_check)) return '本人確認の生年月日を確認してください'
+  if (!isMinor(age) && !isMinor(identity.age_at_check)) return null
+  return identity.guardian_name?.trim() && identity.guardian_relation && identity.guardian_signature_path
+    ? null : '18歳未満のため買取できません。本人確認で保護者の電子同意書を確認してください'
+}
+
 /**
  * 本人確認を保存する。対面取引のため、スタッフが実物の書類をその場で目視確認して記録する
  * （2026-12-04 決定: LINEでの事前eKYCからの自動引き継ぎは廃止。対面確認のみ）。
@@ -145,7 +167,7 @@ function parseSignaturePng(dataUrl: string | null | undefined): string | null {
  * 再入力したときは前の記録を取消にして新しい行を足す。
  */
 export async function saveIdentityCheck(orderId: string, input: IdentityInput): Promise<ActionResult<{ minor?: boolean; age?: number }>> {
-  const { user, error } = await requirePosUser()
+  const { user, tenant, error } = await requirePosUser()
   if (error || !user) return { error }
   const parsed = identitySchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? '入力内容を確認してください' }
@@ -160,10 +182,14 @@ export async function saveIdentityCheck(orderId: string, input: IdentityInput): 
   const minor = isMinor(age)
   const guardianCheck = validateGuardianConsent(age, { guardian_name: v.guardian_name, guardian_relation: v.guardian_relation, guardian_signature: v.guardian_signature })
   if (!guardianCheck.ok) {
-    return { error: `18 歳未満のお客様は保護者の同席と同意が必要です（山口県青少年健全育成条例）。${guardianCheck.error}。同意が得られなければお断りしてください。`, minor: true, age }
+    return { error: `当店では18歳未満の買取に保護者の店頭署名が必要です。${guardianCheck.error}。同意が得られなければお断りしてください。`, minor: true, age }
   }
   const guardianSignature = minor ? parseSignaturePng(v.guardian_signature) : null
   if (minor && !guardianSignature) return { error: '保護者の署名画像を読み取れませんでした。書き直してください', minor: true, age }
+  if (minor && tenant.slug === 'yamaguchi-cardshop') {
+    if (!v.guardian_witnessed) return { error: '18歳未満のため買取できません。保護者ご本人の店頭署名を確認してください', minor, age }
+    if (!guardianSignature || !await hasSignatureInk(guardianSignature)) return { error: '保護者の署名を確認できません。もう一度ご署名ください', minor, age }
+  }
   const guardianDoc = minor && v.guardian_document_type ? IDENTITY_DOCUMENT_TYPES.find((d) => d.value === v.guardian_document_type) : null
   if (minor && v.guardian_document_type && !guardianDoc) return { error: '保護者の本人確認書類の種類が正しくありません' }
   if (minor && v.guardian_image && !guardianDoc?.photoAllowed) return { error: guardianDoc ? `${guardianDoc.label}は撮影・保存できません` : '保護者の書類を撮影するときは書類の種類を選んでください' }
@@ -272,7 +298,7 @@ export async function saveIdentityCheck(orderId: string, input: IdentityInput): 
       actor_id: user.id,
       action: 'store_identity_checked',
       record_id: orderId,
-      details: { method: v.method, document_type: v.document_type, age, photo: !!frontPath, visually_confirmed: v.method === 'id_document', guardian: minor },
+      details: { method: v.method, document_type: v.document_type, age, photo: !!frontPath, visually_confirmed: v.method === 'id_document', guardian: minor, guardian_witnessed: minor && !!v.guardian_witnessed },
     })
   } catch (e) {
     if (uploaded.length) await admin.storage.from(BUCKET).remove(uploaded).catch(() => {})
@@ -295,6 +321,8 @@ export async function signAgreement(orderId: string, signatureDataUrl: string, m
   if (items.length === 0) return { error: '明細がありません' }
   const identity = await loadActiveIdentity(user.tenant_id, orderId)
   if (!identity) return { error: '先に本人確認を記録してください' }
+  const problem = tenant.slug === 'yamaguchi-cardshop' && consentProblem(identity)
+  if (problem) return { error: problem }
   if (revision !== undefined && revision !== signedRevision(order,identity,items)) {
     return { error: '署名中に受付または明細が変わりました。再読み込みしてもう一度署名してください' }
   }
@@ -321,6 +349,7 @@ export async function signAgreement(orderId: string, signatureDataUrl: string, m
     items,
     witnessedByName: await resolveOperatorName(user.tenant_id, user.display_name),
   })
+  if (yamaguchi && snapshot.guardian) snapshot.guardian_identity_id = identity.id
   if (zero) snapshot.zero_revision = revision
   if (transfer && (snapshot.total <= 0 || snapshot.total !== (order.inspected_total_amount ?? order.total_amount) - (order.inspection_discount ?? 0))) return { error: '振込額を再確認してください' }
   const signedAt = new Date().toISOString()
@@ -337,11 +366,16 @@ export async function signAgreement(orderId: string, signatureDataUrl: string, m
       const g = await admin.storage.from(BUCKET).download(identity.guardian_signature_path)
       if (!g.error && g.data) guardianSignature = Buffer.from(await g.data.arrayBuffer()).toString('base64')
     }
+    if (snapshot.guardian_identity_id && !guardianSignature) throw new Error('保護者の署名を読み込めません')
     const pdf = await generateAgreementPdf(snapshot, base64, signedAt, guardianSignature)
     const pdfUpload = await admin.storage.from(BUCKET).upload(pdfPath, pdf, { contentType: 'application/pdf', upsert: false })
     pdfSaved = !pdfUpload.error
   } catch {
     pdfSaved = false
+  }
+  if (snapshot.guardian_identity_id && !pdfSaved) {
+    await admin.storage.from(BUCKET).remove([sigPath, pdfPath]).catch(() => {})
+    return { error: '保護者の署名入り同意書を保存できませんでした。通信を確認してもう一度お試しください' }
   }
   const { data, error: insErr } = await admin
     .from('store_agreements')
@@ -407,8 +441,17 @@ async function payStoreOrder(orderId: string, expectedUpdatedAt: string, request
   if (order.status !== '検品完了') return { error: order.status === '振込済' ? 'この受付は支払済みです' : '査定確定の受付だけ支払えます' }
   const identity = await loadActiveIdentity(user.tenant_id, orderId)
   if (!identity) return { error: '先に本人確認を記録してください' }
+  const problem = tenant.slug === 'yamaguchi-cardshop' && consentProblem(identity)
+  if (problem) return { error: problem }
   const agreement = await loadActiveAgreement(user.tenant_id, orderId)
   if (!agreement) return { error: '先に申込書へ署名してもらってください' }
+  if (tenant.slug === 'yamaguchi-cardshop' && (isMinor(identity.age_at_check) || agreement.content_snapshot.guardian_identity_id)) {
+    const snap = agreement.content_snapshot as Partial<AgreementSnapshot>
+    if (!agreement.pdf_path || !snap.guardian || snap.guardian.name !== identity.guardian_name ||
+        snap.customer?.birth_date !== identity.birth_date || (snap.guardian_identity_id && snap.guardian_identity_id !== identity.id)) {
+      return { error: '保護者の同意書と本人確認が一致しません。署名を確認してください' }
+    }
+  }
   const amount = (order.inspected_total_amount ?? order.total_amount) - (order.inspection_discount ?? 0)
   if (zero) {
     if (transfer || tenant.slug !== 'yamaguchi-cardshop' || tenant.id !== user.tenant_id ||

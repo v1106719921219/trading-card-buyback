@@ -55,6 +55,17 @@ const db = { from(table) {
     gte(k,v){rows=rows.filter(r=>Date.parse(r[k])>=Date.parse(v));return this},
     in(k,v){rows=rows.filter(r=>v.includes(r[k]));return this},
     update(v){patch=v;return this},delete(){remove=true;return this},
+    upsert(parts,opts){
+      assert.equal(table,'order_items')
+      assert.equal(opts.onConflict,'id')
+      for(const part of parts) {
+        const original=tables[table].find(row=>row.id===part.id)
+        if(original) Object.assign(original,part)
+        else tables[table].push(part)
+      }
+      rows=parts
+      return this
+    },
     insert(v){
       if(table==='store_agreements'){
         const row={...v,id:itemId,voided_at:null}
@@ -78,6 +89,7 @@ const db = { from(table) {
   }
 }}
 const deps = {
+  'node:crypto':require('node:crypto'),
   zod: require('zod'), 'next/cache':{revalidatePath(){}},
   '@/lib/pos-buyback':load('src/lib/pos-buyback.ts'),
   '@/lib/pos-catalog':{loadCatalogProduct:async()=>({name:'同一カード', price:1000}),catalogTenantId:()=>tenant.id},
@@ -89,6 +101,7 @@ const deps = {
   '@/lib/line-store':{verifyLiffIdToken:async(token,channel)=>token==='good' && channel==='login'?{userId:'owner'}:null,
     pushStoreMessage(){throw Error('unexpected LINE notification')}},
 }
+deps['@/lib/pos-handoff']=load('src/lib/pos-handoff.ts',deps)
 const buy = load('src/actions/pos-buyback.ts',deps)
 {
   const {planRankChange} = deps['@/lib/pos-buyback']
@@ -497,7 +510,92 @@ async function gradingReturns(){
   console.log('PASS: ungraded partial return, guarded retries, whole row, zero intake distinction, all-return close')
 }
 
+async function handoffTest() {
+  const row = {id:itemId,order_id:id,tenant_id:tenant.id,product_name:'カード',quantity:4,unit_price:1000,list_price:1200,
+    pos_pricing:{base:1000,mode:'yen',adjustment:0},deduction_reason:'受付調整',condition_rank:null,price_band_id:null,
+    created_at:'2026-12-26T00:00:00Z',catalog_product_id:id}
+  const order={id,tenant_id:tenant.id,line_push_user_id:'member',channel:'store',order_items:[row],paid_amount:0,
+    status:'申込',updated_at:'r1',high_value_approval_status:null,created_at:new Date().toISOString()}
+  Object.assign(tables,{orders:[order],order_items:order.order_items,security_audit_events:[],store_agreements:[]})
+  const list=async()=>(await buy.listOpenIntakes()).intakes[0]
+  const submit=quantity=>buy.handOffAppraisal(id,[{id:itemId,quantity}])
+  assert.equal((await list()).appraisalWaiting,false)
+  assert.ok((await submit(3)).error)
+  tenant.slug='another'
+  assert.ok((await submit(4)).error)
+  tenant.slug='yamaguchi-cardshop'
+  assert.ok(!(await submit(4)).error)
+  assert.equal(order.status,'申込')
+  assert.equal(tables.security_audit_events[0].actor_id,'staff')
+  assert.equal((await list()).appraisalWaiting,true)
+  const split={orderId:id,updatedAt:'r1',original:4,itemId,rank:null,unitPrice:1000}
+  for(const bad of [{quantity:0},{quantity:4},{quantity:2,updatedAt:'stale'},{quantity:2,unitPrice:999},{quantity:'each',original:51}])
+    assert.ok((await buy.splitGradingItem({...split,...bad})).error)
+  assert.ok(!(await buy.splitGradingItem({...split,quantity:1})).error)
+  assert.ok((await buy.splitGradingItem({...split,quantity:1})).error)
+  const [first,rest]=tables.order_items
+  assert.equal(first.quantity,1)
+  assert.equal(rest.quantity,3)
+  assert.equal((await list()).appraisalWaiting,false)
+  assert.ok(!(await buy.splitGradingItem({...split,itemId:rest.id,original:3,quantity:'each'})).error)
+  assert.equal(new Set(tables.order_items.map(r=>r.id)).size,4)
+  assert.ok(tables.order_items.every(r=>r.quantity===1 && r.pos_pricing.base===1000 && r.unit_price===1000 && r.catalog_product_id===id && r.deduction_reason==='受付調整'))
+  tables.condition_ranks=[{tenant_id:tenant.id,code:'B',rate:0.8}]
+  assert.ok(!(await buy.updateAppraisalItem(id,first.id,{condition_rank:'B',quantity:1,unit_price:800,deduction_reason:'受付調整',
+    pricing:first.pos_pricing,expected:{quantity:1,unit_price:1000,condition_rank:null,pricing:first.pos_pricing,reason:'受付調整'}})).error)
+  assert.equal((await list()).gradingStarted,true)
+  assert.equal(rest.condition_rank,null)
+  assert.equal(deps['@/lib/pos-buyback'].sumAppraisal(tables.order_items).total,3800)
+  assert.ok((await buy.confirmAppraisal(id)).error)
+  order.status='検品完了'
+  assert.ok((await submit(4)).error)
+  console.log('PASS manual handoff, tenant and quantity checks, 1+3 then individual split, independent price and rank')
+}
+
+async function minorTest() {
+  const sharp=require('sharp')
+  const checkout=load('src/actions/pos-checkout.ts',{...deps,sharp:{default:sharp},
+    '@/lib/pos-pdf':{generateAgreementPdf:async(s,b,t,g)=>{assert.ok(g);assert.ok(s.guardian);return Buffer.from('signed')}}})
+  const order={id,order_number:'ST-20261226-001',tenant_id:tenant.id,channel:'store',status:'検品完了',inspected_total_amount:13500,order_items:[{...item,created_at:'now'}],store_customer_id:itemId}
+  Object.assign(tables,{orders:[order],store_identity_checks:[],store_agreements:[],store_customers:[],security_audit_events:[]})
+  const year=new Date(Date.now()+9*3600000).getUTCFullYear()
+  const form={name:'氏名',birth_date:(year-16)+'-01-01',occupation:'学生',address:'山口',method:'id_document',visually_confirmed:true,
+    document_type:'drivers_license',front_image:null,handwritten_image:null}
+  const save=patch=>checkout.saveIdentityCheck(id,{...form,...patch})
+  assert.equal((await save({})).minor,true)
+  const png=async stroke=>'data:image/png;base64,'+(await sharp(Buffer.from('<svg width="870" height="320"><path d="M20 20L120 100L210 60" fill="none" stroke-width="5" stroke="'+stroke+'"/></svg>')).png().toBuffer()).toString('base64')
+  const signature=await png('black')
+  const consent={guardian_name:'保護者',guardian_relation:'mother',guardian_signature:signature}
+  assert.match((await save(consent)).error,/店頭署名/)
+  assert.ok((await save({...consent,guardian_witnessed:true,guardian_signature:await png('white')})).error)
+  assert.equal(tables.store_identity_checks.length,0)
+  const previous=db.storage
+  let download=false
+  db.storage={from(){return {upload:async()=>({}),remove:async()=>({}),download:async()=>download?{data:new Blob([Buffer.from(signature.split(',')[1],'base64')])}:{error:'offline'}}}}
+  const input=await save({...consent,guardian_witnessed:true})
+  assert.equal(input.age,16,input.error)
+  const identity=tables.store_identity_checks[0]
+  identity.id='check-1'
+  identity.revoked_at=null
+  const path=identity.guardian_signature_path
+  identity.guardian_signature_path=null
+  assert.ok((await checkout.signAgreement(id,signature)).error)
+  assert.ok((await checkout.recordStoreCashPayment(id,'v1',itemId)).error)
+  identity.guardian_signature_path=path
+  assert.ok((await checkout.signAgreement(id,signature)).error)
+  assert.equal(tables.store_agreements.length,0)
+  download=true
+  assert.equal((await checkout.signAgreement(id,signature)).agreementId,itemId)
+  assert.equal(tables.store_agreements[0].content_snapshot.guardian_identity_id,identity.id)
+  identity.id='check-2'
+  assert.match((await checkout.recordStoreCashPayment(id,'v1',itemId)).error,/同意書/)
+  db.storage=previous
+  console.log('PASS under-18 guard, blank signature, witness, missing PDF, guardian consent and identity-change guard')
+}
+
 async function run(){
+  await handoffTest()
+  await minorTest()
   await testPaperAndIntake()
   await testZeroWait()
   await ticketChecks()
@@ -573,7 +671,7 @@ async function run(){
   tables.store_agreements=[{id:itemId,order_id:id,tenant_id:tenant.id,voided_at:null,content_snapshot:snap,
     'content_snapshot->>payment_method':'bank_transfer',amount:'13500'}]
   tables.store_transfer_accounts=[]
-  tables.store_identity_checks=[{tenant_id:tenant.id,order_id:id,revoked_at:null,name:'テスト',method:'handwritten'}]
+  tables.store_identity_checks=[{tenant_id:tenant.id,order_id:id,revoked_at:null,name:'テスト',method:'handwritten',birth_date:'1991-01-01',age_at_check:35}]
   const account={bank:'銀行',branch:'本店',kind:'普通',holder:'テスト',account_no:'００１２３４５',confirmed:true}
   const save=(input=account)=>transfer.submitTransferAccount('good','ST-003',13500,input)
   assert.ok((await transfer.pendingTransfers('bad')).error)
