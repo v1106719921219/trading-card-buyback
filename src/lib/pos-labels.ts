@@ -87,8 +87,8 @@ export const BARCODE_FOLD_GAP = 3
 export function labelBarcodeLayout(size: LabelSize, withPrice: boolean): { barcodeHeight: number; foldGap: number; nameLines: number } {
   const f = labelFontSizes(size)
   const lineHeight = f.name * NAME_LINE_HEIGHT
-  // 番号と状態の行（上の余白 0.4 + 文字 + 下の余白 0.3 + 線 0.2）、売価の行（上の余白 0.6 + 文字）、商品名の上の余白 0.4
-  const fixed = f.padding * 2 + (0.4 + f.detail * 1.2 + 0.3 + 0.2) + 0.4 + (withPrice ? 0.6 + f.price : 0)
+  // 商品名の上の余白 0.4、番号の行（上の余白 0.3 + 文字）、売価の行（上の余白 0.6 + 文字）
+  const fixed = f.padding * 2 + 0.4 + (0.3 + f.detail * 1.2) + (withPrice ? 0.6 + f.price : 0)
   const room = Math.max(0, size.height - fixed - lineHeight * f.nameLines)
   const barcodeHeight = Math.round(Math.min(room, Math.max(BARCODE_MIN_HEIGHT, size.height * BARCODE_HEIGHT_RATIO)) * 10) / 10
   const foldGap = Math.round(Math.min(BARCODE_FOLD_GAP, Math.max(0, size.height - fixed - barcodeHeight - lineHeight * f.nameLines)) * 10) / 10
@@ -106,7 +106,7 @@ export function labelNameText(item: { name: string; model_number: string | null;
   return extra.length > 0 ? `${name} (${extra.join(' ')})` : name
 }
 
-/** バーコードの番号の右に出す状態（「状態B」）。ランクが無い在庫（PSA 品・まとめ品など）は出さない */
+/** 商品名の右どなりに出す状態（「状態B」）。ランクが無い在庫（PSA 品・まとめ品など）は出さない */
 export function labelConditionText(conditionRank: string | null | undefined): string | null {
   const rank = conditionRank?.trim()
   return rank ? `状態${rank}` : null
