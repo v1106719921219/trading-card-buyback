@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Check, ChevronDown, Printer, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { filterCards, seriesLabel, sheets, type ShowcaseCard } from '@/lib/pos-showcase'
+import { filterCards, rrAndAbove, seriesLabel, sheets, type ShowcaseCard } from '@/lib/pos-showcase'
 import { SINGLE_CARD_RARITIES } from '@/lib/single-card-rarity'
 import { normalizeSearchText } from '@/lib/product-display'
 import type { PostGame } from '@/lib/pos-x-post'
@@ -21,7 +21,7 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
 }) {
   const router = useRouter()
   const [busy, navigate] = useTransition()
-  const [ranks, setRanks] = useState<string[]>([])
+  const [ranks, setRanks] = useState<string[] | null>(null)
   const [boxes, setBoxes] = useState<string[]>([])
   const [boxSearch, setBoxSearch] = useState('')
   const [expand, setExpand] = useState(false)
@@ -34,10 +34,16 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
     const values = new Set(cards.map(c => c.rarity))
     return [...new Set<string>([...SINGLE_CARD_RARITIES, ...values])].filter(r => values.has(r))
   }, [cards])
+  const rr = useMemo(() => pokemon ? rrAndAbove(rarities) : [], [pokemon, rarities])
+  const isRR = !!rr.length && ranks?.length === rr.length && rr.every(r => ranks.includes(r))
+  function chooseRanks(next: string[]) {
+    setRanks(next)
+    setPage(0)
+  }
   const seriesList = useMemo(() => {
     const counts = new Map<string, number>()
     for (const c of cards) {
-      if (!ranks.length || ranks.includes(c.rarity)) counts.set(c.series, (counts.get(c.series) ?? 0) + 1)
+      if (ranks === null || ranks.includes(c.rarity)) counts.set(c.series, (counts.get(c.series) ?? 0) + 1)
     }
     return Array.from(counts, ([code, count]) => ({ code, count, label: seriesLabel(code, pokemon) }))
   }, [cards, ranks, pokemon])
@@ -85,9 +91,18 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
         <fieldset className="col-span-full min-w-0 space-y-3" disabled={only}>
           <legend className="mb-2">レアリティ <span className="font-normal text-muted-foreground">複数選択可</span></legend>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={chip} aria-pressed={!ranks.length} onClick={() => { setRanks([]); setPage(0) }}>全レアリティ</button>
-            {rarities.map(r => <button key={r} type="button" className={chip} aria-pressed={ranks.includes(r)}
-              onClick={() => toggleFilter(ranks, r, setRanks)}>{ranks.includes(r) && <Check size={16} />}{r}</button>)}
+            {!!rr.length && <button type="button" className={chip} aria-pressed={isRR}
+              onClick={() => chooseRanks(rr)}>RR以上</button>}
+            <button type="button" className={chip} aria-pressed={ranks?.length === rarities.length}
+              onClick={() => chooseRanks(rarities)}>全レアリティ</button>
+            <button type="button" className="min-h-11 rounded-lg px-3 underline" onClick={() => chooseRanks([])}>すべて外す</button>
+            <span className="self-center font-normal text-muted-foreground" role="status">
+              {ranks === null ? '絞り込みなし' : ranks.length + '種類を選択中'}　{results.length}点・A4 {Math.ceil(results.length / 9)}枚
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {rarities.map(r => <button key={r} type="button" className={chip} aria-pressed={ranks?.includes(r) ?? false}
+              onClick={() => toggleFilter(ranks ?? [], r, setRanks)}>{ranks?.includes(r) && <Check size={16} />}{r}</button>)}
           </div>
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
             <button type="button" className="flex min-h-11 items-center gap-2 rounded-lg border bg-background px-3"
@@ -117,12 +132,14 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
             </div>
             <Button type="button" variant="outline" className="mt-3 h-11 w-full" onClick={() => { setExpand(false); setBoxSearch('') }}>選択を完了</Button>
           </div>}
-          <p className="font-normal text-muted-foreground">BOXだけを選ぶと、そのBOXに収録された全レアリティが対象です。</p>
+          <p className="font-normal text-muted-foreground">選択済みのレアリティをタップすると、その種類だけ外せます。</p>
         </fieldset>
         <label className="col-span-full">型番・カード名
           <input type="search" className={field} disabled={only} placeholder="例　M7 079/078、キュウコン" value={query}
             onChange={e => { setQuery(e.target.value); setPage(0) }} /></label>
       </div>
+      {!only && ids.size > 0 && chosen.some(c => ranks !== null && !ranks.includes(c.rarity)) &&
+        <p className="text-sm font-medium text-amber-800">選択中のカードには対象外のレアリティも含まれます。今の条件だけで印刷するには「検索結果だけを印刷」を使ってください。</p>}
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-background py-2">
         {!only && <Button className="h-11" disabled={!results.length} onClick={() => openPreview(results)}>
           <Printer />検索結果だけを印刷（{results.length}点）
@@ -138,7 +155,7 @@ export function ShowcaseScreen({ games, game, type, pokemon, cards }: {
           <Printer />選択中を印刷（{ids.size}点・A4 {Math.ceil(ids.size / 9)}枚）
         </Button>}
       </div>
-      {busy ? <p role="status">商品を読み込んでいます…</p> : !shown.length ? <p>該当する商品がありません。検索条件を変更してください。</p> :
+      {busy ? <p role="status">商品を読み込んでいます…</p> : !shown.length ? <p>{ranks?.length === 0 ? '印刷対象は0点です。レアリティを選んでください。' : '該当する商品がありません。検索条件を変更してください。'}</p> :
         <>
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span>{shown.length}件　{current + 1} / {pages} ページ</span>

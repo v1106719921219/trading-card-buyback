@@ -1,4 +1,4 @@
-import { singleCardRarity, UNKNOWN_RARITY } from '@/lib/single-card-rarity'
+import { SINGLE_CARD_RARITIES, singleCardRarity, UNKNOWN_RARITY } from '@/lib/single-card-rarity'
 import { compareSingleSeries, singleSeriesCode, singleSeriesName } from '@/lib/single-series'
 import { normalizeSearchText, splitProductCode } from '@/lib/product-display'
 
@@ -33,11 +33,18 @@ export function sortShowcase(cards: ShowcaseCard[], pokemon: boolean) {
     || compare(a.code,b.code) || compare(a.name,b.name) || compare(a.id,b.id))
 }
 
-export function filterCards(cards: ShowcaseCard[], rarities: readonly string[], series: readonly string[], query: string) {
+// 店舗価格表の並びで RR までを一括指定。特殊な分類・未判定は個別追加できる。
+export function rrAndAbove(available: readonly string[]) {
+  const end = SINGLE_CARD_RARITIES.indexOf('RR')
+  return SINGLE_CARD_RARITIES.slice(0, end + 1).filter(r => available.includes(r))
+}
+
+// null は絞り込み前、空配列はスタッフがすべて外した状態。
+export function filterCards(cards: ShowcaseCard[], rarities: readonly string[] | null, series: readonly string[], query: string) {
   const ranks = new Set(rarities)
   const boxes = new Set(series)
   const terms = query.normalize('NFKC').trim().split(/\s+/).filter(Boolean).map(normalizeSearchText)
-  return cards.filter(c => (!ranks.size || ranks.has(c.rarity)) && (!boxes.size || boxes.has(c.series)) &&
+  return cards.filter(c => (rarities === null || ranks.has(c.rarity)) && (!boxes.size || boxes.has(c.series)) &&
     (!terms.length || terms.every(t => normalizeSearchText(c.code + ' ' + c.name).includes(t))))
 }
 
