@@ -1,9 +1,16 @@
 import { z } from 'zod'
 
 // 既存の席IDは維持。左（壁側）と右（通路側）の各列で、AとBが向かい合う。
-export const desks = ['手前', '中央', '奥'].map((label, i) => ({
+export const desks = ['入口側', '中央', '店内奥'].map((label, i) => ({
   label, pairs: [[4*i + 1, 4*i + 2], [4*i + 3, 4*i + 4]],
 }))
+// 入口から見た順で、複数の卓にまたがる場合も席番号を卓ごとに案内する。
+export function assignedDesks(seats: number[]) {
+  return desks.map(({ label, pairs }) => ({
+    label, seats: pairs.flat().filter(n => seats.includes(n)),
+  })).filter(d => d.seats.length)
+}
+
 export const capacity = desks.length * 4
 export const seatLabel = (n: number) => String(Math.ceil(n / 2)).padStart(2, '0') + (n % 2 ? 'A' : 'B')
 export const ticket = (n: number) => 'P' + String(n).padStart(3, '0')

@@ -1,10 +1,9 @@
 'use client'
 
-import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { issuePlayInvite, playDoorUrl, playInviteStatus } from '@/actions/pos-play-checkin'
+import { issuePlayInvite, playInviteStatus } from '@/actions/pos-play-checkin'
 import { RefreshCw, Monitor } from 'lucide-react'
 import { toast } from 'sonner'
 import { readPlayBoard, changePlayBoard } from '@/actions/pos-play'
@@ -69,7 +68,6 @@ export function PlayScreen({ initial }: { initial: Snapshot | null }) {
     <div className="mx-auto w-full max-w-6xl space-y-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-2xl font-bold">プレイ席受付</h1>
-        <FixedPlaySign />
         <Link href="/play-display" target="_blank" rel="noopener" className="flex items-center gap-2 rounded-lg border px-3 py-3 text-sm"><Monitor size={18} />案内モニター</Link>
         <button className={btn} disabled={saving} onClick={refresh}><RefreshCw size={16} className="mr-2 inline" />更新</button>
       </header>
@@ -262,58 +260,4 @@ function PlayEntry({ size, no, seatsReady, start }: {
     <button type="button" className={primary + ' w-full'} disabled={!seatsReady || !invite || !name || issuing}
       onClick={() => { if (invite && name) start(invite.id) }}>{size}人で利用開始</button>
   </div>
-}
-
-function FixedPlaySign() {
-  const [url, setUrl] = useState('')
-  const [busy, setBusy] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    if (url) dialog.current?.showModal()
-  }, [url])
-  async function show() {
-    setBusy(true)
-    try {
-      const result = await playDoorUrl()
-      if (result.url) setUrl(result.url)
-      else toast.error(result.error)
-    } catch { toast.error('通信できません。もう一度お試しください。') }
-    finally { setBusy(false) }
-  }
-  return <>
-    <button className={primary} disabled={busy} onClick={show}>{busy ? '準備中…' : '固定QRを表示・印刷'}</button>
-    {url && createPortal(
-      <dialog aria-label="店頭掲示用の固定QR" ref={dialog} onClose={() => setUrl('')}
-        className="play-sign m-auto max-h-[95dvh] max-w-[96vw] overflow-auto rounded-xl bg-white p-3 text-stone-900 backdrop:bg-black/60">
-        <style>{`
-          @media print {
-            @page { size: A4 portrait; margin: 12mm }
-            body:has(> .play-sign) > :not(.play-sign), .play-sign nav { display:none!important }
-            html:has(.play-sign), body:has(> .play-sign), dialog.play-sign {
-              display:block!important; position:static!important; overflow:visible!important;
-              width:auto!important; max-width:none!important; height:auto!important; max-height:none!important;
-              min-height:0!important; padding:0!important; margin:0!important; background:white!important;
-            }
-            dialog.play-sign::backdrop { background:transparent }
-            .play-sign article { width:100mm; height:148mm; break-inside:avoid; print-color-adjust:exact }
-          }
-        `}</style>
-        <nav className="sticky top-0 mb-3 space-y-2 bg-white pb-2">
-          <div className="flex justify-between gap-2">
-            <button className={btn} onClick={() => dialog.current?.close()}>閉じる</button>
-            <button className={primary} onClick={() => window.print()}>印刷する</button>
-          </div>
-          <p className="text-center text-xs">店内掲示専用 ｜ A4・倍率100%で印刷し、点線で切り取り</p>
-        </nav>
-        <article className="mx-auto flex w-[100mm] max-w-full flex-col items-center justify-center gap-2 border border-dashed border-stone-400 px-3 py-5 text-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/store/logo-stacked.png" alt="トレカLOBBY" className="h-14 w-auto object-contain" />
-          <h2 className="text-3xl font-black tracking-wide">プレイ席受付</h2>
-          <p className="font-bold text-emerald-800">代表者1名がLINEで読み取ってください</p>
-          <QRCodeSVG value={url} size={240} level="M" marginSize={4} className="h-auto max-w-full" />
-          <p className="text-xl font-bold">人数を押すと席が決まります</p>
-          <p className="text-sm leading-relaxed">初回は代表者の氏名・住所をご登録ください。<br />満席時は順番待ちになります。<br />退席時は受付番号をレジでお伝えください。</p>
-        </article>
-      </dialog>, document.body)}
-  </>
 }
