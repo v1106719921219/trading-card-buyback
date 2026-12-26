@@ -18,11 +18,23 @@ export interface ReconciliationOrder {
   status: string
 }
 
+export type MatchType = 'matched' | 'name_mismatch' | 'unmatched'
+
+/** 振込が 2 回以上に分かれた注文の、振込 1 回分の照合結果 */
+export interface MatchPart {
+  paidOn: string
+  amount: number
+  mfTransaction: MFTransaction | null
+  matchType: MatchType
+}
+
 export interface MatchResult {
   order: ReconciliationOrder
   mfTransaction: MFTransaction | null
-  matchType: 'matched' | 'name_mismatch' | 'unmatched'
+  matchType: MatchType
   nameMatchedButUsed?: boolean
+  /** 振込が 2 回以上の注文だけ入る。matchType は全回のうち一番悪い結果 */
+  parts?: MatchPart[]
 }
 
 export interface DuplicateSuspect {
@@ -107,23 +119,41 @@ export async function reconcileMfForOrders(
       .from('orders')
       .select('id, order_number, customer_name, bank_account_holder, total_amount, inspected_total_amount, inspection_discount, bank_paid_amount, bank_payment_count, status, updated_at, payment_date')
       .in('id', orderIds)
-      // 現金併用（mixed）も対象。照合するのは振込した分だけ（bankTransferAmount）。振込が 2 回以上に分かれた注文は 1 件 1 明細で突き合わせられないので対象外
+      // 現金併用（mixed）も対象。照合するのは振込した分だけ（bankTransferAmount）。
+      // 振込が 2 回以上に分かれた注文は、振込 1 回ごとに明細と突き合わせる（下の splitMap）
       .or('payment_method.is.null,payment_method.in.(bank_transfer,mixed)')
-      .lte('bank_payment_count', 1)
       .eq('tenant_id', await requireTenantId())
 
     if (ordersError) return { error: `注文の取得に失敗しました: ${ordersError.message}` }
 
     // 振込日は支払履歴の振込記録（現金の日付と混ざらない）を最優先にする
     const bankPaidOnMap = new Map<string, string>()
+    // 振込が 2 回以上の注文: 注文 ID → 振込 1 回ごとの日付と金額（古い順）
+    const splitMap = new Map<string, { paidOn: string; amount: number }[]>()
     if ((orders?.length ?? 0) > 0) {
-      const { data: bankPayments } = await supabase
+      const { data: bankPayments, error: paymentsError } = await supabase
         .from('order_payments')
-        .select('order_id, paid_on')
+        .select('order_id, paid_on, amount, created_at')
         .eq('method', 'bank_transfer')
         .is('voided_at', null)
         .in('order_id', orders?.map(o => o.id) ?? [])
-      for (const p of bankPayments ?? []) bankPaidOnMap.set(p.order_id, p.paid_on)
+        .order('paid_on', { ascending: true })
+        .order('created_at', { ascending: true })
+      if (paymentsError) return { error: `支払履歴の取得に失敗しました: ${paymentsError.message}` }
+      const byOrder = new Map<string, { paidOn: string; amount: number }[]>()
+      for (const p of bankPayments ?? []) {
+        bankPaidOnMap.set(p.order_id, p.paid_on)
+        byOrder.set(p.order_id, [...(byOrder.get(p.order_id) ?? []), { paidOn: p.paid_on, amount: Number(p.amount) }])
+      }
+      for (const o of orders ?? []) {
+        if (Number(o.bank_payment_count) < 2) continue
+        const parts = byOrder.get(o.id) ?? []
+        // 支払履歴と注文の集計が合わないときは、照合せずに止める（誤った「一致」を出さない）
+        if (parts.length !== Number(o.bank_payment_count) || parts.reduce((sum, p) => sum + p.amount, 0) !== Number(o.bank_paid_amount)) {
+          return { error: `${o.order_number} の支払履歴を確認できません。注文詳細の支払履歴をご確認ください` }
+        }
+        splitMap.set(o.id, parts)
+      }
     }
 
     // 2. 振込日（振込済に変更した日時）をステータス履歴から取得
@@ -156,71 +186,91 @@ export async function reconcileMfForOrders(
       })
       .sort((a, b) => a.paidDate.localeCompare(b.paidDate))
 
-    // 4. MFの銀行自動連携取引を取得し、期間内の出金に絞る
+    // 4. 照合の単位を作る。振込 1 回の注文は注文そのもの、2 回以上の注文は振込 1 回ごと
+    interface Target { order: ReconciliationOrder; amount: number; paidDate: string; split: boolean; mfTransaction: MFTransaction | null; matchType: MatchType }
+    const targets: Target[] = targetOrders
+      .flatMap((order): Target[] => {
+        const parts = splitMap.get(order.id)
+        if (!parts) return [{ order, amount: order.amount, paidDate: order.paidDate, split: false, mfTransaction: null, matchType: 'unmatched' }]
+        return parts.map((p) => ({ order, amount: p.amount, paidDate: p.paidOn, split: true, mfTransaction: null, matchType: 'unmatched' }))
+      })
+      .sort((a, b) => a.paidDate.localeCompare(b.paidDate))
+
+    // 5. MFの銀行自動連携取引を取得し、期間内の出金に絞る
     //    期間 = 最古の振込日 〜 最新の振込日+3日（翌営業日着金バッファ）
-    const startDate = targetOrders[0]?.paidDate ?? ''
-    const bufferedEnd = new Date(targetOrders[targetOrders.length - 1]?.paidDate ?? new Date())
+    const startDate = targets[0]?.paidDate ?? ''
+    const bufferedEnd = new Date(targets[targets.length - 1]?.paidDate ?? new Date())
     bufferedEnd.setDate(bufferedEnd.getDate() + 3)
     const bufferedEndStr = bufferedEnd.toISOString().slice(0, 10)
 
     const mfWithdrawals = await getMfTransactions(startDate, bufferedEndStr)
 
-    // 5. 突合（金額一致→名義一致の順でグリーディマッチ、1取引=1注文）
+    // 6. 突合（金額一致→名義一致の順でグリーディマッチ、1取引=振込1回）
     const usedTxnIds = new Set<string>()
-    const matches: MatchResult[] = []
 
-    // 5-1. 金額＋名義の完全一致を優先
-    for (const order of targetOrders) {
-      const holderNorm = normalizeName(order.bankAccountHolder)
+    // 6-1. 金額＋名義の完全一致を優先
+    for (const target of targets) {
+      const holderNorm = normalizeName(target.order.bankAccountHolder)
       const candidate = mfWithdrawals.find((tx) => {
-        if (usedTxnIds.has(tx.id) || tx.amount !== order.amount) return false
+        if (usedTxnIds.has(tx.id) || tx.amount !== target.amount) return false
         const mfText = normalizeName(`${tx.description} ${tx.memo}`)
         return namesMatch(holderNorm, mfText)
       })
       if (candidate) {
         usedTxnIds.add(candidate.id)
-        matches.push({ order, mfTransaction: candidate, matchType: 'matched' })
+        target.mfTransaction = candidate
+        target.matchType = 'matched'
       }
     }
 
-    // 5-2. 残りは金額のみ一致（名義不一致の疑い）
-    const matchedOrderIds = new Set(matches.map((m) => m.order.id))
-    for (const order of targetOrders) {
-      if (matchedOrderIds.has(order.id)) continue
+    // 6-2. 残りは金額のみ一致（名義不一致の疑い）
+    for (const target of targets) {
+      if (target.mfTransaction) continue
       const candidate = mfWithdrawals.find(
-        (tx) => !usedTxnIds.has(tx.id) && tx.amount === order.amount
+        (tx) => !usedTxnIds.has(tx.id) && tx.amount === target.amount
       )
       if (candidate) {
         usedTxnIds.add(candidate.id)
-        matches.push({ order, mfTransaction: candidate, matchType: 'name_mismatch' })
-      } else {
-        matches.push({ order, mfTransaction: null, matchType: 'unmatched' })
+        target.mfTransaction = candidate
+        target.matchType = 'name_mismatch'
       }
     }
 
-    // 表示順を振込日順に戻す
-    matches.sort((a, b) => a.order.paidDate.localeCompare(b.order.paidDate))
+    // 6-3. 注文ごとの結果にまとめる。振込が 2 回以上の注文は、全回のうち一番悪い結果を注文の結果にする
+    const severity: Record<MatchType, number> = { matched: 0, name_mismatch: 1, unmatched: 2 }
+    const matches: MatchResult[] = targetOrders.map((order) => {
+      const own = targets.filter((t) => t.order.id === order.id)
+      if (!own[0]?.split) return { order, mfTransaction: own[0]?.mfTransaction ?? null, matchType: own[0]?.matchType ?? 'unmatched' }
+      const worst = own.reduce<MatchType>((w, t) => (severity[t.matchType] > severity[w] ? t.matchType : w), 'matched')
+      return {
+        order,
+        mfTransaction: null,
+        matchType: worst,
+        parts: own.map((t) => ({ paidOn: t.paidDate, amount: t.amount, mfTransaction: t.mfTransaction, matchType: t.matchType })),
+      }
+    })
 
-    // 6. 二重振込疑いの検出:
-    //    紐付け済みの注文と同じ名義＋同じ金額のMF出金が「他にも」残っていれば疑いあり
+    // 7. 二重振込疑いの検出:
+    //    紐付け済みの振込と同じ名義＋同じ金額のMF出金が「他にも」残っていれば疑いあり
     const duplicateSuspects: DuplicateSuspect[] = []
     const duplicateTxnIds = new Set<string>()
-    for (const m of matches) {
-      if (!m.mfTransaction) continue
-      const holderNorm = normalizeName(m.order.bankAccountHolder)
+    for (const target of targets) {
+      if (!target.mfTransaction) continue
+      const holderNorm = normalizeName(target.order.bankAccountHolder)
       if (!holderNorm) continue
       for (const tx of mfWithdrawals) {
         if (usedTxnIds.has(tx.id) || duplicateTxnIds.has(tx.id)) continue
-        if (tx.amount !== m.order.amount) continue
+        if (tx.amount !== target.amount) continue
         const mfText = normalizeName(`${tx.description} ${tx.memo}`)
         if (namesMatch(holderNorm, mfText)) {
           duplicateTxnIds.add(tx.id)
-          duplicateSuspects.push({ order: m.order, mfTransaction: tx })
+          // 表示する金額は、重複が疑われる振込 1 回分の金額
+          duplicateSuspects.push({ order: { ...target.order, amount: target.amount }, mfTransaction: tx })
         }
       }
     }
 
-    // 7. 注文と紐付かなかったMF出金のうち、振込らしきもの（摘要に「振込」を含む、手数料は除外）
+    // 8. 注文と紐付かなかったMF出金のうち、振込らしきもの（摘要に「振込」を含む、手数料は除外）
     const unmatchedMfTransactions = mfWithdrawals.filter(
       (tx) =>
         !usedTxnIds.has(tx.id) &&

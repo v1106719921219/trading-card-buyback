@@ -58,6 +58,8 @@ export default function PaymentVerificationPage() {
   const [unmatchedMfTxns, setUnmatchedMfTxns] = useState<MFTransaction[]>([])
   const [duplicateSuspects, setDuplicateSuspects] = useState<DuplicateSuspect[]>([])
   const [showMfRequiredDialog, setShowMfRequiredDialog] = useState(false)
+  // 振込が 2 回以上の注文: 注文 ID → 振込 1 回ごとの日付と金額（古い順）
+  const [splitPayments, setSplitPayments] = useState<Map<string, { paid_on: string; amount: number }[]>>(new Map())
 
   const supabase = createClient()
 
@@ -66,15 +68,31 @@ export default function PaymentVerificationPage() {
       .from('orders')
       .select('*')
       .eq('status', '振込済')
-      // 現金併用（mixed）も出す。金額は振込した分だけ。振込が 2 回以上の注文は支払履歴で個別に確認する
+      // 現金併用（mixed）も出す。金額は振込した分だけ。振込が 2 回以上の注文は、振込 1 回ごとの内訳も出す
       .or('payment_method.is.null,payment_method.in.(bank_transfer,mixed)')
-      .lte('bank_payment_count', 1)
       .order('updated_at', { ascending: true })
 
     if (error) {
       toast.error('データの取得に失敗しました')
       return
     }
+    // 振込が 2 回以上の注文は、内訳（日付・金額）を支払履歴から読む。読めなくても一覧は出す（回数だけ表示）
+    const splitIds = (data || []).filter((o) => Number(o.bank_payment_count) > 1).map((o) => o.id)
+    const split = new Map<string, { paid_on: string; amount: number }[]>()
+    if (splitIds.length > 0) {
+      const { data: payments } = await supabase
+        .from('order_payments')
+        .select('order_id, paid_on, amount, created_at')
+        .eq('method', 'bank_transfer')
+        .is('voided_at', null)
+        .in('order_id', splitIds)
+        .order('paid_on', { ascending: true })
+        .order('created_at', { ascending: true })
+      for (const p of payments ?? []) {
+        split.set(p.order_id, [...(split.get(p.order_id) ?? []), { paid_on: p.paid_on, amount: Number(p.amount) }])
+      }
+    }
+    setSplitPayments(split)
     setOrders(data || [])
     setConfirmedIds(new Set())
     setLoading(false)
@@ -196,7 +214,7 @@ export default function PaymentVerificationPage() {
     <div className="space-y-6">
       <AdminHeader
         title="振込確認"
-        description="銀行振込の確認用です。現金併用の注文は振込した分だけを照合します。全額現金の注文と、振込が 2 回以上に分かれた注文は注文詳細の支払履歴で確認してください。"
+        description="銀行振込の確認用です。現金併用の注文は振込した分だけを照合します。振込が 2 回以上に分かれた注文は、振込 1 回ごとに銀行明細と照合します。全額現金の注文は注文詳細の支払履歴で確認してください。"
       />
 
       {/* MF照合（MF未設定の環境では非表示） */}
@@ -377,10 +395,20 @@ export default function PaymentVerificationPage() {
                   </TableCell>
                   <TableCell className="text-right font-medium">
                     {getAmount(order).toLocaleString()}円
+                    {Number(order.bank_payment_count) > 1 && (
+                      <div className="text-xs font-normal text-muted-foreground">
+                        振込 {order.bank_payment_count} 回の合計
+                        {(splitPayments.get(order.id) ?? []).map((p, i) => (
+                          <div key={i}>{p.amount.toLocaleString()}円</div>
+                        ))}
+                      </div>
+                    )}
                     {order.payment_method === 'mixed' && <div className="text-xs font-normal text-muted-foreground">現金併用（現金 {(paidAmount(order) - getAmount(order)).toLocaleString()}円は別途受領済み）</div>}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {new Date(order.updated_at).toLocaleDateString('ja-JP')}
+                    {(splitPayments.get(order.id)?.length ?? 0) > 1
+                      ? splitPayments.get(order.id)!.map((p, i) => <div key={i}>{new Date(p.paid_on + 'T00:00:00').toLocaleDateString('ja-JP')}</div>)
+                      : new Date(order.updated_at).toLocaleDateString('ja-JP')}
                   </TableCell>
                   {mfResults && (
                     <TableCell className="text-sm">
@@ -393,7 +421,18 @@ export default function PaymentVerificationPage() {
                             <Badge variant="secondary" className={badge.className}>
                               {badge.label}
                             </Badge>
-                            {m.mfTransaction ? (
+                            {m.parts ? (
+                              // 振込が 2 回以上の注文は、振込 1 回ごとの結果を出す
+                              m.parts.map((part, i) => (
+                                <p key={i} className={`text-xs ${part.mfTransaction ? 'text-muted-foreground' : 'text-red-600'}`}>
+                                  {i + 1} 回目 {part.amount.toLocaleString()}円：{MF_MATCH_LABELS[part.matchType].label}
+                                  <br />
+                                  {part.mfTransaction
+                                    ? `${part.mfTransaction.date.slice(0, 10)} ${part.mfTransaction.description || part.mfTransaction.memo}`
+                                    : 'MFに該当明細なし'}
+                                </p>
+                              ))
+                            ) : m.mfTransaction ? (
                               <p className="text-xs text-muted-foreground">
                                 {m.mfTransaction.date.slice(0, 10)}{' '}
                                 {m.mfTransaction.description || m.mfTransaction.memo}
