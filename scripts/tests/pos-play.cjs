@@ -21,6 +21,11 @@ const db = { from(table) {
   return {
     select() {return this},
     eq(k,v){where[k]=v; return this},
+    in(k,ids) {
+      assert.equal(table,'store_customers')
+      assert.equal(where.tenant_id,tenant.id)
+      return {data:[...customers.values()].filter(c=>c.tenant_id===where.tenant_id && ids.includes(c[k]))}
+    },
     insert(data){insert=data; return this},
     update(data){update=data;return this},
     like(k,prefix){assert.equal(prefix,'pos-play-invite:yamaguchi:%');return this},
@@ -32,7 +37,8 @@ const db = { from(table) {
         assert.equal(insert?.tenant_id ?? where.tenant_id,tenant.id)
         const current = [...customers.values()].find(c=>Object.keys(where).every(k=>c[k]===where[k]))
         if(insert) {
-          const row={...insert,id:crypto.randomUUID(),updated_at:String(++version)}
+          if (customers.has(insert.id)) return {error:{code:'23505'}}
+          const row={...insert,id:insert.id??crypto.randomUUID(),updated_at:String(++version)}
           customers.set(row.id,row)
           return {data:row}
         }
@@ -42,7 +48,7 @@ const db = { from(table) {
       const key = insert?.key ?? where.key
       if (remove && !key) return {}
       assert.equal(insert?.tenant_id ?? where.tenant_id,tenant.id)
-      assert.ok(key.startsWith('pos-play-invite:yamaguchi:') || ['pos-play-v1:yamaguchi','pos-play-ads-v1:yamaguchi'].includes(key))
+      assert.ok(key.startsWith('pos-play-invite:yamaguchi:') || ['pos-play-door:yamaguchi','pos-play-v1:yamaguchi','pos-play-ads-v1:yamaguchi'].includes(key))
       const current = rows.get(key)
       if (insert && current) return {error:{code:'23505'}}
       if ((update || remove) && (!where.updated_at || where.updated_at !== current?.updated_at)) return {data:null}
@@ -59,6 +65,7 @@ const deps = {
 }
 const customers=new Map()
 deps['@/lib/pos-play-invite']=load('lib/pos-play-invite',deps)
+deps['@/lib/pos-play-board']=load('lib/pos-play-board',deps)
 const entry=load('actions/pos-play-checkin',{
   ...deps,'@/lib/tenant':{getTenant:async()=>tenant},'@/lib/store-mode':load('lib/store-mode'),
   '@/lib/line-store':{verifyLiffIdToken:async(t,c)=>t.startsWith('good') && c==='login'?{userId:t}:null},
@@ -81,6 +88,7 @@ const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pu
 ;(async()=>{
   const staff = user
   for (user of [null,{tenant_id:'other',role:'admin'}]) {
+    assert.ok((await entry.playDoorUrl()).error)
     assert.ok((await entry.issuePlayInvite({size:2})).error)
     assert.ok((await api.readPlayBoard()).error)
     assert.ok((await api.changePlayBoard(null,{kind:'wait',size:1})).error)
@@ -130,6 +138,7 @@ const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pu
   const partial = await ok({kind:'leave',no:1,seat:1})
   assert.deepEqual(partial.active[0].seats,[2])
   assert.deepEqual(play.suggestSeats(partial,1),[])
+  assert.equal(play.playView(partial).available,0)
   assert.ok((await run({kind:'leave',no:1,seat:3})).error)
   assert.ok((await run({kind:'start',no:7,seats:[1]})).error)
   await ok({kind:'leave',no:1})
@@ -161,6 +170,52 @@ const edit = load('actions/pos-play-ads',{...deps,'@/lib/pos-play-ads-server':pu
   assert.deepEqual(output.ads,[{kind:'sale',title:custom.sale.title,body:custom.sale.body}])
   assert.deepEqual(Object.keys(output).sort(),['ads','fetchedAt'])
   assert.equal((await read()).active.length,6)
+  rows.delete('pos-play-v1:yamaguchi')
+  const {url}=await entry.playDoorUrl()
+  assert.equal((await entry.playDoorUrl()).url,url)
+  assert.match(url,/^https:\/\/liff\.line\.me\/liff\?play=self-/)
+  const token={id:url.split('self-')[1],idToken:'good-self',accessToken:'friend'}
+  const self=(idToken,action)=>entry.selfPlay({...token,idToken,action})
+  const join=(size,profile)=>({kind:'join',size,profile})
+  const profile={name:'代表 新規',address:'登録住所'}
+  const open={kind:'open'},status={kind:'status'}
+  for (const patch of [{id:crypto.randomUUID()},{idToken:'bad'},{accessToken:'missing'}])
+    assert.ok((await entry.selfPlay({...token,action:join(2,profile),...patch})).error)
+  for (const payload of [join(2),join(0,profile),join(13,profile),join(1,{...profile,address:'  '})])
+    assert.ok((await self(token.idToken,payload)).error)
+  assert.equal((await read()).next,1)
+  assert.deepEqual((await self(token.idToken,join(4,profile))).view.own,{kind:'active',no:1,seats:[1,2,3,4]})
+  assert.equal((await self(token.idToken,open)).view.own.no,1)
+  assert.equal((await self(token.idToken,join(4))).view.own.no,1)
+  assert.equal((await read()).names[1],profile.name)
+  const other=await self('good0',open)
+  assert.equal(other.profile.address,'新しい住所')
+  assert.deepEqual(other.view,{own:null,ahead:0,available:8})
+  const duplicates=await Promise.all([1,2].map(()=>self('good0',join(6))))
+  assert.ok(duplicates.every(r=>r.view.own.no===2))
+  const race=await Promise.all(['good1','good2'].map(t=>self(t,join(2))))
+  assert.deepEqual(race.map(r=>r.view.own.kind).sort(),['active','waiting'])
+  const queued=['good1','good2'][race.findIndex(r=>r.view.own.kind==='waiting')]
+  const full=await read()
+  assert.equal(new Set(full.active.flatMap(a=>a.seats)).size,12)
+  assert.equal(full.waiting.length,1)
+  assert.equal((await self('good3',join(4))).view.ahead,1)
+  await self('good3',{kind:'cancel',no:4})
+  assert.equal((await read()).waiting.length,2)
+  await ok({kind:'leave',no:1})
+  assert.deepEqual((await self(queued,status)).view.own,{kind:'active',no:4,seats:[1,2]})
+  assert.equal((await self('good3',status)).view.own.kind,'waiting')
+  assert.equal((await self('good4',join(2))).view.ahead,1)
+  await self('good3',{kind:'cancel',no:5})
+  assert.deepEqual((await self('good4',status)).view.own.seats,[3,4])
+  assert.deepEqual((await self(token.idToken,open)).profile,profile)
+  await ok({kind:'wait',size:2})
+  await ok({kind:'leave',no:2})
+  assert.equal((await self('good0',join(2))).view.ahead,1)
+  assert.ok((await run({kind:'start',no:7,seats:[5,6]})).error)
+  await ok({kind:'cancel',no:7})
+  assert.deepEqual((await self('good0',status)).view.own.seats,[5,6])
+  console.log('PASS fixed QR, LINE identity & profile, privacy, dedup, last pair race, FIFO, cancel, automatic seating')
   rows.get('pos-play-v1:yamaguchi').value='invalid'
   assert.ok((await api.readPlayBoard()).error)
   assert.ok((await api.changePlayBoard(null,{kind:'wait',size:2})).error)

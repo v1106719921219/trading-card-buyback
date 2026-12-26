@@ -10,12 +10,12 @@ export const ticket = (n: number) => 'P' + String(n).padStart(3, '0')
 
 const positive = z.number().int().positive()
 const count = positive.max(capacity)
-const seats = z.array(count).min(1).max(capacity).refine(a => new Set(a).size === a.length)
-const party = z.object({ no: positive, size: count, at: positive })
+export const seats = z.array(count).min(1).max(capacity).refine(a => new Set(a).size === a.length)
+const party = z.object({ no: positive, size: count, at: positive, representative: z.uuid().optional() })
 export const boardSchema = z.object({
   next: positive,
   waiting: z.array(party).max(60),
-  active: z.array(party.extend({ seats, started: positive, representative: z.uuid().optional() })).max(capacity),
+  active: z.array(party.extend({ seats, started: positive })).max(capacity),
 }).refine(b => {
   const ids = [...b.active, ...b.waiting].map(p => p.no)
   const used = b.active.flatMap(p => p.seats)
@@ -23,21 +23,25 @@ export const boardSchema = z.object({
     new Set(used).size === used.length && b.active.every(p => p.size === p.seats.length)
 })
 export type Board = z.infer<typeof boardSchema>
-export type Snapshot = Board & { version: string | null; now: number }
+export type Snapshot = Board & { version: string | null; now: number; names?: Record<number, string> }
 export const emptyBoard = (): Board => ({ next: 1, active: [], waiting: [] })
 
 export const command = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('wait'), size: count }),
-  z.object({ kind: z.literal('start'), seats, invite: z.uuid(), no: positive.optional() }),
+  z.object({ kind: z.literal('start'), seats, invite: z.uuid().optional(), no: positive.optional() }),
   z.object({ kind: z.literal('cancel'), no: positive }),
   z.object({ kind: z.literal('leave'), no: positive, seat: count.optional() }),
 ])
 export type Command = z.infer<typeof command>
 
 // 対面の2席が両方空いた組を案内。3人以上は4席とも空いた卓を優先する。
-export function suggestSeats(board: Board, size: number) {
+function availablePairs(board: Board) {
   const occupied = new Set(board.active.flatMap(p => p.seats))
-  const groups = desks.map(d => d.pairs.filter(pair => pair.every(n => !occupied.has(n))))
+  return desks.map(d => d.pairs.filter(pair => pair.every(n => !occupied.has(n))))
+}
+
+export function suggestSeats(board: Board, size: number) {
+  const groups = availablePairs(board)
   if (size >= 3) groups.sort((a, b) => b.length - a.length)
   const free = groups.flat(2)
   return free.length >= size ? free.slice(0, size) : []
@@ -69,4 +73,45 @@ export function applyPlay(b: Board, c: Command, now: number): Board | null {
         { ...a, seats: remaining, size: remaining.length }).filter(a => a.size > 0) }
     }
   }
+}
+
+export type PlayView = {
+  available: number
+  ahead: number
+  own: { kind: 'active'; no: number; seats: number[] } | { kind: 'waiting'; no: number; size: number } | null
+}
+
+// 他の組の受付番号・顧客ID・氏名はお客様の端末に送らない。
+export function playView(board: Board, customer?: string): PlayView {
+  const active = customer && board.active.find(p => p.representative === customer)
+  const index = customer ? board.waiting.findIndex(p => p.representative === customer) : -1
+  const wait = board.waiting[index]
+  return {
+    available: availablePairs(board).flat(2).length,
+    ahead: index < 0 ? board.waiting.length : index,
+    own: active ? { kind: 'active', no: active.no, seats: active.seats }
+      : wait ? { kind: 'waiting', no: wait.no, size: wait.size } : null,
+  }
+}
+
+// 先頭がスタッフの手動受付の場合は、未認証のまま案内したり順番を飛ばしたりしない。
+export function seatWaiting(board: Board, now: number): Board {
+  let next = board
+  while (next.waiting[0]?.representative) {
+    const first = next.waiting[0]
+    const free = suggestSeats(next, first.size)
+    if (!free.length) break
+    const started = applyPlay(next, { kind: 'start', seats: free, no: first.no }, now)
+    if (!started) break
+    next = started
+  }
+  return next
+}
+
+export function joinPlay(board: Board, size: number, customer: string, now: number): Board | null {
+  if (playView(board, customer).own) return board
+  const queued = applyPlay(board, { kind: 'wait', size }, now)
+  if (!queued) return null
+  queued.waiting[queued.waiting.length - 1].representative = customer
+  return seatWaiting(queued, now)
 }

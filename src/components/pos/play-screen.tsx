@@ -1,9 +1,10 @@
 'use client'
 
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { issuePlayInvite, playInviteStatus } from '@/actions/pos-play-checkin'
+import { issuePlayInvite, playDoorUrl, playInviteStatus } from '@/actions/pos-play-checkin'
 import { RefreshCw, Monitor } from 'lucide-react'
 import { toast } from 'sonner'
 import { readPlayBoard, changePlayBoard } from '@/actions/pos-play'
@@ -68,6 +69,7 @@ export function PlayScreen({ initial }: { initial: Snapshot | null }) {
     <div className="mx-auto w-full max-w-6xl space-y-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-2xl font-bold">プレイ席受付</h1>
+        <FixedPlaySign />
         <Link href="/play-display" target="_blank" rel="noopener" className="flex items-center gap-2 rounded-lg border px-3 py-3 text-sm"><Monitor size={18} />案内モニター</Link>
         <button className={btn} disabled={saving} onClick={refresh}><RefreshCw size={16} className="mr-2 inline" />更新</button>
       </header>
@@ -97,7 +99,8 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
     if (selected.includes(n)) setManual(selected.filter(s => s !== n))
     else setManual(selected.length >= size ? [n] : [...selected, n])
   }
-  function start(invite: string) {
+  const queued = waiting.find(w => w.no === no)
+  function start(invite?: string) {
     if (shared && !confirm('相席です。双方のお客様の了承を得ましたか？')) return
     if (waiting.length && no !== waiting[0].no && !confirm('先にお待ちの方がいます。この組を先に案内しますか？')) return
     submit({ kind: 'start', seats: selected, no, invite })
@@ -165,14 +168,17 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
         <p className="font-semibold">{selected.length ? format(selected) : '空席を選択するか、順番待ちへ'}</p>
         {shared && <p className="text-sm text-amber-700">相席になります。双方の了承を確認してください。</p>}
         {!stillWaiting && <p role="alert">待ち状況が変更されました。新規に戻ってください。</p>}
-        <PlayEntry key={String(no) + '-' + size} size={size} no={no} seatsReady={stillWaiting && selected.length === size} start={start} />
+        {queued?.representative ? <>
+          <p className="font-bold text-emerald-800">LINE受付済み　{board.names?.[queued.no]}</p>
+          <button className={primary} disabled={!stillWaiting || selected.length !== size} onClick={() => start()}>{size}人で利用開始</button>
+        </> : <PlayEntry key={String(no) + '-' + size} size={size} no={no} seatsReady={stillWaiting && selected.length === size} start={start} />}
         {!no && <button className={btn} disabled={waiting.length >= 60} onClick={() => submit({ kind: 'wait', size })}>順番待ちで受付</button>}
       </section>
     </div>
     <section>
       <h2 className="mb-2 font-bold">順番待ち（{waiting.length}組）</h2>
       {waiting.map(p => <div key={p.no} className="flex flex-wrap items-center gap-3 border-t py-2">
-        <b>{ticket(p.no)}　{p.size}人</b><span className="mr-auto">{clock.format(p.at)} 受付・{duration(now,p.at)}待ち</span>
+        <b>{ticket(p.no)}　{p.size}人</b>{board.names?.[p.no] && <span className="break-all">{board.names[p.no]} 様</span>}<span className="mr-auto">{clock.format(p.at)} 受付・{duration(now,p.at)}待ち</span>
         <button className={btn} onClick={() => {if (confirm(ticket(p.no) + ' の順番待ちを取り消しますか？')) submit({kind:'cancel', no:p.no})}}>取消</button>
         <button className={primary} onClick={() => {choose(p.size,p.no); window.scrollTo(0,0)}}>席を選ぶ</button>
       </div>)}
@@ -181,7 +187,7 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
       <h2 className="mb-2 font-bold">利用中（開始順）</h2>
       {active.length === 0 && <p className="text-muted-foreground">利用中の組はありません。</p>}
       {active.map(p => <div key={p.no} className="flex flex-wrap items-center gap-3 border-t py-2">
-        <b>{ticket(p.no)}　{p.size}人</b><span>{format(p.seats)}</span>
+        <b>{ticket(p.no)}　{p.size}人</b>{board.names?.[p.no] && <span className="break-all">{board.names[p.no]} 様</span>}<span>{format(p.seats)}</span>
         <span className="mr-auto">{clock.format(p.started)} 開始・{duration(now,p.started)}</span>
         <button className={btn} onClick={() => {if (confirm(ticket(p.no) + ' の全員（' + p.size + '人）を退席にしますか？')) submit({kind:'leave', no:p.no})}}>全員退席</button>
       </div>)}
@@ -242,7 +248,7 @@ function PlayEntry({ size, no, seatsReady, start }: {
   }, [name, remaining])
 
   return <div className="space-y-2 border-t pt-3 text-sm">
-    <p className="font-bold">代表者1名のLINEチェックイン</p>
+    <p className="font-bold">スタッフ案内用・個別QR（代表者1名）</p>
     {error ? <p role="alert" className="text-destructive">{error}</p> : name ?
       <p role="status" className="break-words rounded-lg bg-emerald-50 p-3 font-semibold text-emerald-900">受付済み　{name} 様</p> :
       invite ? <div className="space-y-1 rounded-xl bg-white p-2 text-center text-stone-800">
@@ -256,4 +262,58 @@ function PlayEntry({ size, no, seatsReady, start }: {
     <button type="button" className={primary + ' w-full'} disabled={!seatsReady || !invite || !name || issuing}
       onClick={() => { if (invite && name) start(invite.id) }}>{size}人で利用開始</button>
   </div>
+}
+
+function FixedPlaySign() {
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    if (url) dialog.current?.showModal()
+  }, [url])
+  async function show() {
+    setBusy(true)
+    try {
+      const result = await playDoorUrl()
+      if (result.url) setUrl(result.url)
+      else toast.error(result.error)
+    } catch { toast.error('通信できません。もう一度お試しください。') }
+    finally { setBusy(false) }
+  }
+  return <>
+    <button className={primary} disabled={busy} onClick={show}>{busy ? '準備中…' : '固定QRを表示・印刷'}</button>
+    {url && createPortal(
+      <dialog aria-label="店頭掲示用の固定QR" ref={dialog} onClose={() => setUrl('')}
+        className="play-sign m-auto max-h-[95dvh] max-w-[96vw] overflow-auto rounded-xl bg-white p-3 text-stone-900 backdrop:bg-black/60">
+        <style>{`
+          @media print {
+            @page { size: A4 portrait; margin: 12mm }
+            body:has(> .play-sign) > :not(.play-sign), .play-sign nav { display:none!important }
+            html:has(.play-sign), body:has(> .play-sign), dialog.play-sign {
+              display:block!important; position:static!important; overflow:visible!important;
+              width:auto!important; max-width:none!important; height:auto!important; max-height:none!important;
+              min-height:0!important; padding:0!important; margin:0!important; background:white!important;
+            }
+            dialog.play-sign::backdrop { background:transparent }
+            .play-sign article { width:100mm; height:148mm; break-inside:avoid; print-color-adjust:exact }
+          }
+        `}</style>
+        <nav className="sticky top-0 mb-3 space-y-2 bg-white pb-2">
+          <div className="flex justify-between gap-2">
+            <button className={btn} onClick={() => dialog.current?.close()}>閉じる</button>
+            <button className={primary} onClick={() => window.print()}>印刷する</button>
+          </div>
+          <p className="text-center text-xs">店内掲示専用 ｜ A4・倍率100%で印刷し、点線で切り取り</p>
+        </nav>
+        <article className="mx-auto flex w-[100mm] max-w-full flex-col items-center justify-center gap-2 border border-dashed border-stone-400 px-3 py-5 text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/store/logo-stacked.png" alt="トレカLOBBY" className="h-14 w-auto object-contain" />
+          <h2 className="text-3xl font-black tracking-wide">プレイ席受付</h2>
+          <p className="font-bold text-emerald-800">代表者1名がLINEで読み取ってください</p>
+          <QRCodeSVG value={url} size={240} level="M" marginSize={4} className="h-auto max-w-full" />
+          <p className="text-xl font-bold">人数を押すと席が決まります</p>
+          <p className="text-sm leading-relaxed">初回は代表者の氏名・住所をご登録ください。<br />満席時は順番待ちになります。<br />退席時は受付番号をレジでお伝えください。</p>
+        </article>
+      </dialog>, document.body)}
+  </>
 }
