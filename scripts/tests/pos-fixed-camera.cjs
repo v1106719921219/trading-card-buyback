@@ -1,10 +1,10 @@
-// No network or real camera: feed luminance samples at ~7 fps into the actual detector.
+// No network or real camera: feed luminance samples at the camera sampling interval into the actual detector.
 const ts = require('typescript'), fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict')
 const lib = {}
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/pos-fixed-camera.ts','utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: lib })
-const { cameraCrop, gridWidth: w, gridHeight: h, CardDetector } = lib
+const { cameraCrop, gridWidth: w, gridHeight: h, CardDetector, sampleInterval } = lib
 for (const [width, height] of [[1920,1080],[1080,1920],[640,480],[2560,1920]]) {
   for (const zoom of [1,1.5,3]) {
     const r = cameraCrop(width,height,zoom)
@@ -22,7 +22,7 @@ let now=0, captured=0
 function feed(pixels,n,paused=false) {
   let phase
   for(let i=0;i<n;i++) {
-    phase = detector.sample(pixels,now+=140,paused)
+    phase = detector.sample(pixels,now+=sampleInterval,paused)
     if (phase==='capture') captured++
   }
   return phase
@@ -57,8 +57,27 @@ assert.equal(captured,3)
 assert.equal(feed(mat,3,true),'empty')
 feed(card,20,true)
 assert.equal(captured,3)
-feed(card,4)
+feed(card,3)
 assert.equal(captured,3)
-feed(card,5)
+feed(card,1)
 assert.equal(captured,4)
+// A small auto-exposure change and a one-cell handheld wobble used to reset forever.
+feed(mat,2)
+const start = now + sampleInterval
+const wobble = card.map((v,i)=>i%w ? card[i-1]+10 : 25)
+for (const img of [card,wobble,card]) assert.equal(feed(img,1),'steady')
+assert.equal(feed(wobble,1),'capture')
+assert.equal(now-start,240)
+assert.equal(feed(wobble,25),'remove')
+feed(mat,2)
+feed(card,3)
+now+=1000
+assert.equal(feed(card,1),'steady') // a stalled camera cannot count as still time
+feed(mat,2)
+for (let i=0;i<12;i++) {
+  const dx = i%4
+  feed(card.map((v,k)=>k%w>=dx ? card[k-dx] : 15),1)
+}
+assert.equal(captured,5)
+console.log('PASS 240ms handheld exposure + jitter, large motion, stalled sampling')
 console.log('PASS centered portrait crop, motion, hold, removal, identical cards, manual capture lock')
