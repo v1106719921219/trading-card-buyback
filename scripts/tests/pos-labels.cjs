@@ -75,6 +75,9 @@ assert.equal(l.labelNameText({ name: 'メガルカリオex M1L 088/063 SAR', mod
 assert.equal(l.labelNameText({ name: 'リザードン PSA10', model_number: '006/165', psa_cert_number: '12345678' }), 'リザードン PSA10 (006/165 PSA 12345678)');
 assert.equal(l.labelNameText({ name: 'ノーマルまとめ', model_number: null, psa_cert_number: null }), 'ノーマルまとめ');
 assert.equal(l.labelNameText({ name: 'メガルカリオex', model_number: 'M1L 088/063 SAR', psa_cert_number: null }, false), 'メガルカリオex');
+// 売価の大きさ: 99 万円台までは大きく、100 万円以上は元の大きさ
+{ const f = l.labelFontSizes({ width: 42, height: 29 });
+  assert.equal(l.labelPriceSize(f, '¥999,999'), 5); assert.equal(l.labelPriceSize(f, '¥1,234,560'), 4.4); assert.ok(f.priceLong < f.price); }
 // 状態: ランクがあれば「状態B」、無ければ出さない
 assert.equal(l.labelConditionText('B'), '状態B');
 for (const none of [null, undefined, '', ' ']) assert.equal(l.labelConditionText(none), null);

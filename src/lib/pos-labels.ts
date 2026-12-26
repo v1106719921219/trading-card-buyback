@@ -46,7 +46,7 @@ export const LABEL_EDGE_UNPRINTABLE = 3
  * barcodeInset はバーコードの絵の左右の余白。絵の両端 10 モジュールは白い余白なので、印字できない帯に重ねて棒の幅を保つ。
  * 幅が狭くて棒が帯にかかるときは、バーコードも文字と同じ余白まで下げる。
  */
-export function labelFontSizes(size: LabelSize): { padding: number; paddingX: number; barcodeInset: number; name: number; nameLines: number; detail: number; price: number; showDetail: boolean } {
+export function labelFontSizes(size: LabelSize): { padding: number; paddingX: number; barcodeInset: number; name: number; nameLines: number; detail: number; price: number; priceLong: number; showDetail: boolean } {
   const small = size.height < 25
   const tall = size.height >= 35
   const padding = size.width < 45 ? 1.5 : 2
@@ -60,7 +60,9 @@ export function labelFontSizes(size: LabelSize): { padding: number; paddingX: nu
     name: tall ? 3.8 : small ? 2.7 : 3.1,
     nameLines: small ? 1 : 2,
     detail: tall ? 2.4 : 2,
-    price: tall ? 5.5 : small ? 3.6 : 4.4,
+    // 2026-12-26 に売価を 1 割強大きくした（4.4 → 5.0 など）。100 万円以上は横に収まらないので元の大きさ（priceLong）で出す
+    price: tall ? 6.2 : small ? 4 : 5,
+    priceLong: tall ? 5.5 : small ? 3.6 : 4.4,
     showDetail: !small,
   }
 }
@@ -104,6 +106,11 @@ export function labelNameText(item: { name: string; model_number: string | null;
   const model = item.model_number?.trim()
   const extra = [model && !name.includes(model) ? model : null, item.psa_cert_number ? `PSA ${item.psa_cert_number.trim()}` : null].filter(Boolean)
   return extra.length > 0 ? `${name} (${extra.join(' ')})` : name
+}
+
+/** 売価の文字の大きさ（mm）。「¥1,234,560」のように 9 文字以上（100 万円以上）は、横幅に収めるため元の大きさにする */
+export function labelPriceSize(font: { price: number; priceLong: number }, priceText: string): number {
+  return priceText.length > 8 ? font.priceLong : font.price
 }
 
 /** 商品名の右どなりに出す状態（「状態B」）。ランクが無い在庫（PSA 品・まとめ品など）は出さない */

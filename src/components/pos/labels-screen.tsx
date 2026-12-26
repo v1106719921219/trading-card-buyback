@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { code128Bars } from '@/lib/code128'
 import { formatYen } from '@/lib/pos-buyback'
-import { LABEL_SIZE_PRESETS, NAME_LINE_HEIGHT, labelBarcodeLayout, labelConditionText, labelFontSizes, labelNameText, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
+import { LABEL_SIZE_PRESETS, NAME_LINE_HEIGHT, labelBarcodeLayout, labelConditionText, labelFontSizes, labelNameText, labelPriceSize, parseLabelSize, type LabelSize } from '@/lib/pos-labels'
 
 export interface LabelItem {
   id: string
@@ -169,7 +169,7 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
       {withPrice ? (
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: 'auto', paddingTop: '0.6mm', whiteSpace: 'nowrap' }}>
           <span style={{ fontSize: `${font.name}mm`, fontWeight: 700, lineHeight: 1 }}>税込</span>
-          <span style={{ fontSize: `${font.price}mm`, fontWeight: 800, lineHeight: 1 }}>{formatYen(item.sale_price!)}</span>
+          <span style={{ fontSize: `${labelPriceSize(font, formatYen(item.sale_price!))}mm`, fontWeight: 800, lineHeight: 1 }}>{formatYen(item.sale_price!)}</span>
         </div>
       ) : null}
     </div>
