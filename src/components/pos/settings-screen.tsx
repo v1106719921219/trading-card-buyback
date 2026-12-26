@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { WaitingTicketPanel } from './waiting-tickets'
 import { DisplaySetup } from './display-bridge'
 import { toast } from 'sonner'
 import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react'
@@ -64,8 +65,13 @@ export function SettingsScreen({
     <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 p-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-bold">設定</h1>
-        {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">閲覧のみ（変更は管理者が行います）</span> : null}
+        {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">店舗共通の設定は管理者のみ変更できます</span> : null}
       </div>
+      <WaitingTicketPanel
+        key={tenantFields.printer_address}
+        address={tenantFields.printer_address}
+        storeName={header.store_name || fallback.store_name}
+      />
       <DisplaySetup />
       <StoreInfoSection canEdit={canEdit} header={header} fallback={fallback} tenantFields={tenantFields} />
       <LineChannelSection canEdit={canEdit} initial={lineChannel} checkinUrl={checkinUrl} />
