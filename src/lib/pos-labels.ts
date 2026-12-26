@@ -68,20 +68,24 @@ export function labelFontSizes(size: LabelSize): { padding: number; paddingX: nu
 export const BARCODE_HEIGHT_RATIO = 1 / 3
 /** バーコードの高さの下限（mm）。これより低いとスキャナの線を当てにくい */
 export const BARCODE_MIN_HEIGHT = 3
+/** バーコードの下にあける幅（mm）。ここで折り返して貼るので、折り目が棒や文字にかからないようにする（2026-12-26） */
+export const BARCODE_FOLD_GAP = 3
 
 /**
  * バーコードの高さ（mm）と、商品名に使える行数。
- * バーコードを低くして空いた縦の分は、商品名の行数に回す（長い名前・型番が切れにくくなる）。
+ * バーコードを低くして空いた縦の分は、まず折り返し用のすき間（foldGap）に、残りを商品名の行数に回す。
+ * 高さが足りないラベルでは、商品名の行数を保つためにすき間を狭める。
  */
-export function labelBarcodeLayout(size: LabelSize, withPrice: boolean): { barcodeHeight: number; nameLines: number } {
+export function labelBarcodeLayout(size: LabelSize, withPrice: boolean): { barcodeHeight: number; foldGap: number; nameLines: number } {
   const f = labelFontSizes(size)
   const lineHeight = f.name * 1.15
   // 番号と状態の行（上の余白 0.4 + 文字 + 下の余白 0.3 + 線 0.2）、売価の行（上の余白 0.6 + 文字）、商品名の上の余白 0.4
   const fixed = f.padding * 2 + (0.4 + f.detail * 1.2 + 0.3 + 0.2) + 0.4 + (withPrice ? 0.6 + f.price : 0)
   const full = Math.max(0, size.height - fixed - lineHeight * f.nameLines)
   const barcodeHeight = Math.round(Math.min(full, Math.max(BARCODE_MIN_HEIGHT, full * BARCODE_HEIGHT_RATIO)) * 10) / 10
-  const nameLines = Math.max(f.nameLines, Math.floor((size.height - fixed - barcodeHeight + 1e-9) / lineHeight))
-  return { barcodeHeight, nameLines }
+  const foldGap = Math.round(Math.min(BARCODE_FOLD_GAP, Math.max(0, size.height - fixed - barcodeHeight - lineHeight * f.nameLines)) * 10) / 10
+  const nameLines = Math.max(f.nameLines, Math.floor((size.height - fixed - barcodeHeight - foldGap + 1e-9) / lineHeight))
+  return { barcodeHeight, foldGap, nameLines }
 }
 
 /** 商品名の行。型番と PSA 番号をかっこで後ろに付ける（「メガルカリオex (M1L 088/063 SAR)」）。名前に型番が入っていれば重ねない */

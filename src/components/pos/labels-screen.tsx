@@ -134,7 +134,7 @@ export function LabelsScreen({ items, loadError, selected, q, max, fromPending =
 
 /**
  * ラベル 1 枚。上から、バーコード → 番号と状態 → 商品名（型番） → 税込の売価（2026-12-05 に並びを変更）。
- * バーコードの高さは 2026-12-26 に 1/3 へ。空いた分は商品名の行数に回し、売価は下端に置く。
+ * バーコードの高さは 2026-12-26 に 1/3 へ。バーコードの下は折り返し用にあけ、残りを商品名の行数に回し、売価は下端に置く。
  * バーコードを上端に置くのは、値札として貼ったときにレジで読み取りやすくするため。
  */
 function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; showPrice: boolean }) {
@@ -159,7 +159,7 @@ function Label({ item, size, showPrice }: { item: LabelItem; size: LabelSize; sh
           </svg>
         ) : null}
       </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: '0.4mm', paddingBottom: '0.3mm', borderBottom: '0.2mm solid #000', fontSize: `${font.detail}mm`, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '1mm', marginTop: `${0.4 + layout.foldGap}mm`, paddingBottom: '0.3mm', borderBottom: '0.2mm solid #000', fontSize: `${font.detail}mm`, lineHeight: 1.2, whiteSpace: 'nowrap' }}>
         <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', letterSpacing: '0.05em' }}>{item.barcode}</span>
         {condition ? <span style={{ fontWeight: 700 }}>{condition}</span> : null}
       </div>

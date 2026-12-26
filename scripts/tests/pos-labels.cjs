@@ -62,10 +62,13 @@ for (const p of l.LABEL_SIZE_PRESETS) for (const withPrice of [true, false]) {
   const f = l.labelFontSizes(p.size), b = l.labelBarcodeLayout(p.size, withPrice);
   assert.ok(b.barcodeHeight >= l.BARCODE_MIN_HEIGHT, p.key);
   assert.ok(b.nameLines >= f.nameLines, p.key);
-  const used = f.padding * 2 + b.barcodeHeight + (0.4 + f.detail * 1.2 + 0.3 + 0.2) + 0.4 + f.name * 1.15 * b.nameLines + (withPrice ? 0.6 + f.price : 0);
+  assert.ok(b.foldGap >= 0 && b.foldGap <= l.BARCODE_FOLD_GAP, p.key);
+  const used = f.padding * 2 + b.barcodeHeight + b.foldGap + (0.4 + f.detail * 1.2 + 0.3 + 0.2) + 0.4 + f.name * 1.15 * b.nameLines + (withPrice ? 0.6 + f.price : 0);
   assert.ok(used <= p.size.height + 1e-6, p.key + ' ' + used);
 }
-same(l.labelBarcodeLayout({ width: 42, height: 29 }, true), { barcodeHeight: 3.6, nameLines: 4 });
+same(l.labelBarcodeLayout({ width: 42, height: 29 }, true), { barcodeHeight: 3.6, foldGap: 3, nameLines: 3 });
+// 高さが足りないラベルは、商品名の行数を保ってすき間を狭める
+assert.ok(l.labelBarcodeLayout({ width: 62, height: 20 }, true).foldGap < l.BARCODE_FOLD_GAP);
 // 商品名の行: 型番と PSA 番号をかっこで付ける。名前に型番があれば重ねない。小さいラベルは名前だけ
 assert.equal(l.labelNameText({ name: 'メガルカリオex', model_number: 'M1L 088/063 SAR', psa_cert_number: null }), 'メガルカリオex (M1L 088/063 SAR)');
 assert.equal(l.labelNameText({ name: 'メガルカリオex M1L 088/063 SAR', model_number: 'M1L 088/063 SAR', psa_cert_number: null }), 'メガルカリオex M1L 088/063 SAR');
