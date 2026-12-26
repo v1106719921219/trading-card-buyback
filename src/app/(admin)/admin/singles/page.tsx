@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { PostCreatorHeader } from '@/components/admin/post-creator-header'
 import { SingleSeriesPicker } from '@/components/admin/single-series-picker'
 import SeriesSingles from '@/components/admin/series-singles'
 import { createClient } from '@/lib/supabase/client'
@@ -24,6 +25,7 @@ export default function SinglesPage() {
     return () => { active = false }
   }, [])
   return <>
+    <PostCreatorHeader />
     <div className="mb-4 flex gap-2" aria-label="画像作成モード">
       <button type="button" aria-pressed={!multiple} className={`rounded-md border px-4 py-2 ${!multiple ? 'bg-orange-500 text-white' : ''}`} onClick={() => setMultiple(false)}>1シリーズ</button>
       <button type="button" aria-pressed={multiple} className={`rounded-md border px-4 py-2 ${multiple ? 'bg-orange-500 text-white' : ''}`} onClick={() => setMultiple(true)}>複数シリーズ</button>

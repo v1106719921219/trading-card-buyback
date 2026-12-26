@@ -11,7 +11,6 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { PortraitPricePage } from '@/components/admin/portrait-price-sheets'
 import { CardImage } from '@/components/admin/card-image'
 import { singleSeriesCode } from '@/lib/single-series'
-import { AdminHeader } from '@/components/admin/header'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -372,10 +371,7 @@ export default function SeriesSingles({ code, name, seriesOptions = [] }: { code
 
   return (
     <div>
-      <AdminHeader
-        title={`${name} シングル買取一覧`}
-        description="シリーズ別の買取価格一覧・SNS投稿文・価格画像を生成します（縦長・ページ自動分割）"
-      />
+      {!isMultiple && <h2 className="text-lg font-bold">{name} シングル買取一覧</h2>}
 
       {isMultiple && <div className="mt-4 rounded-lg border p-4 space-y-3">
         <p className="text-sm">一緒に載せるシリーズを選択してください。価格設定済みの商品が選択され、個別に外すこともできます。</p>

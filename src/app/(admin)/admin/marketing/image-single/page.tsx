@@ -10,7 +10,7 @@ import { PortraitPriceSheets } from '@/components/admin/portrait-price-sheets'
 import { ImagePostText } from '@/components/admin/image-post-text'
 import { imagePublicationSelection } from '@/lib/image-publication'
 import { ImagePublicationControl } from '@/components/admin/image-publication-control'
-import { AdminHeader } from '@/components/admin/header'
+import { PostCreatorHeader } from '@/components/admin/post-creator-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -215,10 +215,7 @@ export default function SinglePromoImagePage() {
   const previewPromos = imagePage?.promos ?? selectedPromos
   return (
     <div>
-      <AdminHeader
-        title="シングル・プロモ・最低保証 画像・投稿文生成"
-        description="選んだシングル・プロモ・最低保証をまとめて買取画像にします（縦型）"
-      />
+      <PostCreatorHeader />
 
       <ImagePublicationControl linked={publishedOnly} onChange={setPublishedOnly} count={totalSelected} loading={loading} refresh={() => void fetchData()} />
 

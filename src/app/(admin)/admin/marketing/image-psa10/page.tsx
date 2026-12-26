@@ -6,7 +6,7 @@ import { singleCardRarity } from '@/lib/single-card-rarity'
 import { imagePublicationSelection } from '@/lib/image-publication'
 import { ImagePublicationControl } from '@/components/admin/image-publication-control'
 import { CardImage } from '@/components/admin/card-image'
-import { AdminHeader } from '@/components/admin/header'
+import { PostCreatorHeader } from '@/components/admin/post-creator-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -255,10 +255,7 @@ export default function PSA10ImagePage() {
 
   return (
     <div>
-      <AdminHeader
-        title="PSA10買取画像・投稿文生成"
-        description="PSA10鑑定カードの買取価格画像と投稿文を生成します"
-      />
+      <PostCreatorHeader />
 
       <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="画像のまとめ方">
         <Button variant={groupMode === 'all' ? 'default' : 'outline'} aria-pressed={groupMode === 'all'} disabled={downloading} onClick={() => setGroupMode('all')}>
