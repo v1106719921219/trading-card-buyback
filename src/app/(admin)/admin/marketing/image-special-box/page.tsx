@@ -5,7 +5,7 @@ import { PortraitPriceSheets, splitPriceSheets } from '@/components/admin/portra
 import { ImagePostText } from '@/components/admin/image-post-text'
 import { imagePublicationSelection } from '@/lib/image-publication'
 import { ImagePublicationControl } from '@/components/admin/image-publication-control'
-import { AdminHeader } from '@/components/admin/header'
+import { PostCreatorHeader } from '@/components/admin/post-creator-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -123,10 +123,7 @@ export default function SpecialBoxImagePage() {
 
   return (
     <div>
-      <AdminHeader
-        title="スペシャルボックス価格画像・投稿文生成"
-        description="X投稿用のスペシャルボックス買取価格画像を自動生成します（1440×2510）"
-      />
+      <PostCreatorHeader />
 
       <ImagePublicationControl linked={publishedOnly} onChange={setPublishedOnly} count={products.length} loading={loading} refresh={() => void fetchData()} />
 

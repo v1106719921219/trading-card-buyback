@@ -20,9 +20,9 @@ import {
   ImageIcon,
   ClipboardList,
   IdCard,
-  Sparkles,
   Store,
 } from 'lucide-react'
+import { isPostCreator, postCreatorHome, postCreatorTitle } from '@/lib/post-creators'
 import { cn } from '@/lib/utils'
 import { getCorporateRegistryQueue } from '@/actions/corporate'
 import { Button } from '@/components/ui/button'
@@ -61,15 +61,8 @@ const navItems: NavItem[] = [
   { href: '/admin/box-price-comparison', label: 'BOX他社価格比較', icon: TrendingUp },
   { href: '/admin/products/price-history', label: '価格履歴', icon: TrendingUp },
   { href: '/admin/last-cost', label: '最終仕入原価', icon: ClipboardList },
-  { href: '/admin/singles', label: 'シリーズ別シングル買取', icon: Sparkles },
   { href: '/admin/categories', label: 'カテゴリ管理', icon: FolderOpen },
-  { href: '/admin/marketing/image', label: 'ポケモンBOX画像・投稿文', icon: ImageIcon, onlineOnly: true },
-  { href: '/admin/marketing/image-single', label: 'シングル画像・投稿文', icon: ImageIcon, onlineOnly: true },
-  { href: '/admin/marketing/image-special-box', label: 'スペシャルBOX画像・投稿文', icon: ImageIcon, onlineOnly: true },
-  { href: '/admin/marketing/image-onepiece', label: 'ワンピBOX画像・投稿文', icon: ImageIcon, onlineOnly: true },
-  { href: '/admin/marketing/image-onepiece-promo', label: 'ワンピプロモ画像・投稿文', icon: ImageIcon },
-  { href: '/admin/marketing/image-psa10', label: 'PSA10買取画像', icon: ImageIcon, onlineOnly: true },
-  { href: '/admin/marketing/image-psa10-boost', label: 'PSA10強化画像', icon: ImageIcon, onlineOnly: true },
+  { href: postCreatorHome, label: postCreatorTitle, icon: ImageIcon, onlineOnly: true },
   { href: '/admin/payments', label: '振込管理', icon: CreditCard, onlineOnly: true },
   { href: '/admin/payment-verification', label: '振込確認', icon: ShieldCheck, onlineOnly: true },
   { href: '/admin/returns', label: '返品管理', icon: Undo2, onlineOnly: true },
@@ -123,23 +116,31 @@ function NavLinks({ profile, storeMode, onNavigate }: { profile: Profile; storeM
     return () => clearInterval(timer)
   }, [pathname])
 
+  const menuPath = isPostCreator(pathname) ? postCreatorHome : pathname
   const filteredItems = visibleNavItems(navItems, profile.role, storeMode)
 
   return (
     <nav className="flex-1 space-y-1 p-4 overflow-y-auto">
       {filteredItems.map((item) => {
         const isActive =
-          pathname === item.href ||
-          (pathname.startsWith(item.href + '/') &&
+          menuPath === item.href ||
+          (menuPath.startsWith(item.href + '/') &&
             // 前方一致は、より具体的なメニュー項目が存在しない場合のみ有効
-            !navItems.some((other) => other.href !== item.href && other.href.startsWith(item.href + '/') && (pathname === other.href || pathname.startsWith(other.href + '/'))) &&
+            !navItems.some((other) => other.href !== item.href && other.href.startsWith(item.href + '/') && (menuPath === other.href || menuPath.startsWith(other.href + '/'))) &&
             // 事務所サブメニューが該当する場合は親をハイライトしない
             !(item.href === '/admin/offices' && officeLinks.some((o) => pathname.startsWith(`/admin/offices/${o.id}`))))
         return (
           <div key={item.href}>
             <Link
               href={item.href}
+              aria-current={isActive ? 'page' : undefined}
               onClick={onNavigate}
+              onNavigate={event => {
+                if (isActive && item.href === postCreatorHome) {
+                  event.preventDefault()
+                  window.scrollTo({ top: 0 })
+                }
+              }}
               className={cn(
                 'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
                 isActive
