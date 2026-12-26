@@ -112,14 +112,15 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
     </div>
     <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_17rem] lg:grid-cols-[minmax(0,1fr)_19rem]">
       <div className="space-y-3">
-        <div aria-label="プレイ席の配置" className="grid grid-cols-[1.5rem_minmax(0,1fr)_2rem] items-stretch gap-2 sm:grid-cols-[2rem_minmax(0,1fr)_3rem]">
-          <div className="grid place-items-center border-l-4 border-slate-400 bg-slate-100 text-sm font-semibold tracking-widest text-slate-600 [writing-mode:vertical-rl]">壁側</div>
+        <div aria-label="プレイ席の配置" className="grid grid-cols-[2rem_minmax(0,1fr)_1.5rem] items-stretch gap-2 sm:grid-cols-[3rem_minmax(0,1fr)_2rem]">
+          <div className="grid place-items-center border-x border-dashed border-slate-300 text-sm font-semibold tracking-widest text-slate-500 [writing-mode:vertical-rl]">通路</div>
           <div className="space-y-3">
-            {[...desks].reverse().map(({ label, pairs }) => (
+            {/* レジから入口を見る向き。席IDと自動割当順は変えず、表示だけを180度回転。 */}
+            {desks.map(({ label, pairs }) => (
               <section key={label} aria-label={label + 'の卓'} className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-2xl border bg-stone-100 p-2">
-                {[1, 0].map(side => <div key={side} className="contents">
-                  {side === 0 && <h2 className="col-span-2 text-center text-xs font-bold tracking-widest text-stone-600">{label}の卓</h2>}
-                  {pairs.map(pair => {
+                {[0, 1].map(side => <div key={side} className="contents">
+                  {side === 1 && <h2 className="col-span-2 text-center text-xs font-bold tracking-widest text-stone-600">{label}の卓</h2>}
+                  {[...pairs].reverse().map(pair => {
                     const n = pair[side]
                     const p = used.get(n)
                     const on = selected.includes(n)
@@ -140,8 +141,9 @@ function Desk({ board, submit }: { board: Snapshot; submit: (c: Command) => void
               </section>
             ))}
           </div>
-          <div className="grid place-items-center border-x border-dashed border-slate-300 text-sm font-semibold tracking-widest text-slate-500 [writing-mode:vertical-rl]">通路</div>
+          <div className="grid place-items-center border-r-4 border-slate-400 bg-slate-100 text-sm font-semibold tracking-widest text-slate-600 [writing-mode:vertical-rl]">壁側</div>
         </div>
+        <p className="text-center text-sm font-bold text-slate-700">↑ レジから入口を見た配置</p>
         <p className="text-sm text-muted-foreground">空席を押して席を変更。利用中の席を押すと1人ずつ退席できます。</p>
       </div>
       <section className="flex flex-col gap-3 rounded-xl border bg-card p-4">
