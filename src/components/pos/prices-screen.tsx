@@ -93,6 +93,9 @@ export function PricesScreen({
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-bold">価格表</h1>
         {!canEdit ? <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">閲覧のみ（価格の調整は管理者が行います）</span> : null}
+        {groups && <Button asChild variant="outline" className="h-11">
+          <Link prefetch={false} href={'/pos/prices/showcase?' + new URLSearchParams({ cat: filter.categoryId, sub: filter.sub })}>買取強化中の札を印刷</Link>
+        </Button>}
         {groups && <Button asChild className="h-11">
           <Link href={'/pos/prices/post?' + new URLSearchParams({ cat: filter.categoryId, sub: filter.sub })}>X投稿を作成</Link>
         </Button>}

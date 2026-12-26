@@ -1,0 +1,75 @@
+.showcase-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #e5e7eb;
+  color: #111;
+  color-scheme: light;
+}
+.showcase-sheet {
+  position: relative;
+  margin: 16px auto;
+  width: min(96%, 210mm);
+  aspect-ratio: 210 / 297;
+  background: white;
+  container-type: inline-size;
+}
+.showcase-sheet > header, .showcase-sheet > footer {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  font-size: 1.5cqw;
+  display: flex;
+  justify-content: space-between;
+}
+.showcase-sheet > header { top: 2.8%; }
+.showcase-sheet > footer { bottom: 2.8%; }
+.showcase-grid {
+  position: absolute;
+  inset: 5.555556% 5%;
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+}
+.showcase-slot {
+  position: relative;
+  outline: .15mm solid #bbb;
+  outline-offset: -.075mm;
+  overflow: hidden;
+}
+.showcase-slot img {
+  position: absolute;
+  inset: 1% 1% 6%;
+  height: 93%;
+  width: 98%;
+  object-fit: contain;
+}
+.showcase-slot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.showcase-text {
+  position: absolute;
+  inset: 5% 5% auto;
+  text-align: center;
+  font-size: 1.9cqw;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+@media print {
+  body:has(> .showcase-preview) > :not(.showcase-preview) { display: none !important; }
+  html:has(.showcase-preview), body:has(> .showcase-preview), .showcase-preview {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: white;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .showcase-controls { display: none !important; }
+  .showcase-sheet { width: 210mm; height: 296mm; margin: 0; break-inside: avoid; }
+  .showcase-sheet + .showcase-sheet { break-before: page; }
+  .showcase-grid { inset: 16.5mm 10.5mm auto; width: 189mm; height: 264mm; }
+}
