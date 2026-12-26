@@ -1,7 +1,7 @@
 import { getTenant } from '@/lib/tenant'
 import { isStoreMode } from '@/lib/store-mode'
 import { resolveReceiptHeader } from '@/lib/pos-buyback'
-import { PlayCheckin } from '@/components/public/play-checkin'
+import { PlayCheckin, SelfPlayCheckin } from '@/components/public/play-checkin'
 import { CheckinLiff } from '@/components/public/checkin-liff'
 
 export const dynamic = 'force-dynamic'
@@ -29,6 +29,9 @@ export default async function CheckinPage({ searchParams }: {
   const pending = typeof state === 'string' ? new URLSearchParams(state.slice(state.indexOf('?') + 1)).get('play') : null
   const invite = params.play ?? pending
   if (invite != null) {
+    if (friendUrl && typeof invite === 'string' && /^self-[a-f0-9-]{36}$/i.test(invite)) {
+      return <SelfPlayCheckin key={invite} id={invite.slice(5)} liffId={tenant.line_liff_id} friendUrl={friendUrl} storeName={storeName} />
+    }
     if (!friendUrl || typeof invite !== 'string' || !/^[a-f0-9-]{36}$/i.test(invite)) {
       return <CheckinUnavailable message="スタッフにプレイ席のQRを再発行してもらってください。" />
     }
