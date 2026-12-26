@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 function load(path, deps) {
   const m = { exports: {} }
   const js = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k] })
+  vm.runInNewContext(js, { module: m, exports: m.exports, require: k => deps[k], process: {env: {}} })
   return m.exports
 }
 const tenant = { id:'store1', slug:'yamaguchi-cardshop', name:'山口店', printer_address:'printer.local' }
@@ -45,7 +45,7 @@ const actions = load('src/actions/pos-waiting-ticket.ts', {
   assert.equal(results[0].ticket.orderNumber,'ST-20261224-012')
   assert.equal(results[0].ticket.customerName,'買取 花子')
   assert.equal(results[0].ticket.createdAt,row.created_at)
-  const printer = load('src/lib/pos-print.ts', {})
+  const printer = load('src/lib/pos-print.ts', { '@/lib/tenant-slug': load('src/lib/tenant-slug.ts', {}) })
   const commands = printer.buildWaitingPrintJob(results[0].ticket, 'both')
   assert.equal(commands.filter(c => c.type === 'cut').length,2)
   assert.equal(commands.filter(c => c.value === '012\n').length,2)

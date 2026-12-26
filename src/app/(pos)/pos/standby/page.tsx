@@ -1,14 +1,14 @@
 import Link from 'next/link'
 import { getTenant } from '@/lib/tenant'
 import { TicketScanner } from '@/components/pos/ticket-scanner'
-import { ClipboardList, ShoppingCart } from 'lucide-react'
+import { ClipboardList, Gamepad2, ShoppingCart } from 'lucide-react'
 import { listOpenIntakes } from '@/actions/pos-buyback'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * 待機画面（docs/pos/design.md 4 章 #2）。
- * レジで開きっぱなしにする。買取・販売の 2 ボタンだけを置き、金額など内部の数字は出さない。
+ * レジで開きっぱなしにする。山口店はプレイ席の受付もできるようにし、金額など内部の数字は出さない。
  * 買取は段階 1、販売は段階 2 で使えるようになった。
  */
 export default async function PosStandbyPage() {
@@ -33,6 +33,11 @@ export default async function PosStandbyPage() {
           tone="sell"
         />
       </div>
+      {tenant?.slug === 'yamaguchi-cardshop' && (
+        <Link href="/pos/play" className="flex min-h-16 w-full max-w-3xl items-center justify-center gap-3 rounded-2xl border-2 border-primary/60 bg-card text-xl font-bold text-primary hover:bg-muted">
+          <Gamepad2 aria-hidden /> プレイ席受付
+        </Link>
+      )}
       <div className="flex items-center gap-4 text-sm text-muted-foreground">
         {openCount > 0 ? (
           <Link href="/pos/buy" className="underline underline-offset-4">
